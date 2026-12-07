@@ -62,3 +62,13 @@ Using a different bundle ID? Set it as an Actions **variable** named
 ## Building on a Mac instead
 
 See [MOBILE.md](MOBILE.md#build-the-ios-app).
+
+## Widgets, Share to Joy and the App Group
+
+Joy has two extensions: **JoyWidgets** (home and lock screen widgets, the
+ATOM Live Activity, the Talk to Joy control) and **JoyShare** (Share to
+Joy). They share data with the app through the App Group
+`group.io.joymarketplace.joy`. Xcode's automatic signing registers the
+extension IDs (`io.joymarketplace.joy.widgets`, `io.joymarketplace.joy.share`)
+and the App Group by itself. If Apple asks, tick **App Groups** on the
+`io.joymarketplace.joy` identifier and pick that group.

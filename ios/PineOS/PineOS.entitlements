@@ -7,5 +7,8 @@
     <true/>
     <key>com.apple.developer.networking.wifi-info</key>
     <true/>
+    <!-- Shared with the widgets (snapshot.json, avatar.png). -->
+    <key>com.apple.security.application-groups</key>
+    <array><string>group.io.joymarketplace.joy</string></array>
 </dict>
 </plist>

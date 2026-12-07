@@ -2,17 +2,29 @@
 name: PineOS
 options:
   bundleIdPrefix: io.joymarketplace
-  deploymentTarget: { iOS: "16.0" }
+  deploymentTarget: { iOS: "17.0" }
+settings:
+  base:
+    # The app's ID; the widgets are "<this>.widgets". CI sets it from the
+    # repository's IOS_BUNDLE_ID variable (see docs/IOS-TESTFLIGHT.md).
+    APP_BUNDLE_ID: io.joymarketplace.joy
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    SWIFT_VERSION: "5.0"
 targets:
   PineOS:
     type: application
     platform: iOS
-    sources: [PineOS]
+    sources: [PineOS, Shared]
     preBuildScripts:
       - name: Build Rust (pine-mobile)
         script: "\"$SRCROOT/build-rust.sh\""
         basedOnDependencyAnalysis: false
     dependencies:
+      - target: JoyWidgets
+      - target: JoyShare
       - framework: Rust/PineMobile.xcframework
         embed: false
       - sdk: MessageUI.framework
@@ -30,13 +42,58 @@ targets:
         HEADER_SEARCH_PATHS: $(SRCROOT)/../crates/pine-mobile/include
         INFOPLIST_FILE: PineOS/Info.plist
         CODE_SIGN_ENTITLEMENTS: PineOS/PineOS.entitlements
-        TARGETED_DEVICE_FAMILY: "1"
-        # The app is "Joy" on the iPhone. CI overrides the bundle ID and team
-        # from the repository's settings (see docs/IOS-TESTFLIGHT.md).
+        # The app is "Joy" on the iPhone.
         PRODUCT_NAME: Joy
-        PRODUCT_BUNDLE_IDENTIFIER: io.joymarketplace.joy
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_USER_SCRIPT_SANDBOXING: NO
-        CODE_SIGN_STYLE: Automatic
+
+  # Home and lock screen widgets, the ATOM Live Activity and the Talk to Joy control.
+  JoyWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [JoyWidgets, Shared]
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: JoyWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Joy
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: JoyWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widgets
+        CODE_SIGN_ENTITLEMENTS: JoyWidgets/JoyWidgets.entitlements
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+  # "Share to Joy" in every app's Share button.
+  JoyShare:
+    type: app-extension
+    platform: iOS
+    sources: [JoyShare, Shared/JoyShared.swift]
+    info:
+      path: JoyShare/Info.plist
+      properties:
+        CFBundleDisplayName: Joy
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+    settings:
+      base:
+        PRODUCT_NAME: JoyShare
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).share
+        CODE_SIGN_ENTITLEMENTS: JoyShare/JoyShare.entitlements
+        ENABLE_USER_SCRIPT_SANDBOXING: NO

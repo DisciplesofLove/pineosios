@@ -1,11 +1,16 @@
 import SwiftUI
+import UserNotifications
 
 /// PineOS on iPhone: a regular app (iOS doesn't allow replacement home
 /// screens) running the same Rust system service, Joy agent and Aurora shell
 /// as the PinePhone. Hardware actions go through `IOSPlatform`.
 @main
 struct PineOSApp: App {
-    init() { Pine.start() }
+    init() {
+        Pine.start()
+        UNUserNotificationCenter.current().delegate = JoyNotifications.shared
+        Atom.askToNotify()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -13,6 +18,8 @@ struct PineOSApp: App {
                 .ignoresSafeArea()
                 .background(Color(red: 6 / 255, green: 7 / 255, blue: 26 / 255))
                 .preferredColorScheme(.dark)
+                // joy://talk, joy://ask?q=…: from widgets and notifications.
+                .onOpenURL { JoyOutside.open($0) }
         }
     }
 }

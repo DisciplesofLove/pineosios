@@ -22,6 +22,11 @@
     <key>NSMotionUsageDescription</key><string>Joy Space leans when you tilt your iPhone, and tidies up when you shake it.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Joy reaches World AI through JoyCreate on your PC.</string>
     <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+    <key>NSSupportsLiveActivities</key><true/>
+    <key>CFBundleURLTypes</key><array><dict>
+        <key>CFBundleURLName</key><string>io.joymarketplace.joy</string>
+        <key>CFBundleURLSchemes</key><array><string>joy</string></array>
+    </dict></array>
     <key>LSApplicationQueriesSchemes</key><array><string>tel</string></array>
 </dict>
 </plist>

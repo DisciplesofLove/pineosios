@@ -12,6 +12,7 @@ struct ShellView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "voice")
         config.userContentController.add(context.coordinator, name: "native")
         config.userContentController.addUserScript(WKUserScript(source: Native.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(source: JoyOutside.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let web = WKWebView(frame: .zero, configuration: config)
@@ -22,6 +23,7 @@ struct ShellView: UIViewRepresentable {
         web.navigationDelegate = context.coordinator
         context.coordinator.web = web
         Voice.shared.web = web
+        JoyOutside.web = web
         Pine.worker.async {
             let page = Pine.page()
             // A localhost origin gives the page working localStorage (tilt, focus,
@@ -31,6 +33,11 @@ struct ShellView: UIViewRepresentable {
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             context.coordinator.post(#"{"type":"refresh"}"#)
             Native.startMotion(web)
+            JoyOutside.runPending()
+        }
+        // Siri or a Control Center button asked for something while Joy was open.
+        NotificationCenter.default.addObserver(forName: .joyAction, object: nil, queue: .main) { _ in
+            JoyOutside.runPending()
         }
         // The mic and the voice stop whenever Joy is not on screen.
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
@@ -49,7 +56,11 @@ struct ShellView: UIViewRepresentable {
             guard let json = message.body as? String else { return }
             switch message.name {
             case "voice": Voice.shared.command(json)
-            case "native": Native.command(json)
+            case "native":
+                if json.contains(#""do":"snapshot""#),
+                   let c = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] {
+                    JoyOutside.snapshot(c)
+                } else { Native.command(json) }
             default: post(json)
             }
         }
@@ -58,6 +69,7 @@ struct ShellView: UIViewRepresentable {
         func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
             Voice.shared.emit("ready")
             Native.startMotion(w)
+            JoyOutside.pageLoaded()
         }
 
         func post(_ json: String) {
