@@ -56,7 +56,11 @@ jobs:
           xcodebuild -project PineOS.xcodeproj -scheme PineOS -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             SKIP_RUST_BUILD=1 CODE_SIGNING_ALLOWED=NO build | tee ../xcodebuild.log | grep -E "error:|warning: .*Swift|BUILD" || true
-          grep -q "BUILD SUCCEEDED" ../xcodebuild.log
+          if ! grep -q "BUILD SUCCEEDED" ../xcodebuild.log; then
+            echo "---- what went wrong ----"
+            grep -B2 -A20 -E "error:|Undefined symbols" ../xcodebuild.log | head -200
+            exit 1
+          fi
 
       - name: Is TestFlight set up?
         id: tf

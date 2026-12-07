@@ -18,6 +18,12 @@ targets:
       - sdk: MessageUI.framework
       - sdk: CallKit.framework
       - sdk: NetworkExtension.framework
+      # Needed by the Rust core (TLS certificates, network change watching, DNS).
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: CoreFoundation.framework
+      - sdk: libresolv.tbd
+      - sdk: libc++.tbd
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: PineOS/PineOS-Bridging-Header.h
