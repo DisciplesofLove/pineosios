@@ -38,6 +38,7 @@ targets:
       - sdk: libc++.tbd
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1"
         SWIFT_OBJC_BRIDGING_HEADER: PineOS/PineOS-Bridging-Header.h
         HEADER_SEARCH_PATHS: $(SRCROOT)/../crates/pine-mobile/include
         INFOPLIST_FILE: PineOS/Info.plist
@@ -67,6 +68,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_NAME: JoyWidgets
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widgets
         CODE_SIGN_ENTITLEMENTS: JoyWidgets/JoyWidgets.entitlements
@@ -93,6 +95,7 @@ targets:
               NSExtensionActivationSupportsWebPageWithMaxCount: 1
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_NAME: JoyShare
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).share
         CODE_SIGN_ENTITLEMENTS: JoyShare/JoyShare.entitlements
