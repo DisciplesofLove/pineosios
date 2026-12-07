@@ -45,7 +45,7 @@ enum IOSPlatform {
         case "sms.inbox": throw Refusal(message: "iOS doesn't let apps read your texts. Open Messages to see them.")
         case "wifi.scan": throw Refusal(message: "iOS doesn't let apps list nearby Wi-Fi. Use Settings > Wi-Fi to see networks.")
         case "wifi.connect": return try join(ssid: a["ssid"] as? String ?? "", psk: a["psk"] as? String)
-        case "wifi.current": return ["connected": currentSSID() ?? NSNull()]
+        case "wifi.current": return ["connected": currentSSID().map { $0 as Any } ?? NSNull()]
         case "power.battery": return battery()
         default: throw Refusal(message: "PineOS on iPhone can't do \(method) yet.")
         }
