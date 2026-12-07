@@ -123,8 +123,9 @@
       // Hold and drag in the space: the app's menu, a move to another screen, or new places.
       pineSpace.act = a => { if (a.type === 'home_move') faceNext = a.key; send(a); };
       let cue = null; try { cue = holder.dataset.cue ? JSON.parse(holder.dataset.cue) : null; } catch (_) {}
+      let news = {}; try { news = JSON.parse(holder.dataset.news || '{}'); } catch (_) {}
       const built = pineSpace.build(pages.slice(offset).map(p => Array.from(p.children)), glance,
-        { spots: layout.spots || {}, screens: layout.screens || [], avatar: layout.avatar || 'atom', cue });
+        { spots: layout.spots || {}, screens: layout.screens || [], avatar: layout.avatar || 'atom', outfit: layout.outfit || {}, cue, news, atom: +(holder.dataset.atom || 0), garden: layout.garden || [], visit: holder.dataset.visit || '' });
       pages.splice(offset, pages.length - offset, built);
       space = built;
       const screen = apps.closest('.p-screen'), status = screen && screen.querySelector('.p-status');
@@ -201,7 +202,7 @@
   }
 
   // "All apps" drawer: the phone's own app icons, fetched once each, and the search box.
-  const icons = {};
+  const icons = {}, siteIcons = {};
   let sharedEnd = false; // a request started from the rundown: the caret goes after it
   let shared = null;     // text another app shared with Joy, waiting for the message box
   function drawer() {
@@ -216,10 +217,30 @@
       const tip = d.querySelector('.pm-dtip'); if (tip) tip.hidden = !!q;
       const get = d.querySelector('.pm-getapp'); if (get) get.textContent = q && !shown ? 'Get "' + (drafts['pm-appsearch'] || '').trim() + '" from Google Play' : 'Get more apps from Google Play';
     }
-    const paint = (el, src) => { if (src) { el.style.backgroundImage = 'url(' + src + ')'; el.classList.add('has'); } };
+    // A website's own icon (its touch icon, else favicon), asked of that site only, once per site.
+    function siteIcon(el) {
+      let host = ''; try { host = new URL(el.dataset.site).host; } catch (_) { return; }
+      if (!host) return;
+      const p = el.dataset.icon;
+      const fill = () => { if (!el.classList.contains('has') && !(p && icons[p]) && siteIcons[host]) paint(el, siteIcons[host]); };
+      if (host in siteIcons) return fill();
+      siteIcons[host] = '';
+      const tries = [`https://${host}/apple-touch-icon.png`, `https://${host}/favicon.ico`];
+      const next = () => {
+        const src = tries.shift(); if (!src) { setTimeout(() => { if (!siteIcons[host]) delete siteIcons[host]; }, 600000); return; }
+        const img = new Image();
+        img.onload = () => { if (img.naturalWidth >= 16) { siteIcons[host] = src; root.querySelectorAll(`i[data-site*="${CSS.escape(host)}"]`).forEach(x => { if (!x.classList.contains('has') && !(x.dataset.icon && icons[x.dataset.icon])) paint(x, src); }); } else next(); };
+        img.onerror = next;
+        img.src = src;
+      };
+      next();
+    }
+    const paint = (el, src) => { if (src) { el.style.setProperty('background-image', 'url(' + src + ')', 'important'); el.classList.add('has'); } };
     const todo = [];
+    // Web apps keep their brand: the icon the phone's own app has (below), else their website's icon.
+    root.querySelectorAll('i[data-site]').forEach(el => siteIcon(el));
     // Icons in the drawer and on the home screen's pinned apps.
-    root.querySelectorAll('i[data-icon]').forEach(el => { const p = el.dataset.icon; if (p in icons) paint(el, icons[p]); else todo.push(el); });
+    root.querySelectorAll('i[data-icon]').forEach(el => { const p = el.dataset.icon; if (!p) return; if (p in icons) paint(el, icons[p]); else todo.push(el); });
     if (!todo.length || !window.PineAndroid || !window.PineAndroid.icon) return;
     // A few at a time, so the drawer opens at once and the icons fill in.
     (function next() {
@@ -289,6 +310,7 @@
       for (const id in drafts) { const el = root.querySelector('#' + id); if (el) el.value = drafts[id]; else delete drafts[id]; }
       if (kept && kept.id && kept.id !== 'joy-input') { const el = root.querySelector('#' + kept.id); if (el) { el.focus(); try { el.setSelectionRange(kept.start, kept.end); } catch (_) {} } }
       clock(); showDial(); arrange(); drawer();
+      if (window.pineSpace) try { pineSpace.joyFace(root); } catch (_) {}
       voice.after(answered);
       if (waitingBlob) { pending = 'blob'; return; }
       busy = false;
@@ -297,19 +319,20 @@
     send,
     // Asks the app for data (pdf.js, a PDF's bytes); resolves with its JSON answer.
     blob: a => new Promise(res => { blobWait.push(res); send(Object.assign({}, a, { type: 'blob' })); }),
-    ask: text => ask(text),
+    ask: (text, quiet) => ask(text, quiet),
     // Another app shared text or a link with Joy: open Joy with it in the message box.
     shared(text) { shared = String(text); send({ type: 'open_joy' }); },
   };
 
-  function ask(spoken) {
+  function ask(spoken, quiet) {
     const i = root.querySelector('#joy-input');
     const text = typeof spoken === 'string' ? spoken.trim() : i ? i.value.trim() : '';
     if (typeof spoken !== 'string') voice.typed();
+    if (quiet) voice.quietAsk();
     if (!text) return;
     if (i) i.value = '';
     thinking(text);
-    send({ type: 'ask', text, here: window.pineSpace ? pineSpace.screen() : 0 });
+    send({ type: 'ask', text, here: window.pineSpace ? pineSpace.screen() : 0, quiet: !!quiet });
   }
 
   // Talking to Joy, like Siri: tap the mic to speak, Joy answers out loud.
@@ -321,13 +344,17 @@
       : window.webkit && webkit.messageHandlers && webkit.messageHandlers.voice ? c => webkit.messageHandlers.voice.postMessage(JSON.stringify(c))
       : window.pineTestVoice ? c => window.pineTestVoice(JSON.stringify(c))
       : null;
-    const st = { speak: true, wake: false, available: !!native, listening: false, talking: false, turn: false, voices: null, voice: '', asked: false };
+    // `space`: talking to the character in Joy Space (tap it once): no chat box, it listens and answers out loud.
+    const st = { speak: true, wake: false, available: !!native, listening: false, talking: false, turn: false, voices: null, voice: '', asked: false, space: false, said: '' };
+    const inSpace = () => st.space && !root.querySelector('.p-sheet');
+    const bubble = (text, ms) => { if (window.pineSpace && pineSpace.say) pineSpace.say(text, ms, true); };
     const MIC = 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3';
     const SPEAKER = 'M4 9v6h4l5 4V5L8 9H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11';
     const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
     const say = c => native && native(c);
 
     function decorate() {
+      document.documentElement.classList.toggle('pm-space-listening', st.listening && inSpace());
       if (!st.available) return;
       const compose = root.querySelector('.p-compose');
       if (compose && !compose.querySelector('.p-mic')) {
@@ -384,6 +411,7 @@
       return root.querySelector('.p-confirm') ? text + ' Tap Yes on the screen if you want me to go ahead.' : text;
     }
 
+    function talking(on) { document.documentElement.classList.toggle('pm-joy-talking', !!on); }
     function listen() { if (!st.available) return; st.listening = true; say({ do: 'listen' }); decorate(); }
     function stop() { st.listening = false; say({ do: 'stop' }); decorate(); }
     function idle() { st.listening = false; st.turn = false; decorate(); if (st.wake) say({ do: 'wake' }); }
@@ -393,15 +421,37 @@
       // The screen after an action: speak Joy's answer to a spoken question.
       after(answered) {
         decorate();
-        if (!st.turn || (answered !== 'ask' && answered !== 'confirm')) return;
-        if (!root.querySelector('.p-sheet')) { st.turn = false; return; }
+        if ((!st.turn && !st.quiet) || (answered !== 'ask' && answered !== 'confirm')) return;
+        if (!root.querySelector('.p-sheet')) {
+          // Asked out loud and answered on the home screen ("make it snow"): the character says it.
+          const toast = answered === 'ask' && root.querySelector('.p-toast'), said = toast && toast.textContent.trim();
+          const quiet = st.quiet; st.quiet = false;
+          if ((st.turn || quiet) && said) {
+            st.said = said;
+            bubble(said, Math.max(3500, Math.min(14000, said.length * 70)));
+            if (st.turn && st.speak) { st.talking = true; talking(true); say({ do: 'speak', text: said }); return; }
+          }
+          if (st.space && st.turn) return idle();
+          st.turn = false;
+          return;
+        }
+        st.quiet = false;
+        if (!st.turn) return;
         const text = reply();
         if (st.speak && text) { st.talking = true; say({ do: 'speak', text }); }
         else idle();
       },
-      tap() { if (st.listening) stop(); else { st.turn = false; say({ do: 'hush' }); listen(); } },
+      tap() { if (st.listening) stop(); else { st.turn = false; st.space = false; say({ do: 'hush' }); listen(); } },
+      // One tap on the character in Joy Space: talk to it, right there. No microphone: Joy's box opens.
+      talk() {
+        if (!st.available) return send({ type: 'open_joy' });
+        if (st.listening && st.space) { stop(); bubble('Okay, never mind.', 1400); st.space = false; return; }
+        st.space = true; st.turn = false; say({ do: 'hush' }); talking(false);
+        listen(); bubble("I'm listening...", 6000);
+      },
       // Opened as the phone's assistant, or the mic on the home screen: open Joy and listen.
       start() {
+        st.space = false;
         if (!st.available) return send({ type: 'open_joy' });
         if (!root.querySelector('.p-sheet')) send({ type: 'open_joy' });
         say({ do: 'hush' }); listen();
@@ -410,25 +460,31 @@
       toggleSpeak() { st.speak = !st.speak; say({ do: 'set', speak: st.speak }); decorate(); },
       pickVoice(id) { st.voice = id; say({ do: 'set', voice: id }); },
       toggleWake() { st.wake = !st.wake; say({ do: 'set', wake: st.wake }); if (st.wake) say({ do: 'wake' }); decorate(); },
-      closed() { if (st.listening || st.talking) { st.listening = false; st.talking = false; st.turn = false; say({ do: 'stop' }); say({ do: 'hush' }); } },
+      closed() { talking(false); st.space = false; if (st.listening || st.talking) { st.listening = false; st.talking = false; st.turn = false; say({ do: 'stop' }); say({ do: 'hush' }); } },
+      quietAsk() { st.quiet = true; },
       typed() { if (st.listening) stop(); st.turn = false; },
       event(json) {
         const ev = typeof json === 'string' ? JSON.parse(json) : json;
+        // The character's mouth moves while Joy talks.
+        if (ev.type === 'speaking') talking(true);
+        else if (ev.type === 'spoken' || ev.type === 'idle' || ev.type === 'error') talking(false);
         if ('speak' in ev) { st.speak = ev.speak; st.wake = ev.wake; st.available = ev.available; }
         switch (ev.type) {
           case 'ready': if (st.wake && !st.listening && !st.talking) say({ do: 'wake' }); break;
           case 'listening': st.listening = true; break;
-          case 'partial': { const i = root.querySelector('#joy-input'); if (i) i.value = ev.text; break; }
+          case 'partial': { const i = root.querySelector('#joy-input'); if (i) i.value = ev.text; if (inSpace() && ev.text) bubble(ev.text + '...', 6000); break; }
           case 'heard': {
             st.listening = false; st.turn = true; decorate();
+            if (inSpace()) { bubble(ev.text, 4000); if (window.pineSpace && pineSpace.thinking) pineSpace.thinking(true); pine.ask(ev.text, true); return; }
             if (!root.querySelector('.p-sheet')) send({ type: 'open_joy' });
             pine.ask(ev.text);
             return;
           }
-          case 'wake': if (!root.querySelector('.p-sheet')) send({ type: 'open_joy' }); st.listening = true; break;
+          case 'wake': st.space = false; if (!root.querySelector('.p-sheet')) send({ type: 'open_joy' }); st.listening = true; break;
           case 'idle': return idle();
           case 'error': {
             st.listening = false; st.turn = false;
+            if (inSpace()) { st.space = false; bubble(/no match|didn't catch|not hear/i.test(ev.message || '') ? "I didn't catch that. Tap me to try again." : (ev.message || 'Hmm, the mic stopped.'), 3500); break; }
             const chat = root.querySelector('.p-chat');
             if (chat && ev.message) { const d = document.createElement('div'); d.className = 'p-msg joy'; d.textContent = ev.message; chat.appendChild(d); chat.scrollTop = chat.scrollHeight; }
             break;
@@ -440,6 +496,7 @@
             if (st.listening) break; // you tapped the mic while Joy was talking
             // Like Siri: when Joy asks you something back, listen for the answer.
             // Never for a Yes / Not now card; that needs a tap.
+            if (inSpace()) { if (st.turn && /\?\s*$/.test(st.said)) { st.turn = false; listen(); bubble("I'm listening...", 6000); } else { st.space = false; idle(); } return; }
             const followUp = st.turn && root.querySelector('.p-sheet') && !root.querySelector('.p-confirm') && /\?\s*$/.test(reply());
             if (followUp) listen(); else idle();
             return;

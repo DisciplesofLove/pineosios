@@ -50,7 +50,11 @@ impl Default for Store {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct Tile { pub id: String, pub name: String, pub letter: String, pub hue: u16 }
+pub struct Tile { pub id: String, pub name: String, pub letter: String, pub hue: u16,
+    /// The app's Android package, when it has one: the phone shows that app's own icon when it is installed.
+    #[serde(default)] pub package: String,
+    /// The app's web address: its site's own icon stands in when the phone doesn't have the app.
+    #[serde(default)] pub site: String }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct StoreRow { pub id: String, pub name: String, pub about: String, pub category: String, pub developer: String, pub letter: String, pub hue: u16, pub installed: bool, pub joy: Vec<String> }
@@ -135,7 +139,7 @@ impl Store {
     pub fn is_installed(&self, id: &str) -> bool { self.installed.iter().any(|a| a.id == id) }
 
     pub fn tiles(&self) -> Vec<Tile> {
-        self.installed.iter().map(|a| Tile { id: a.id.clone(), name: a.name.clone(), letter: a.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), hue: hue(&a.id) }).collect()
+        self.installed.iter().map(|a| Tile { id: a.id.clone(), name: a.name.clone(), letter: a.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), hue: hue(&a.id), package: a.android.clone().unwrap_or_default(), site: a.url.clone() }).collect()
     }
 
     fn row(&self, a: &StoreApp) -> StoreRow {

@@ -9,6 +9,11 @@ struct ShellView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "pine")
+        config.userContentController.add(context.coordinator, name: "voice")
+        config.userContentController.add(context.coordinator, name: "native")
+        config.userContentController.addUserScript(WKUserScript(source: Native.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = UIColor(red: 6 / 255, green: 7 / 255, blue: 26 / 255, alpha: 1)
@@ -16,12 +21,21 @@ struct ShellView: UIViewRepresentable {
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.navigationDelegate = context.coordinator
         context.coordinator.web = web
+        Voice.shared.web = web
         Pine.worker.async {
             let page = Pine.page()
-            DispatchQueue.main.async { web.loadHTMLString(page, baseURL: nil) }
+            // A localhost origin gives the page working localStorage (tilt, focus,
+            // morning show) and counts as a secure context.
+            DispatchQueue.main.async { web.loadHTMLString(page, baseURL: URL(string: "http://localhost/")) }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             context.coordinator.post(#"{"type":"refresh"}"#)
+            Native.startMotion(web)
+        }
+        // The mic and the voice stop whenever Joy is not on screen.
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+            Voice.shared.pause()
+            Native.stopMotion()
         }
         return web
     }
@@ -32,7 +46,18 @@ struct ShellView: UIViewRepresentable {
         weak var web: WKWebView?
 
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-            if let json = message.body as? String { post(json) }
+            guard let json = message.body as? String else { return }
+            switch message.name {
+            case "voice": Voice.shared.command(json)
+            case "native": Native.command(json)
+            default: post(json)
+            }
+        }
+
+        // Tell the page what voice can do once it has loaded.
+        func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+            Voice.shared.emit("ready")
+            Native.startMotion(w)
         }
 
         func post(_ json: String) {
@@ -45,7 +70,12 @@ struct ShellView: UIViewRepresentable {
 
         // The page is built locally; never navigate anywhere else.
         func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            decisionHandler(a.navigationType == .other ? .allow : .cancel)
+            if a.navigationType == .other { return decisionHandler(.allow) }
+            // A tapped web link opens in Safari.
+            if let url = a.request.url, ["http", "https", "tel", "mailto", "sms"].contains(url.scheme ?? ""), url.host != "localhost" {
+                UIApplication.shared.open(url)
+            }
+            decisionHandler(.cancel)
         }
     }
 }

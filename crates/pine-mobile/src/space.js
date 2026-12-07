@@ -15,10 +15,31 @@
   // walk or a wave carries on: the same element moves into each new space.
   let botEl = null, walking = false;
   const botAt = { x: 0, z: 0 };
+  // What the character wears ({ hat, glasses, cape }), and its moods.
+  let outfit = {}, dressKey = '';
+  const mood = { coldAt: 0, cheerFor: null, happyT: 0 };
+  // The sky and weather: the hour and the weather line (pineSpace.debug or "make it snow" can change them).
+  const sky = { weather: '', force: null, forceUntil: 0, hour: null };
+  // Tilting the phone looks around a little (parallax); off in the studio.
+  const par = { y: 0, t: 0 };
+  let tiltOn = true;
+  try { tiltOn = localStorage.getItem('pm-tilt') !== '0'; } catch (_) {}
+  // Where each tile was drawn, so after a tidy (or a move) the apps glide to their new places.
+  const prevPos = new Map();
+  let glideUntil = 0, lastSaved = {}, tapT = 0;
+  // Build 3: news per app (counts), held while focusing; the morning show; ATOM's jobs on the PC.
+  let seenNews = null, heldNews = new Set(), lastGlance = {}, atomBusy = 0;
+  let focusUntil = 0, focusFrom = 0;
+  // Build 4: the Memory Garden's photos (ids; pictures fetched once), and visiting a friend's space.
+  let garden = [], visiting = null, hostEl = null;
+  const photoUrl = new Map();
+  try { focusUntil = +(localStorage.getItem('pm-focus-until') || 0); focusFrom = +(localStorage.getItem('pm-focus-from') || 0); } catch (_) {}
   const live = () => document.querySelector('.pm-spacepage');
-  const say = (text, ms) => {
+  // `long`: Joy's answer, a few lines in a wider bubble.
+  const say = (text, ms, long) => {
     const b = botEl && botEl.querySelector('.pm-say'); if (!b) return;
-    b.textContent = text; botEl.classList.add('pm-saying');
+    b.textContent = text; botEl.classList.add('pm-saying'); botEl.classList.toggle('pm-long', !!long);
+    if (long) botEl.classList.remove('pm-thinking');
     clearTimeout(say.t); say.t = setTimeout(() => botEl.classList.remove('pm-saying'), ms || 1600);
   };
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -49,7 +70,7 @@
       const r = Math.hypot(at.x, at.z), k = r > 0.01 ? Math.max(0, (r - 0.85) / r) : 0;
       await stroll(at.x * k, at.z * k);
       const poke = () => { const t = document.querySelector(`.pm-spacepage .p-app[data-key="${CSS.escape(item.key)}"]`); if (t) t.classList.add('pm-poked'); return t; };
-      poke(); say(item.say || 'Done!', 1500);
+      poke(); if (!(botEl.classList.contains('pm-long') && botEl.classList.contains('pm-saying'))) say(item.say || 'Done!', 1500);
       await wait(1500);
       const t = poke(); if (t) t.classList.remove('pm-poked');
     }
@@ -175,7 +196,7 @@
     const top = 128, bottom = Math.max(top + 200, h - 220);
     const f = Math.min((w / 2 - 52) / Math.max(0.01, maxX, -minX), (bottom - top) / Math.max(0.01, maxY - minY));
     const cx = w / 2, cy = (top + bottom) / 2 - f * (maxY + minY) / 2;
-    const P = lens(cam.zoom, cam.tilt, cam.yaw);
+    const P = lens(cam.zoom, Math.max(-1.6, Math.min(1.2, cam.tilt + par.t)), cam.yaw + par.y);
     // How big a tile is: about 0.8 of a floor unit across, so tiles keep their spacing
     // however much the space had to shrink to fit.
     const unit = f * base({ x: 0, y: 0.45, z: 0 }).s / base({ x: 0, y: 0.45, z: 0 }).depth / base({ x: 0, y: 0.45, z: 0 }).s;
@@ -199,8 +220,10 @@
     const r = v => { const t = Math.sin(n * 127.1 + v * 311.7) * 43758.5453; return t - Math.floor(t); };
     return { x: r(1), y: r(2) * 0.8, s: 0.4 + r(3) * 1.3, a: 0.25 + r(4) * 0.6 };
   });
-  function floor(cv, P, W) {
+  function floor(cv, P, W, hr) {
     W = W || WORLDS.galaxy;
+    if (hr === undefined) hr = hourNow();
+    const ph = phase(hr), starK = { night: 1.25, dawn: 0.6, dusk: 0.7, day: 0.3 }[ph];
     const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const g = cv.getContext('2d');
@@ -209,8 +232,27 @@
     const drift = cam.yaw * 18;
     for (const s of STARS) {
       const x = ((s.x * w + drift) % w + w) % w;
-      g.globalAlpha = s.a; g.fillStyle = W.star;
+      g.globalAlpha = Math.min(1, s.a * starK); g.fillStyle = W.star;
       g.beginPath(); g.arc(x, s.y * h, s.s, 0, 7); g.fill();
+    }
+    g.globalAlpha = 1;
+    // The sun crosses the sky in the day; the moon at night.
+    const sp = sunAt(w, h, hr), wk = weatherKind();
+    // Hidden behind the clouds in rain, storms and fog; dimmer when it's cloudy.
+    g.globalAlpha = wk === 'rain' || wk === 'storm' || wk === 'fog' ? 0 : wk === 'cloud' ? 0.45 : 1;
+    if (!g.globalAlpha) {} else if (sp.sun) {
+      const glow = g.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, 70);
+      glow.addColorStop(0, 'rgba(255,236,170,.75)'); glow.addColorStop(0.25, 'rgba(255,200,110,.35)'); glow.addColorStop(1, 'rgba(255,170,90,0)');
+      g.fillStyle = glow; g.beginPath(); g.arc(sp.x, sp.y, 70, 0, 7); g.fill();
+      g.fillStyle = ph === 'day' ? '#fff6d6' : '#ffc27a'; g.beginPath(); g.arc(sp.x, sp.y, 17, 0, 7); g.fill();
+    } else {
+      const glow = g.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, 46);
+      glow.addColorStop(0, 'rgba(220,230,255,.35)'); glow.addColorStop(1, 'rgba(220,230,255,0)');
+      g.fillStyle = glow; g.beginPath(); g.arc(sp.x, sp.y, 46, 0, 7); g.fill();
+      g.fillStyle = '#f1f3ff'; g.beginPath(); g.arc(sp.x, sp.y, 13, 0, 7); g.fill();
+      g.globalCompositeOperation = 'destination-out';
+      g.beginPath(); g.arc(sp.x + 6, sp.y - 4, 11.5, 0, 7); g.fill();
+      g.globalCompositeOperation = 'source-over';
     }
     g.globalAlpha = 1;
     const ring = (r, style, width) => {
@@ -242,14 +284,534 @@
     ring(0.42, `rgba(${W.ring},.35)`, 6);
   }
 
+
+  // The hour (with a fraction), unless pineSpace.debug set one.
+  const hourNow = () => { if (sky.hour !== null) return sky.hour; const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
+  const phase = h => h >= 5 && h < 7.5 ? 'dawn' : h >= 7.5 && h < 17.5 ? 'day' : h >= 17.5 && h < 20 ? 'dusk' : 'night';
+  // Where the sun (6 AM to 8 PM) or the moon is: an arc over the space, drifting as it turns.
+  function sunAt(w, h, hr) {
+    const day = hr >= 6 && hr < 20, t = day ? (hr - 6) / 14 : ((hr + 4) % 24) / 10;
+    const k = Math.max(0, Math.min(1, t)), span = w + 160;
+    const x = (((w * (0.12 + 0.76 * k) + cam.yaw * 30) % span) + span) % span - 80;
+    return { sun: day, x, y: 150 + (1 - Math.sin(Math.PI * k)) * 110 };
+  }
+  // The weather in the space: "make it snow" for a while, else the weather app's line.
+  function weatherKind() {
+    const w = (Date.now() < sky.forceUntil && sky.force ? sky.force : sky.weather).toLowerCase();
+    return /thunder|storm/.test(w) ? 'storm' : /snow|sleet|flurr/.test(w) ? 'snow' : /rain|drizzle|shower/.test(w) ? 'rain'
+      : /fog|mist|haze/.test(w) ? 'fog' : /cloud|overcast/.test(w) ? 'cloud' : /clear|sun/.test(w) ? 'clear' : '';
+  }
+  function greeting() {
+    const h = hourNow(), wk = weatherKind();
+    if (h >= 22 || h < 5) return 'Up late? Hi!';
+    if (wk === 'snow') return 'It\'s snowing! ❄️';
+    if (wk === 'rain' || wk === 'storm') return 'Rainy day! Stay dry ☔';
+    if (wk === 'clear' && h >= 7.5 && h < 17.5) return 'Sunny day! ☀️';
+    return h < 12 ? 'Good morning!' : h < 17.5 ? 'Good afternoon!' : 'Good evening!';
+  }
+  const playOn = (cls, ms) => { if (!botEl) return; botEl.classList.remove(cls); void botEl.offsetWidth; botEl.classList.add(cls); clearTimeout(botEl['_t' + cls]); botEl['_t' + cls] = setTimeout(() => botEl.classList.remove(cls), ms); };
+  // Little things that float up from the character: hearts, notes, confetti.
+  function sprinkle(chars, n, cls) {
+    if (!botEl) return;
+    for (let k = 0; k < n; k++) {
+      const e = document.createElement('i'); e.className = 'pm-fly ' + (cls || '');
+      e.textContent = chars[k % chars.length];
+      e.style.left = (20 + Math.random() * 60) + '%';
+      e.style.setProperty('--dx', ((Math.random() - 0.5) * 70).toFixed(0) + 'px');
+      e.style.animationDelay = (k * 90) + 'ms';
+      botEl.appendChild(e); setTimeout(() => e.remove(), 1600 + k * 90);
+    }
+  }
+  const happy = () => { playOn('pm-happy', 4000); };
+  function giggle() {
+    if (!botEl || walking) return;
+    playOn('pm-giggle', 900); happy();
+    sprinkle(['💖', '💕', '💗'], 4);
+    const lines = ['Hehe! That tickles!', 'Hee hee!', 'More pets please!', 'I love that!', 'Purr... I mean, beep!'];
+    say(lines[Math.floor(Math.random() * lines.length)], 1500);
+    if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
+  }
+  function dance() {
+    if (!botEl || walking) return;
+    playOn('pm-dance', 2500); happy();
+    sprinkle(['♪', '♫', '♪', '✨'], 6, 'pm-note');
+    const lines = ['Dance party!', 'Watch my moves!', 'Woo hoo!', 'Boogie time!'];
+    say(lines[Math.floor(Math.random() * lines.length)], 2200);
+  }
+  function cheer() {
+    if (!botEl) return;
+    playOn('pm-cheer', 2200); happy();
+    sprinkle(['🎉', '✨', '⭐', '🎊', '✨'], 8, 'pm-confetti');
+    say('ATOM finished it! 🎉', 2400);
+  }
+  function spin() { if (!botEl) return; playOn('pm-spin', 1000); sprinkle(['✨', '✨', '✨'], 3); }
+  // A new outfit: swap the picture, keep the character where it is (mid-walk too).
+  function redress() {
+    if (!botEl || !window.pineAvatars) return;
+    const old = botEl.querySelector('svg'), t = document.createElement('div');
+    t.innerHTML = pineAvatars.svg(avatarId, outfit);
+    if (old) old.replaceWith(t.firstElementChild); else botEl.prepend(t.firstElementChild);
+    botEl.dataset.dress = dressKey;
+    const f = document.querySelector('.pm-joyface');
+    if (f) f.innerHTML = pineAvatars.svg(avatarId, outfit);
+  }
+
+  // Weather inside the space: rain, snow, a storm's flashes, sunbeams, clouds, fog, shooting stars.
+  // One loop for whichever space is showing; it stops while the space can't be seen.
+  const fx = { page: null, cv: null, flash: null, kind: '', drops: [], flakes: [], clouds: [], star: null, nextBolt: 0, nextStar: 0, last: 0, run: 0, t: 0 };
+  function weatherFx(page, cv, flash) {
+    fx.page = page; fx.cv = cv; fx.flash = flash;
+    if (!fx.run) fx.run = requestAnimationFrame(fxStep);
+  }
+  function fxStep(now) {
+    fx.run = 0;
+    const page = fx.page, cv = fx.cv;
+    if (!page || !page.isConnected) return;
+    // Out of sight (in the background, or Joy's chat over it): check again in a while.
+    const off = document.hidden || document.querySelector('.p-sheet') || page.getBoundingClientRect().left > innerWidth / 2 || page.getBoundingClientRect().right < innerWidth / 2;
+    if (off) { setTimeout(() => { if (!fx.run) fx.run = requestAnimationFrame(fxStep); }, 1000); return; }
+    // Nothing in the sky right now: look again in a second instead of drawing every frame.
+    const k0 = weatherKind(), p0 = phase(hourNow());
+    if (!k0 && p0 !== 'night') { if (fx.kind !== '') { fx.kind = ''; page.dataset.weather = ''; cv.getContext('2d').clearRect(0, 0, cv.width, cv.height); } setTimeout(() => { if (!fx.run) fx.run = requestAnimationFrame(fxStep); }, 1000); return; }
+    fx.run = requestAnimationFrame(fxStep);
+    if (now - fx.last < 45) return;
+    const dt = Math.min(0.1, (now - (fx.last || now)) / 1000); fx.last = now; fx.t += dt;
+    const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const kind = weatherKind(), hr = hourNow(), ph = phase(hr);
+    if (kind !== fx.kind) { fx.kind = kind; page.dataset.weather = kind; }
+    if (page.dataset.weather !== kind) page.dataset.weather = kind;
+    const R = Math.random;
+    if (kind === 'rain' || kind === 'storm') {
+      const want = kind === 'storm' ? 150 : 100;
+      while (fx.drops.length < want) fx.drops.push({ x: R() * w, y: R() * h, v: 520 + R() * 380, l: 9 + R() * 12, a: 0.25 + R() * 0.35 });
+      fx.drops.length = want;
+      const wind = kind === 'storm' ? -110 : -40;
+      g.lineWidth = 1.2; g.lineCap = 'round';
+      for (const d of fx.drops) {
+        d.y += d.v * dt; d.x += wind * dt;
+        if (d.y > h) { d.y = -d.l; d.x = R() * (w + 60); if (R() < 0.3) fx.splash = (fx.splash || []).concat([{ x: d.x, y: h * (0.55 + R() * 0.4), r: 1, a: 0.5 }]).slice(-14); }
+        if (d.x < -20) d.x += w + 40;
+        g.strokeStyle = `rgba(190,215,255,${d.a})`;
+        g.beginPath(); g.moveTo(d.x, d.y); g.lineTo(d.x + wind * 0.02, d.y + d.l); g.stroke();
+      }
+      for (const sp of fx.splash || []) { sp.r += 30 * dt; sp.a -= 1.1 * dt; if (sp.a > 0) { g.strokeStyle = `rgba(200,225,255,${sp.a})`; g.beginPath(); g.ellipse(sp.x, sp.y, sp.r * 2, sp.r * 0.6, 0, 0, 7); g.stroke(); } }
+      if (fx.splash) fx.splash = fx.splash.filter(sp => sp.a > 0);
+      if (kind === 'storm') {
+        if (!fx.nextBolt) fx.nextBolt = now + 2500 + R() * 4000;
+        if (now > fx.nextBolt) {
+          fx.nextBolt = now + 5000 + R() * 8000;
+          fx.flash.classList.remove('pm-flashing'); void fx.flash.offsetWidth; fx.flash.classList.add('pm-flashing');
+          if (botEl && !walking && R() < 0.5) { playOn('pm-startle', 700); setTimeout(() => say(R() < 0.5 ? 'Whoa!' : 'Eek, thunder!', 1200), 150); }
+        }
+      }
+    } else fx.drops.length = 0;
+    if (kind === 'snow') {
+      while (fx.flakes.length < 80) fx.flakes.push({ x: R() * w, y: R() * h, r: 1.2 + R() * 2.6, v: 28 + R() * 40, ph: R() * 6 });
+      g.fillStyle = '#ffffff';
+      for (const f of fx.flakes) {
+        f.y += f.v * dt; f.x += Math.sin(fx.t * 1.3 + f.ph) * 18 * dt;
+        if (f.y > h) { f.y = -4; f.x = R() * w; }
+        g.globalAlpha = 0.55 + f.r / 8; g.beginPath(); g.arc(f.x, f.y, f.r, 0, 7); g.fill();
+      }
+      g.globalAlpha = 1;
+    } else fx.flakes.length = 0;
+    if (kind === 'cloud' || kind === 'rain' || kind === 'storm') {
+      while (fx.clouds.length < 5) fx.clouds.push({ x: R() * w, y: 110 + R() * 150, s: 50 + R() * 60, v: 6 + R() * 10 });
+      const dark = kind === 'cloud' ? (ph === 'day' ? '255,255,255' : '190,190,220') : '120,125,150';
+      for (const c of fx.clouds) {
+        c.x += c.v * dt; if (c.x - c.s * 2 > w) { c.x = -c.s * 2; c.y = 110 + R() * 150; }
+        for (const [ox, oy, k] of [[0, 0, 1], [-0.8, 0.25, 0.7], [0.85, 0.2, 0.75], [0.3, -0.35, 0.65]]) {
+          const x = c.x + ox * c.s, y = c.y + oy * c.s, r = c.s * k;
+          const gr = g.createRadialGradient(x, y, 0, x, y, r);
+          gr.addColorStop(0, `rgba(${dark},.22)`); gr.addColorStop(1, `rgba(${dark},0)`);
+          g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+        }
+      }
+    } else fx.clouds.length = 0;
+    if (kind === 'fog') {
+      for (let k = 0; k < 4; k++) {
+        const y = h * (0.35 + k * 0.15) + Math.sin(fx.t * 0.4 + k) * 12, x = ((fx.t * (12 + k * 6)) % (w * 2)) - w;
+        const gr = g.createLinearGradient(0, y - 40, 0, y + 40);
+        gr.addColorStop(0, 'rgba(220,225,240,0)'); gr.addColorStop(0.5, 'rgba(220,225,240,.16)'); gr.addColorStop(1, 'rgba(220,225,240,0)');
+        g.fillStyle = gr; g.fillRect(x, y - 40, w * 2, 80);
+      }
+    }
+    if (kind === 'clear' && ph !== 'night') {
+      // Sunbeams fanning out from the sun, turning slowly.
+      const sp = sunAt(w, h, hr);
+      if (sp.sun) for (let k = 0; k < 7; k++) {
+        const a = fx.t * 0.08 + k * (Math.PI * 2 / 7), len = Math.max(w, h);
+        const gr = g.createRadialGradient(sp.x, sp.y, 20, sp.x, sp.y, len * 0.7);
+        gr.addColorStop(0, 'rgba(255,236,170,.16)'); gr.addColorStop(1, 'rgba(255,236,170,0)');
+        g.fillStyle = gr; g.beginPath(); g.moveTo(sp.x, sp.y);
+        g.arc(sp.x, sp.y, len, a - 0.09, a + 0.09); g.closePath(); g.fill();
+      }
+    }
+    if ((kind === 'clear' || kind === '') && ph === 'night') {
+      // Now and then, a shooting star.
+      if (!fx.nextStar) fx.nextStar = now + 3000 + R() * 6000;
+      if (!fx.star && now > fx.nextStar) { fx.star = { x: R() * w * 0.8 + w * 0.1, y: 90 + R() * 120, vx: 380 + R() * 200, vy: 120 + R() * 60, life: 0.9 }; fx.nextStar = now + 7000 + R() * 12000; }
+      const st = fx.star;
+      if (st) {
+        st.x += st.vx * dt; st.y += st.vy * dt; st.life -= dt;
+        const gr = g.createLinearGradient(st.x, st.y, st.x - st.vx * 0.16, st.y - st.vy * 0.16);
+        gr.addColorStop(0, `rgba(255,255,255,${Math.max(0, st.life)})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        g.strokeStyle = gr; g.lineWidth = 2; g.beginPath(); g.moveTo(st.x, st.y); g.lineTo(st.x - st.vx * 0.16, st.y - st.vy * 0.16); g.stroke();
+        if (st.life <= 0) fx.star = null;
+      }
+    }
+  }
+
+  // Tilt the phone: the space shifts a little, as if looking around it. It slowly re-centers
+  // on however the phone is held.
+  let tiltBase = null;
+  addEventListener('deviceorientation', e => {
+    if (!tiltOn || e.beta == null || e.gamma == null) return;
+    const b = Math.max(-80, Math.min(80, e.beta)), gm = Math.max(-60, Math.min(60, e.gamma));
+    if (!tiltBase) tiltBase = { b, g: gm };
+    tiltBase.b += (b - tiltBase.b) * 0.015; tiltBase.g += (gm - tiltBase.g) * 0.015;
+    const ty = Math.max(-0.32, Math.min(0.32, (gm - tiltBase.g) * 0.014)), tt = Math.max(-0.28, Math.min(0.28, (b - tiltBase.b) * 0.011));
+    const ny = par.y + (ty - par.y) * 0.3, nt = par.t + (tt - par.t) * 0.3;
+    if (Math.abs(ny - par.y) + Math.abs(nt - par.t) < 0.0015) return;
+    par.y = ny; par.t = nt;
+    const p = live(); if (p && p._later && !document.querySelector('.pm-lifting')) p._later();
+  });
+  // Shake the phone: this screen's apps fly back onto their rings.
+  let peaks = [], lastShake = 0;
+  addEventListener('devicemotion', e => {
+    const a = e.accelerationIncludingGravity || e.acceleration;
+    if (!a || a.x == null) return;
+    const m = Math.hypot(a.x, a.y || 0, a.z || 0), now = Date.now();
+    if (Math.abs(m - 9.81) > 12 && (!peaks.length || now - peaks[peaks.length - 1] > 110)) peaks.push(now);
+    peaks = peaks.filter(t => now - t < 1000);
+    if (peaks.length >= 3 && now - lastShake > 2500) { peaks = []; lastShake = now; shook(); }
+  });
+  function shook() {
+    const p = live();
+    if (!p || document.querySelector('.p-sheet, .pm-studio, .pm-lifting, .p-menu')) return;
+    const r = p.getBoundingClientRect(); if (r.right < innerWidth / 2 || r.left > innerWidth / 2) return;
+    const mine = Array.from(p.querySelectorAll('.p-app[data-key]')).filter(b => +b.dataset.screen === cur).map(b => b.dataset.key);
+    spin();
+    if (!mine.some(k => k in lastSaved)) { say('Already tidy!', 1400); return; }
+    say('Tidying up!', 1400);
+    glideUntil = Date.now() + 1200;
+    if (window.pineSpace.act) window.pineSpace.act({ type: 'home_tidy', page: cur });
+  }
+
+  // Joy's chat shows the character's face (its mouth moves while Joy talks).
+  function joyFace(root) {
+    const head = root.querySelector('.p-sheet header');
+    if (!head || !window.pineAvatars) return;
+    let f = head.querySelector('.pm-joyface');
+    if (f && f.dataset.dress === dressKey) return;
+    if (!f) { f = document.createElement('span'); f.className = 'pm-joyface'; f.setAttribute('aria-hidden', 'true'); const orb = head.querySelector('.p-orb'); if (orb) { orb.style.display = 'none'; orb.after(f); } else head.prepend(f); }
+    f.dataset.dress = dressKey; f.innerHTML = pineAvatars.svg(avatarId, outfit);
+  }
+
+  // A paper plane flies in from the edge of the sky and lands on the app with news
+  // (or, for an app that isn't on this screen, on the character).
+  function plane(key) {
+    const p = live(); if (!p) return;
+    const tile = p.querySelector(`.p-app[data-key="${CSS.escape(key)}"]`);
+    const onScreen = tile && +tile.dataset.screen === cur && tile.style.visibility !== 'hidden';
+    const target = onScreen ? (tile.querySelector('i') || tile) : botEl && botEl.querySelector('svg');
+    if (!target) return;
+    const pr = p.getBoundingClientRect(), r = target.getBoundingClientRect();
+    const tx = r.left + r.width / 2 - pr.left, ty = r.top + r.height * 0.3 - pr.top;
+    const fromLeft = tx > pr.width / 2, sx = fromLeft ? -40 : pr.width + 40, sy = 120 + Math.random() * 60;
+    const el = document.createElement('i'); el.className = 'pm-plane';
+    el.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 15 L30 3 L22 29 L15 19 Z" fill="#fff"/><path d="M15 19 L30 3 L11 17 Z" fill="#d9dcff"/><path d="M15 19 L14 26 L19 22" fill="#b9bdf0"/></svg>';
+    p.appendChild(el);
+    const dir = fromLeft ? 1 : -1, mx = (sx + tx) / 2, my = Math.min(sy, ty) - 70;
+    const pts = [[sx, sy], [mx - dir * 30, my + 40], [mx + dir * 40, my - 20], [tx - dir * 30, ty - 40], [tx, ty]];
+    const rot = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI + 45;
+    const frames = pts.map((q, i) => ({ transform: `translate(${q[0]}px,${q[1]}px) translate(-50%,-50%) rotate(${rot(pts[Math.max(0, i - 1)], pts[Math.min(pts.length - 1, i + (i ? 0 : 1))])}deg) scale(${i === pts.length - 1 ? 0.5 : 1})`, opacity: i === pts.length - 1 ? 0.2 : 1 }));
+    const run = el.animate ? el.animate(frames, { duration: 1500, easing: 'cubic-bezier(.4,.1,.4,1)', fill: 'forwards' }) : null;
+    const land = () => {
+      el.remove();
+      const t = onScreen && document.querySelector(`.pm-spacepage .p-app[data-key="${CSS.escape(key)}"]`);
+      if (t) { t.classList.add('pm-landed'); setTimeout(() => t.classList.remove('pm-landed'), 900); }
+      else if (!walking) { playOn('pm-startle', 600); say(key === '_other' ? 'You got a notification!' : 'News for an app on another screen!', 1800); }
+    };
+    if (run) run.onfinish = land; else setTimeout(land, 1500);
+  }
+
+  // An app dropped on (or flicked at) the character: it catches it and helps with it.
+  const HELP = { 'app:weather': "What's the weather today?", 'app:calendar': "What's on my calendar today?", 'app:clock': 'What alarms and timers do I have?',
+    'app:notes': 'What are my latest notes?', 'app:calc': 'What can you calculate for me?', 'app:contacts': 'Who did I add to my contacts lately?', 'app:files': 'What files did I get lately?',
+    'app:store': 'What apps can I install?', 'app:plan': "How's my phone plan?", 'app:messages': 'Do I have new messages?' };
+  function catchApp(key, name) {
+    if (!botEl) return;
+    playOn('pm-catchit', 900); sprinkle(['✨', '⭐'], 3);
+    const q = HELP[key] || (key.startsWith('pkg:') ? 'What did I miss?' : `What can you do with ${name || 'this app'}?`);
+    say(`Ooh, ${name || 'that'}! Let me help.`, 1600);
+    setTimeout(() => {
+      if (window.pineSpace.thinking) window.pineSpace.thinking(true);
+      if (window.pine && window.pine.ask) window.pine.ask(q, true);
+    }, 700);
+  }
+
+  // The morning show: once a day, between 5 and 11:30 in the morning.
+  const today = () => new Date().toDateString();
+  function morningDue() {
+    const h = hourNow();
+    let done = ''; try { done = localStorage.getItem('pm-morning') || ''; } catch (_) {}
+    // Not under test automation (tests start it themselves).
+    return !navigator.webdriver && h >= 5 && h < 11.5 && done !== today() && !document.querySelector('.p-sheet') && Date.now() >= focusUntil;
+  }
+  async function morningShow(asked) {
+    try { localStorage.setItem('pm-morning', today()); } catch (_) {}
+    const p = live(); if (!p || walking) return;
+    p.classList.add('pm-sunrise'); setTimeout(() => p.classList.remove('pm-sunrise'), 4200);
+    playOn('pm-hello', 1900);
+    say(hourNow() < 12 ? 'Good morning! ☀️ Here\'s your day.' : 'Here\'s your day!', 2200);
+    await wait(2300);
+    const g = lastGlance, list = [];
+    const has = k => p.querySelector(`.p-app[data-key="${k}"]`);
+    if (g.weather && has('app:weather')) list.push({ key: 'app:weather', say: 'Weather: ' + g.weather });
+    if (has('app:calendar')) list.push({ key: 'app:calendar', say: g.calendar ? 'Next up: ' + g.calendar : 'Nothing on your calendar today!' });
+    if (g.clock && has('app:clock')) list.push({ key: 'app:clock', say: g.clock });
+    if (list.length) await walk(list);
+    const apps = Object.keys(seenNews || {}).length, total = Object.values(seenNews || {}).reduce((a, b) => a + (+b || 0), 0);
+    if (total) { say(total === 1 ? 'You have 1 notification waiting.' : `You have ${total} notifications from ${apps} app${apps === 1 ? '' : 's'}.`, 2400); await wait(2500); }
+    if (atomBusy) { say('ATOM is already working on your PC.', 2200); await wait(2300); }
+    playOn('pm-cheer', 2200); sprinkle(['☀️', '✨', '🌼'], 5, 'pm-confetti');
+    say('Have a wonderful day!', 2400);
+  }
+
+  // Focus: a calm bubble over the space for so many minutes; news waits until it's over.
+  let focusTick = 0;
+  function startFocus(min) {
+    focusFrom = Date.now(); focusUntil = focusFrom + min * 60000;
+    try { localStorage.setItem('pm-focus-until', focusUntil); localStorage.setItem('pm-focus-from', focusFrom); } catch (_) {}
+    const p = live(); if (p) p.classList.add('pm-focus');
+    focusBadge(true); playOn('pm-hello', 900);
+    say(`Focus time! ${min} minutes. 🎧`, 2200);
+  }
+  function endFocus(early) {
+    const was = focusUntil; focusUntil = 0;
+    try { localStorage.removeItem('pm-focus-until'); localStorage.removeItem('pm-focus-from'); } catch (_) {}
+    const p = live(); if (p) p.classList.remove('pm-focus');
+    focusBadge(false);
+    if (!was) return;
+    const held = [...heldNews]; heldNews.clear();
+    playOn('pm-cheer', 2200); sprinkle(['🎉', '✨', '⭐'], 6, 'pm-confetti');
+    say(held.length ? `Focus done! ${held.length} app${held.length === 1 ? '' : 's'} sent news.` : (early ? 'Focus is over. Nice work!' : 'Focus done! Great job! 🎉'), 2600);
+    held.slice(0, 4).forEach((k, i) => setTimeout(() => plane(k), 1200 + i * 650));
+  }
+  // The timer under the character while focusing, with a way out.
+  function focusBadge(on) {
+    if (!botEl) return;
+    let f = botEl.querySelector('.pm-ftime');
+    if (!on) { if (f) f.remove(); botEl.classList.remove('pm-focusing'); clearInterval(focusTick); focusTick = 0; return; }
+    botEl.classList.add('pm-focusing');
+    if (!f) {
+      f = document.createElement('span'); f.className = 'pm-ftime';
+      f.innerHTML = '<svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" class="pm-ftrack"/><circle cx="18" cy="18" r="15" class="pm-fleft"/></svg><b></b><em role="button" tabindex="0">End</em>';
+      f.querySelector('em').addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); endFocus(true); });
+      f.querySelector('em').addEventListener('pointerdown', e => e.stopPropagation());
+      botEl.appendChild(f);
+    }
+    const tick = () => {
+      if (Date.now() >= focusUntil) return endFocus(false);
+      const left = focusUntil - Date.now(), all = Math.max(1, focusUntil - focusFrom);
+      f.querySelector('b').textContent = left >= 60000 ? Math.ceil(left / 60000) + ' min' : Math.ceil(left / 1000) + ' s';
+      f.querySelector('.pm-fleft').style.strokeDashoffset = (94.25 * (1 - left / all)).toFixed(1);
+    };
+    tick();
+    if (!focusTick) focusTick = setInterval(tick, 1000);
+  }
+
+  // A garden photo, as a data URL (asked of the app once, then kept).
+  function gardenPic(id) {
+    if (photoUrl.has(id)) return Promise.resolve(photoUrl.get(id));
+    if (!(window.pine && window.pine.blob)) return Promise.resolve(null);
+    const p = window.pine.blob({ what: 'garden', id }).then(r => { const u = r && r.b64 ? 'data:image/jpeg;base64,' + r.b64 : null; if (u) photoUrl.set(id, u); else photoUrl.delete(id); return u; }).catch(() => { photoUrl.delete(id); return null; });
+    photoUrl.set(id, null);
+    return p;
+  }
+  const plantedOn = id => { const d = new Date(+id); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }); };
+  // Plant photos: the phone's picker, or (anywhere else) a file box. Pictures are made small first.
+  function plant() {
+    if (window.PineAndroid && window.PineAndroid.pick) { say('Pick some photos to plant! 🌱', 2000); return window.PineAndroid.pick('garden'); }
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'pm-plant'; inp.hidden = true;
+    inp.addEventListener('change', async () => {
+      const out = [];
+      for (const f of Array.from(inp.files || []).slice(0, 12)) {
+        try {
+          const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+          const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+          const k = Math.min(1, 720 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+          c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          out.push(c.toDataURL('image/jpeg', 0.84).split(',')[1]);
+        } catch (_) {}
+      }
+      inp.remove();
+      if (out.length && window.pineSpace.act) window.pineSpace.act({ type: 'garden_add', b64: out });
+    });
+    document.body.appendChild(inp);
+    inp.click();
+  }
+  // Show off the garden: the space turns slowly all the way round.
+  function gardenTour(page) {
+    if (!page.isConnected || !garden.length) { if (!garden.length) say('Plant a photo to start your garden! 🌱', 2400); return; }
+    say(garden.length === 1 ? 'Your Memory Garden! 🌷' : `Your Memory Garden: ${garden.length} memories 🌷`, 2600);
+    const from = cam.yaw, t0 = performance.now(), dur = 7000;
+    const step = now => { if (!page.isConnected) return; const t = Math.min(1, (now - t0) / dur), e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; cam.yaw = from + e * Math.PI * 2; if (page._place) page._place(); if (t < 1 && !document.querySelector('.pm-lifting')) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+  // A photo, big: when it was planted, and what to do with it.
+  function lightbox(id) {
+    document.querySelectorAll('.pm-lightbox').forEach(e => e.remove());
+    const m = document.createElement('div'); m.className = 'pm-lightbox';
+    const scrim = document.createElement('button'); scrim.className = 'pm-stscrim'; scrim.setAttribute('aria-label', 'Close');
+    const card = document.createElement('div'); card.className = 'pm-lbcard';
+    const img = document.createElement('img'); img.alt = 'A photo from your Memory Garden';
+    gardenPic(id).then(u => { if (u) img.src = u; });
+    const cap = document.createElement('p'); cap.textContent = plantedOn(id) ? 'Planted ' + plantedOn(id) : 'In your Memory Garden';
+    const row = document.createElement('div'); row.className = 'pm-lbrow';
+    const btn = (cls, text, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = text; b.addEventListener('click', fn); row.appendChild(b); return b; };
+    const close = () => m.remove();
+    btn('pm-lbcard-btn primary pm-lbpost', 'Make a postcard', () => { close(); postcard(id); });
+    btn('pm-lbcard-btn pm-lbremove', 'Remove', () => { close(); garden = garden.filter(g => g !== id); photoUrl.delete(id); if (window.pineSpace.act) window.pineSpace.act({ type: 'garden_remove', id }); say('Okay, I took it out.', 1600); });
+    btn('pm-lbcard-btn pm-lbclose', 'Close', close);
+    scrim.addEventListener('click', close);
+    card.appendChild(img); card.appendChild(cap); card.appendChild(row);
+    m.appendChild(scrim); m.appendChild(card); document.body.appendChild(m);
+    say(['I love this one! 💕', 'What a memory!', 'Aww!', 'This one makes me smile.'][Math.floor(Math.random() * 4)], 1800);
+  }
+
+  // Postcards: the character (in its outfit) in your world, maybe a garden photo, and your words.
+  const svgUrl = svg => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="680" '));
+  const loadImg = src => new Promise(ok => { if (!src) return ok(null); const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+  async function drawPostcard(cv, photoId, text) {
+    const W = WORLDS[visiting ? (WORLDS[visiting.t] ? visiting.t : 'galaxy') : worldOf(cur)], w = 1080, h = 1350;
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d');
+    const sky = g.createRadialGradient(w / 2, h * 0.42, 40, w / 2, h * 0.5, h * 0.8);
+    sky.addColorStop(0, W.sky[0]); sky.addColorStop(0.5, W.sky[1]); sky.addColorStop(1, W.sky[2]);
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    W.neb.forEach((c, k) => { const x = [0.2, 0.85, 0.5][k] * w, y = [0.25, 0.4, 0.75][k] * h, r = g.createRadialGradient(x, y, 0, x, y, 420); r.addColorStop(0, `rgba(${c},.28)`); r.addColorStop(1, `rgba(${c},0)`); g.fillStyle = r; g.fillRect(0, 0, w, h); });
+    STARS.forEach(s => { g.globalAlpha = s.a; g.fillStyle = W.star; g.beginPath(); g.arc(s.x * w, s.y * h * 0.9, s.s * 2.2, 0, 7); g.fill(); });
+    g.globalAlpha = 1;
+    for (let k = 0; k < 5; k++) { g.strokeStyle = `rgba(${k % 2 ? W.ring2 : W.ring},${0.35 - k * 0.05})`; g.lineWidth = 3; g.beginPath(); g.ellipse(w * 0.62, h * 0.86, 140 + k * 110, 40 + k * 32, 0, 0, 7); g.stroke(); }
+    const photo = photoId ? await loadImg(await gardenPic(photoId)) : null;
+    if (photo) {
+      g.save(); g.translate(w * 0.36, h * 0.33); g.rotate(-0.08);
+      const s = Math.min(560 / photo.width, 560 / photo.height), pw = photo.width * s, ph = photo.height * s;
+      g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 40; g.shadowOffsetY = 18;
+      g.fillStyle = '#fffdf6'; g.fillRect(-pw / 2 - 26, -ph / 2 - 26, pw + 52, ph + 120);
+      g.shadowColor = 'transparent'; g.drawImage(photo, -pw / 2, -ph / 2, pw, ph);
+      g.restore();
+    }
+    const av = window.pineAvatars ? await loadImg(svgUrl(pineAvatars.svg(avatarId, outfit))) : null;
+    if (av) { g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 30; g.drawImage(av, photo ? w - 470 : w / 2 - 240, photo ? h - 780 : h * 0.2, 480, 680); g.shadowColor = 'transparent'; }
+    // The postmark.
+    g.save(); g.translate(w - 150, 150); g.rotate(0.2); g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 5;
+    g.beginPath(); g.arc(0, 0, 90, 0, 7); g.stroke(); g.beginPath(); g.arc(0, 0, 72, 0, 7); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.85)'; g.font = '700 26px sans-serif'; g.textAlign = 'center';
+    g.fillText('JOY SPACE', 0, -8); g.font = '600 22px sans-serif'; g.fillText(new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), 0, 26);
+    g.restore();
+    // The words.
+    g.textAlign = 'left'; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 16;
+    g.font = '800 72px sans-serif';
+    const words = (text || '').split(/\s+/), lines = []; let line = '';
+    for (const wd of words) { const t = line ? line + ' ' + wd : wd; if (g.measureText(t).width > w - 140 && line) { lines.push(line); line = wd; } else line = t; }
+    if (line) lines.push(line);
+    lines.slice(0, 4).forEach((l, k) => g.fillText(l, 70, h - 90 - (Math.min(4, lines.length) - 1 - k) * 86));
+    g.shadowBlur = 0; g.font = '600 28px sans-serif'; g.fillStyle = 'rgba(255,255,255,.7)'; g.fillText('from my Joy Space ✨', 70, h - 36);
+  }
+  async function postcard(photoId) {
+    document.querySelectorAll('.pm-postcard').forEach(e => e.remove());
+    if (photoId === undefined && garden.length) photoId = garden[garden.length - 1];
+    const m = document.createElement('div'); m.className = 'pm-postcard';
+    const scrim = document.createElement('button'); scrim.className = 'pm-stscrim'; scrim.setAttribute('aria-label', 'Close');
+    const card = document.createElement('div'); card.className = 'pm-pcsheet';
+    const title = document.createElement('b'); title.className = 'pm-sttitle'; title.textContent = 'A postcard from ' + (window.pineAvatars ? pineAvatars.name(avatarId) : 'me');
+    const cv = document.createElement('canvas'); cv.className = 'pm-pccanvas';
+    const input = document.createElement('input'); input.id = 'pm-pctext'; input.maxLength = 80; input.value = 'Greetings from my Joy Space! 💫'; input.setAttribute('aria-label', 'Postcard words');
+    const row = document.createElement('div'); row.className = 'pm-lbrow';
+    const btn = (cls, text, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = text; b.addEventListener('click', fn); row.appendChild(b); return b; };
+    let pick = garden.indexOf(photoId);
+    const redraw = async () => { await drawPostcard(cv, pick >= 0 ? garden[pick] : null, input.value); window.pineSpace.lastPostcard = cv.toDataURL('image/png'); };
+    const close = () => m.remove();
+    btn('pm-lbcard-btn primary pm-pcshare', 'Send it', async () => {
+      await redraw();
+      const url = window.pineSpace.lastPostcard;
+      { const nat = window.PineAndroid || window.PineIOS; if (nat && nat.sharePicture) nat.sharePicture(url, 'Joy postcard.png', input.value); }
+      window.pineSpace.sentPostcard = url;
+      close(); playOn('pm-hello', 1200); say('Postcard on its way! 💌', 2000);
+    });
+    btn('pm-lbcard-btn pm-pcsave', 'Save', async () => {
+      await redraw();
+      { const nat = window.PineAndroid || window.PineIOS; if (nat && nat.savePicture) nat.savePicture(window.pineSpace.lastPostcard, 'Joy postcard ' + new Date().toISOString().slice(0, 10) + '.png', '', false); }
+      say('Saved to your photos!', 1800);
+    });
+    if (garden.length) btn('pm-lbcard-btn pm-pcphoto', 'Photo', () => { pick = pick + 1 >= garden.length ? -1 : pick + 1; redraw(); });
+    btn('pm-lbcard-btn pm-lbclose', 'Close', close);
+    let t = 0; input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(redraw, 250); });
+    scrim.addEventListener('click', close);
+    card.appendChild(title); card.appendChild(cv); card.appendChild(input); card.appendChild(row);
+    m.appendChild(scrim); m.appendChild(card); document.body.appendChild(m);
+    await redraw();
+  }
+
+  // Visiting: a friend's space travels as a joyspace- link (their name, character, world and app names; no photos).
+  function decodeVisit(link) {
+    if (!link || !link.startsWith('joyspace-')) return null;
+    try {
+      const b = atob(link.slice(9).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((link.length - 9 + 3) % 4));
+      const v = JSON.parse(decodeURIComponent(escape(b)));
+      return v && v.v === 1 ? v : null;
+    } catch (_) { return null; }
+  }
+  function visitTiles(v) {
+    return (v.apps || []).slice(0, 24).map(([label, emo], k) => {
+      const b = document.createElement('button'); b.className = 'p-app pm-visit-app'; b.dataset.key = 'visit:' + k;
+      const i = document.createElement('i'); i.textContent = String(emo || label[0] || '★').slice(0, 4); i.className = 'pm-emo';
+      const sp = document.createElement('span'); sp.textContent = String(label).slice(0, 24);
+      const sub = document.createElement('small'); sub.className = 'pm-sub'; sub.textContent = v.n ? v.n + "'s app" : 'Their app';
+      b.appendChild(i); b.appendChild(sp); b.appendChild(sub);
+      return b;
+    });
+  }
+  const hostSay = (text, ms) => {
+    const b = hostEl && hostEl.querySelector('.pm-say'); if (!b) return;
+    b.textContent = text; hostEl.classList.add('pm-saying');
+    clearTimeout(hostSay.t); hostSay.t = setTimeout(() => hostEl && hostEl.classList.remove('pm-saying'), ms || 1600);
+  };
+  // Invite a friend: Home's apps (names and pictures only), the character, the world, a hello.
+  function invite(name, msg) {
+    let me = name; try { me = me || localStorage.getItem('pm-myname') || ''; } catch (_) {}
+    const p = live(), apps = [];
+    if (p) p.querySelectorAll('.p-app.pm-st[data-key]').forEach(b => {
+      if (+b.dataset.screen !== 0 || apps.length >= 16) return;
+      const label = (b.querySelector('span') || {}).textContent || '', i = b.querySelector('i');
+      const emo = b.dataset.app && EMOJI[b.dataset.app] ? EMOJI[b.dataset.app] : i && i.classList.contains('pm-emo') ? i.textContent : (label[0] || '★').toUpperCase();
+      if (label) apps.push([label.slice(0, 24), emo]);
+    });
+    const v = { v: 1, n: (me || '').slice(0, 24), a: avatarId, o: outfit, t: worldOf(0), apps, m: (msg || 'Welcome to my Joy Space!').slice(0, 80) };
+    const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(v)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const link = 'joyspace-' + b64;
+    window.pineSpace.lastInvite = link;
+    if (window.pineSpace.act) window.pineSpace.act({ type: 'space_share', link });
+    say('Invite ready! Send it to a friend 💌', 2200);
+    return link;
+  }
+
   function robot() {
     const r = document.createElement('button');
     r.className = 'pm-sbot';
     r.setAttribute('aria-label', 'Talk to Joy');
     r.dataset.send = JSON.stringify({ type: 'open_joy' });
     r.dataset.avatar = avatarId;
-    r.innerHTML = (window.pineAvatars ? pineAvatars.svg(avatarId) : '') +
-      '<span class="pm-say" aria-live="polite"></span><span class="pm-zzz" aria-hidden="true">z<i>z</i><b>z</b></span><span class="pm-blabel">Tap me to talk</span>';
+    r.dataset.dress = dressKey;
+    r.innerHTML = (window.pineAvatars ? pineAvatars.svg(avatarId, outfit) : '') +
+      '<span class="pm-say" aria-live="polite"></span><span class="pm-zzz" aria-hidden="true">z<i>z</i><b>z</b></span><span class="pm-blabel">Tap to talk · 2 taps to type</span>';
     return r;
   }
 
@@ -261,21 +823,97 @@
     names = (opts.screens || []).map(i => (i && i.name) || '');
     themes = (opts.screens || []).map(i => (i && i.theme) || '');
     avatarId = window.pineAvatars && pineAvatars.has(opts.avatar) ? opts.avatar : 'atom';
+    outfit = opts.outfit || {};
+    dressKey = avatarId + JSON.stringify(outfit);
+    sky.weather = (glance && glance.weather) || '';
+    lastGlance = glance || {};
+    const news = opts.news || {};
+    const atomWas = atomBusy; atomBusy = +opts.atom || 0;
+    lastSaved = saved;
+    garden = opts.garden || [];
+    // Visiting a friend: their world, their apps (just names), their character in the middle;
+    // yours stands beside it.
+    const vis = decodeVisit(opts.visit);
+    if (!!vis !== !!visiting) { botAt.x = vis ? 1.45 : 0; botAt.z = vis ? 0.55 : 0; if (vis) cur = 0; }
+    visiting = vis;
+    if (vis) {
+      screens = [visitTiles(vis)];
+      names = [vis.n ? vis.n + "'s space" : "A friend's space"];
+      themes = [WORLDS[vis.t] ? vis.t : 'galaxy'];
+      for (const k in saved) delete saved[k];
+    }
     const tiles = [].concat(...screens);
     if (goTarget !== null) { cur = goTarget; goTarget = null; }
     const page = document.createElement('div'); page.className = 'pm-page pm-spacepage';
     const cv = document.createElement('canvas'); cv.className = 'pm-sfloor';
     const neb = document.createElement('div'); neb.className = 'pm-snebula';
-    page.appendChild(neb); page.appendChild(cv);
+    const tint = document.createElement('div'); tint.className = 'pm-skytint';
+    const wcv = document.createElement('canvas'); wcv.className = 'pm-sweather';
+    const flash = document.createElement('div'); flash.className = 'pm-flash';
+    page.appendChild(neb); page.appendChild(tint); page.appendChild(cv); page.appendChild(wcv); page.appendChild(flash);
     if (!botEl || botEl.dataset.avatar !== avatarId) { botAt.x = 0; botAt.z = 0; walking = false; botEl = robot(); }
+    else if (botEl.dataset.dress !== dressKey) redress();
     const bot = botEl; page.appendChild(bot);
+    let host = null;
+    if (vis) {
+      const key = (vis.a || 'atom') + JSON.stringify(vis.o || {});
+      if (!hostEl || hostEl.dataset.dress !== key) {
+        hostEl = document.createElement('button'); hostEl.className = 'pm-sbot pm-host'; hostEl.dataset.dress = key;
+        hostEl.setAttribute('aria-label', names[0]);
+        hostEl.innerHTML = (window.pineAvatars ? pineAvatars.svg(pineAvatars.has(vis.a) ? vis.a : 'atom', vis.o || {}) : '') + '<span class="pm-say" aria-live="polite"></span><span class="pm-blabel"></span>';
+      }
+      host = hostEl; host.querySelector('.pm-blabel').textContent = vis.n || 'Your friend';
+      page.appendChild(host);
+    } else hostEl = null;
+    // The Memory Garden: photos floating around Home in little frames.
+    const photos = vis ? [] : garden.slice(-24).map((id, k, all) => {
+      const b = document.createElement('button'); b.className = 'pm-photo'; b.dataset.id = id;
+      b.style.setProperty('--tilt', ((k * 37) % 15 - 7) + 'deg'); b.style.setProperty('--bob', (k * 0.37 % 2.2).toFixed(2) + 's');
+      b.setAttribute('aria-label', 'A photo in your Memory Garden');
+      const f = document.createElement('i'), img = document.createElement('img'); img.alt = '';
+      f.appendChild(img); b.appendChild(f);
+      gardenPic(id).then(u => { if (u) img.src = u; });
+      page.appendChild(b);
+      const a = (k / Math.max(1, all.length)) * Math.PI * 2 + 0.4;
+      return { el: b, a, y: 1.7 + (k % 3) * 0.35 };
+    });
     const kinds = new Set();
-    tiles.forEach(b => { kinds.add(dress(b, glance)); page.appendChild(b); });
+    tiles.forEach(b => {
+      kinds.add(dress(b, glance)); page.appendChild(b);
+      // Apps with news glow, with how many on a badge.
+      const n = news[b.dataset.key] || 0;
+      b.classList.toggle('pm-news', n > 0);
+      if (n > 0) { const badge = document.createElement('b'); badge.className = 'pm-badge'; badge.textContent = n > 9 ? '9+' : n; b.appendChild(badge); }
+    });
+    // ATOM working on the PC: a planet in the sky, with a line of light from the character to it.
+    let pc = null, pcLine = null;
+    if (atomBusy > 0 && !vis) {
+      pc = document.createElement('button'); pc.className = 'pm-pc'; pc.setAttribute('aria-label', 'Your PC');
+      pc.innerHTML = '<i><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="url(#pm-pcg)"/><defs><radialGradient id="pm-pcg" cx="35%" cy="30%"><stop offset="0" stop-color="#9ff7e8"/><stop offset=".6" stop-color="#2e8fd8"/><stop offset="1" stop-color="#17306b"/></radialGradient></defs>' +
+        '<rect x="11" y="13" width="18" height="12" rx="2" fill="#0d1838" stroke="#bff8ef" stroke-width="1.6"/><path d="M16 29h8M20 25v4" stroke="#bff8ef" stroke-width="1.6" stroke-linecap="round"/><path d="M14 19h3l1.5-3 2.5 6 1.5-3H26" stroke="#2ee3c7" stroke-width="1.4" fill="none"/></svg></i>' +
+        `<span>ATOM is working${atomBusy > 1 ? ' · ' + atomBusy + ' jobs' : ''}</span>`;
+      pc.addEventListener('click', e => { e.stopPropagation(); say(atomBusy > 1 ? `ATOM is busy on ${atomBusy} jobs on your PC.` : 'ATOM is working on it on your PC!', 2200); });
+      pcLine = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); pcLine.setAttribute('class', 'pm-pcline');
+      pcLine.innerHTML = '<path class="pm-pcl1"/><path class="pm-pcl2"/>';
+      page.appendChild(pcLine); page.appendChild(pc);
+      if (!atomWas) setTimeout(() => { if (!walking) say('Sending that to ATOM on your PC!', 2000); }, 600);
+    }
+    // A focus bubble: the space goes calm, news waits.
+    const focusing = Date.now() < focusUntil;
+    page.classList.toggle('pm-focus', focusing);
+    focusBadge(focusing);
     const hint = document.createElement('p'); hint.className = 'pm-shint'; hint.hidden = hinted;
     hint.textContent = 'Drag to look · pinch to zoom · hold an app to move it';
     page.appendChild(hint);
     const where = spots(screens, saved);
     tiles.forEach((b, n) => { b.dataset.screen = where[n].screen; });
+    if (opts.cue && opts.cue.tidy && opts.cue.seq > played) glideUntil = Date.now() + 900;
+    // Gliding: each tile starts where it was drawn last time, and slides to its new place.
+    if (Date.now() < glideUntil) {
+      page.classList.add('pm-glide');
+      tiles.forEach(b => { const o = prevPos.get(b.dataset.key); if (o) b.style.transform = o; });
+      setTimeout(() => page.classList.remove('pm-glide'), Math.max(0, glideUntil - Date.now()) + 50);
+    }
     cur = Math.max(0, Math.min(cur, screens.length - 1));
 
     // Portals: a door to each of the other home screens, standing at the edge of this one.
@@ -305,6 +943,7 @@
         doorAt[n] = { x: Math.sin(a) * r, y: 0, z: Math.cos(a) * r };
       });
       tiles.forEach((b, n) => b.classList.toggle('pm-elsewhere', where[n].screen !== cur));
+      photos.forEach(p => p.el.classList.toggle('pm-elsewhere', cur !== 0));
       doors.forEach((d, n) => d.classList.toggle('pm-elsewhere', n === cur));
       document.querySelectorAll('.pm-stab[data-tab=space]').forEach(t => { t.textContent = screenName(cur); });
     }
@@ -322,11 +961,33 @@
         if (scr) { scr.dataset.world = wk; scr.style.setProperty('--pm-sky1', W.sky[0]); scr.style.setProperty('--pm-sky2', W.sky[1]); scr.style.setProperty('--pm-sky3', W.sky[2]); }
         neb.style.setProperty('--pm-n1', W.neb[0]); neb.style.setProperty('--pm-n2', W.neb[1]); neb.style.setProperty('--pm-n3', W.neb[2]);
       }
-      floor(cv, P, W);
+      const hr = hourNow(), ph = phase(hr);
+      if (page.dataset.sky !== ph) page.dataset.sky = ph;
+      floor(cv, P, W, hr);
       const a = P({ x: botAt.x, y: 0.05, z: botAt.z });
       const bs = Math.max(0.5, Math.min(1.8, a.s * 1.05 * Math.sqrt(cam.zoom)));
       bot.style.transform = `translate3d(${a.x}px,${a.y}px,0) translate(-50%,-90%) scale(${bs})`;
+      if (page.classList.contains('pm-focus')) { page.style.setProperty('--bx', a.x.toFixed(0) + 'px'); page.style.setProperty('--by', (a.y - 50 * bs).toFixed(0) + 'px'); }
       bot.style.zIndex = walking ? Math.round(1000 - a.depth * 100) + 1 : 1500;
+      if (pc && pcLine) {
+        const px = w - 36, py = 162, hx = a.x, hy = a.y - 90 * bs;
+        pc.style.transform = `translate(${w - 12}px,${py - 24}px) translate(-100%,0)`;
+        const d = `M${hx.toFixed(1)} ${hy.toFixed(1)} Q${((hx + px) / 2 + 30).toFixed(1)} ${(Math.min(hy, py) - 60).toFixed(1)} ${px} ${py}`;
+        pcLine.querySelectorAll('path').forEach(p => p.setAttribute('d', d));
+      }
+      if (host) {
+        const q = P({ x: 0, y: 0.05, z: 0 }), hs = Math.max(0.5, Math.min(1.8, q.s * 1.05 * Math.sqrt(cam.zoom)));
+        host.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-90%) scale(${hs})`;
+        host.style.zIndex = Math.round(1000 - q.depth * 100) + 2;
+      }
+      if (cur === 0) photos.forEach(p => {
+        const r = Math.max(1.6, reach * 0.62), q = P({ x: Math.sin(p.a) * r, y: p.y, z: Math.cos(p.a) * r });
+        if (q.depth < 0.8) { p.el.style.visibility = 'hidden'; return; }
+        p.el.style.visibility = '';
+        const sc = Math.max(0.35, Math.min(1.3, q.s * Math.sqrt(cam.zoom)));
+        p.el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${sc})`;
+        p.el.style.zIndex = Math.round(1000 - q.depth * 100) - 1;
+      });
       doors.forEach((d, n) => {
         if (n === cur || !doorAt[n]) return;
         const q = P(doorAt[n]);
@@ -343,6 +1004,7 @@
         b.style.visibility = '';
         const s = Math.max(0.4, Math.min(1.6, q.s * Math.sqrt(cam.zoom)));
         b.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${s})`;
+        if (b.dataset.key) prevPos.set(b.dataset.key, b.style.transform);
         b.style.zIndex = Math.round(1000 - q.depth * 100);
         b.classList.toggle('pm-far', s < 0.8);   // far away: just the name, so it doesn't crowd
         b.style.opacity = Math.max(0.55, Math.min(1, 1.9 * q.s - 0.75)).toFixed(2);
@@ -354,8 +1016,8 @@
     // Drag to look, pinch to zoom; a drag never opens what it started on.
     const fingers = new Map();
     let moved = false, pinch = null, spin = 0, last = 0, coast = 0;
-    let holdT = 0;
-    const unhold = () => { clearTimeout(holdT); holdT = 0; };
+    let holdT = 0, rub = null, held = null;
+    const unhold = () => { clearTimeout(holdT); holdT = 0; held = null; };
     page.addEventListener('pointerdown', e => {
       // The first finger down: no other is (a lift lost in a redraw must not leave a ghost finger).
       if (e.isPrimary) fingers.clear();
@@ -363,16 +1025,20 @@
       if (fingers.size === 1) { moved = false; spin = 0; cancelAnimationFrame(coast); clearTimeout(faceLater); }
       if (fingers.size === 2) { unhold(); const [p, q] = [...fingers.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y), zoom: cam.zoom }; }
       // Press and hold the character: the studio (avatar, world, name).
+      if (visiting && e.target.closest && e.target.closest('.pm-host, .pm-visit-app')) return;
       if (fingers.size === 1 && e.target.closest && e.target.closest('.pm-sbot')) {
-        holdT = setTimeout(() => { holdT = 0; if (fingers.size === 1 && !moved) { moved = true; studio(); } }, 550);
+        rub = { id: e.pointerId, x: e.clientX, y: e.clientY, dist: 0, turns: 0, dir: 0 };
+        held = { bot: true, t: performance.now() };
+        holdT = setTimeout(() => { holdT = 0; held = null; if (fingers.size === 1 && !moved && !visiting) { moved = true; studio(); } }, 550);
         return;
       }
       // Press and hold an app: it lifts up and follows the finger.
       const b = fingers.size === 1 && !going && e.target.closest && e.target.closest('.pm-st');
       const n = b ? tiles.indexOf(b) : -1;
-      if (n >= 0 && !document.querySelector('.pm-picking')) {
+      if (n >= 0 && !visiting && !document.querySelector('.pm-picking')) {
         const x0 = e.clientX, y0 = e.clientY, id = e.pointerId;
-        holdT = setTimeout(() => { holdT = 0; if (fingers.size === 1 && !moved) pickUp(n, id, x0, y0); }, 550);
+        held = { n, id, x0, y0, t: performance.now() };
+        holdT = setTimeout(() => { holdT = 0; held = null; if (fingers.size === 1 && !moved) pickUp(n, id, x0, y0); }, 550);
       }
     });
     function pickUp(n, id, x, y) {
@@ -396,6 +1062,22 @@
         d.classList.toggle('pm-door-hot', hot);
         if (hot) lift.door = k;
       });
+      // Over the character (it catches the app), or over another app (they make a group).
+      lift.bot = false; lift.on = null;
+      if (lift.door === null && lift.far) {
+        const br = bot.querySelector('svg').getBoundingClientRect();
+        if (lift.x > br.left - 8 && lift.x < br.right + 8 && lift.y > br.top - 8 && lift.y < br.bottom + 8) lift.bot = true;
+        else if (!(b.dataset.key || '').startsWith('group:')) {
+          let bd = 34;
+          tiles.forEach((o, m) => {
+            if (m === lift.n || where[m].screen !== cur || o.style.visibility === 'hidden') return;
+            const ic = o.querySelector('i') || o, r = ic.getBoundingClientRect(), d = Math.hypot(lift.x - (r.left + r.width / 2), lift.y - (r.top + r.height / 2));
+            if (d < bd) { bd = d; lift.on = m; }
+          });
+        }
+      }
+      bot.classList.toggle('pm-catch', lift.bot);
+      tiles.forEach((o, m) => o.classList.toggle('pm-drop-on', m === lift.on));
     }
     // Near the left or right edge, the space turns so the app can go round the back.
     function edgeTurn() {
@@ -414,7 +1096,20 @@
       doors.forEach(d => d.classList.remove('pm-door-hot'));
       hint.hidden = true; hint.textContent = 'Drag to look · pinch to zoom · hold an app to move it';
       const label = b.querySelector('span'), key = b.dataset.key, act = window.pineSpace.act;
+      bot.classList.remove('pm-catch'); tiles.forEach(o => o.classList.remove('pm-drop-on'));
       if (!L.far) { place(); if (act) act({ type: 'tile_menu', key, name: label ? label.textContent : '' }); return; }
+      // Flicked toward the character: it catches it too.
+      if (!L.bot && L.door === null && L.on === null) {
+        const sp = Math.hypot(L.vx || 0, L.vy || 0), br = bot.getBoundingClientRect();
+        const tx = br.left + br.width / 2 - L.x, ty = br.top + br.height / 2 - L.y;
+        if (sp > 0.9 && ((L.vx || 0) * tx + (L.vy || 0) * ty) / (sp * Math.hypot(tx, ty) || 1) > 0.82) L.bot = true;
+      }
+      if (L.bot) { place(); catchApp(key, label ? label.textContent : ''); return; }
+      if (L.on !== null) {
+        place(); playOn('pm-hello', 900);
+        if (act) act({ type: 'home_join', key, onto: tiles[L.on].dataset.key });
+        return;
+      }
       if (L.door !== null && L.door !== cur) {
         b.classList.add('pm-elsewhere'); place();
         if (act) act({ type: 'home_move', key, to: L.door - where[L.n].screen });
@@ -447,11 +1142,26 @@
       const f = fingers.get(e.pointerId);
       if (!f) return;
       if (lift && e.pointerId === lift.id) {
+        const now = performance.now(), dt = Math.max(1, now - (lift.t || now - 16));
+        lift.vx = (e.clientX - lift.x) / dt; lift.vy = (e.clientY - lift.y) / dt; lift.t = now;
         lift.x = e.clientX; lift.y = e.clientY;
         if (!lift.far && Math.hypot(lift.x - lift.x0, lift.y - lift.y0) > 12) { lift.far = true; lift.edge = requestAnimationFrame(edgeTurn); }
         follow(); return;
       }
       if (lift) return;
+      // Rubbing the character: it giggles (and the space doesn't turn).
+      if (rub && e.pointerId === rub.id && fingers.size === 1) {
+        const dx = e.clientX - rub.x, dy = e.clientY - rub.y, d = Math.hypot(dx, dy);
+        if (d < 3) return;
+        if (holdT && d >= 10) unhold();
+        rub.dist += d; rub.x = e.clientX; rub.y = e.clientY;
+        const dir = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) * 2 : Math.sign(dy);
+        if (rub.dir && dir !== rub.dir) rub.turns++;
+        rub.dir = dir;
+        if (rub.dist > 30) moved = true;
+        if (rub.dist > 140 && rub.turns >= 2) { rub.dist = 0; rub.turns = 0; giggle(); }
+        return;
+      }
       if (holdT && Math.hypot(e.clientX - f.x, e.clientY - f.y) >= 10) unhold();
       const dx = e.clientX - f.x, dy = e.clientY - f.y;
       if (pinch && fingers.size >= 2) {
@@ -470,7 +1180,14 @@
       later();
     });
     const up = e => {
+      // A busy phone can run the lift before the hold's timer: held long enough still counts as a hold.
+      if (holdT && held && !moved && performance.now() - held.t >= 500) {
+        const h = held; unhold();
+        if (h.bot) { if (!visiting) { moved = true; fingers.delete(e.pointerId); rub = null; studio(); return; } }
+        else if (h.id === e.pointerId) pickUp(h.n, h.id, h.x0, h.y0);
+      }
       fingers.delete(e.pointerId);
+      if (rub && rub.id === e.pointerId) { rub = null; if (moved) { unhold(); return; } }
       unhold();
       if (lift && e.pointerId === lift.id) { if (e.clientX || e.clientY) { lift.x = e.clientX; lift.y = e.clientY; } follow(); putDown(); return; }
       // A tap on a door steps through on the lift of the finger (the click can get lost when the screen redraws).
@@ -484,9 +1201,30 @@
     };
     ['pointerup', 'pointercancel'].forEach(n => page.addEventListener(n, up));
     page.addEventListener('click', e => { if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    // A garden photo: see it big. A friend's app or character: they say something.
+    page.addEventListener('click', e => {
+      if (e.defaultPrevented || !e.target.closest) return;
+      const ph = e.target.closest('.pm-photo'), h = e.target.closest('.pm-host'), va = e.target.closest('.pm-visit-app');
+      if (!ph && !h && !va) return;
+      e.stopPropagation(); e.preventDefault();
+      if (ph) return lightbox(ph.dataset.id);
+      const name = (visiting && visiting.n) || 'my friend';
+      if (h) { hostSay(['Welcome to my space!', 'So glad you came!', 'Like my world?', 'Come back anytime!'][Math.floor(Math.random() * 4)], 1800); hostEl && (hostEl.classList.remove('pm-hello'), void hostEl.offsetWidth, hostEl.classList.add('pm-hello')); return; }
+      const label = (va.querySelector('span') || {}).textContent || 'that';
+      hostSay(`That's my ${label}!`, 1600);
+    }, true);
+    // Tap the character to talk to Joy; tap twice quickly and it dances.
+    page.addEventListener('click', e => {
+      if (e.defaultPrevented || !(e.target.closest && e.target.closest('.pm-sbot')) || e.target.closest('.pm-ftime em')) return;
+      e.stopPropagation(); e.preventDefault();
+      // One tap: talk to it by voice, right here. Two taps: Joy's box, to type or talk.
+      if (tapT) { clearTimeout(tapT); tapT = 0; if (window.pineSpace.act) window.pineSpace.act({ type: 'open_joy' }); return; }
+      tapT = setTimeout(() => { tapT = 0; if (window.pineVoice && pineVoice.talk) pineVoice.talk(); else if (window.pineSpace.act) window.pineSpace.act({ type: 'open_joy' }); }, 260);
+    }, true);
     page.addEventListener('wheel', e => { cam.zoom = Math.max(0.6, Math.min(2.2, cam.zoom * (e.deltaY < 0 ? 1.08 : 0.93))); later(); e.preventDefault(); }, { passive: false });
     if (window.ResizeObserver) new ResizeObserver(later).observe(page);
     page._place = place;
+    page._later = later;
     // Turn the space so this tile is in front (an app just added or moved shows where it went).
     // Step through a door: rush toward it, and come out in the other screen's space.
     let going = false, goAnim = 0, faceLater = 0;
@@ -540,7 +1278,7 @@
     page._hello = text => {
       greeted = true;
       bot.classList.remove('pm-doze'); bot.classList.add('pm-hello');
-      say(text || (new Date().getHours() < 12 ? 'Good morning!' : 'Hi there!'), 1800);
+      say(text || greeting(), 1800);
       setTimeout(() => bot.classList.remove('pm-hello'), 1900);
     };
     // A new place for `key`, right next to `other`, on other's screen; every app there keeps its place.
@@ -589,22 +1327,35 @@
       const sleepy = night && Date.now() - lastTouch > 20000 && !walking;
       if (sleepy !== bot.classList.contains('pm-doze')) {
         bot.classList.toggle('pm-doze', sleepy);
-        const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = sleepy ? 'Sleeping · tap to talk' : 'Tap me to talk';
+        const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = sleepy ? 'Sleeping · tap to talk' : 'Tap to talk · 2 taps to type';
       }
       setTimeout(doze, sleepy ? 3000 : 10000);
     };
     setTimeout(doze, 1000);
-    page.addEventListener('pointerdown', () => { if (bot.classList.contains('pm-doze')) { bot.classList.remove('pm-doze'); const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = 'Tap me to talk'; say('Oh! I\'m awake.', 1400); } }, true);
+    page.addEventListener('pointerdown', () => { if (bot.classList.contains('pm-doze')) { bot.classList.remove('pm-doze'); const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = 'Tap to talk · 2 taps to type'; say('Oh! I\'m awake.', 1400); } }, true);
 
     // What the app asked to show once: go to a screen, face an app, a new spot, a wave, a walk.
     const cue = opts.cue;
     if (cue && cue.seq > played && Date.now() - cue.seq < 120000) {
       played = cue.seq;
+      if (cue.tidy) setTimeout(spin, 60);
+      if (cue.dance) setTimeout(dance, 400);
+      if (typeof cue.focus === 'number') setTimeout(() => cue.focus > 0 ? startFocus(cue.focus) : endFocus(true), 300);
+      if (cue.morning) setTimeout(() => morningShow(true), 900);
+      if (cue.pick) setTimeout(plant, 300);
+      if (cue.postcard) setTimeout(() => postcard(), 500);
+      if (cue.invite) setTimeout(invite, 400);
+      if (cue.garden && !cue.pick) setTimeout(() => gardenTour(page), cue.go !== undefined && cue.go !== cur ? 900 : 300);
+      if (cue.visit && vis) setTimeout(() => { hostSay(vis.m || 'Welcome to my Joy Space!', 2600); hostEl && hostEl.classList.add('pm-hello'); setTimeout(() => say('Wow, cool place!', 1800), 1400); }, 600);
+      if (cue.join) setTimeout(() => { const t = document.querySelector(`.pm-spacepage .p-app[data-key="${CSS.escape(cue.join)}"]`); if (t) { t.classList.add('pm-poked'); setTimeout(() => t.classList.remove('pm-poked'), 900); } }, 500);
+      if (cue.weather) { sky.force = cue.weather; sky.forceUntil = Date.now() + 90000; }
+      const toast = document.querySelector('.p-toast'), said = toast ? toast.textContent.trim() : '';
+      if (said && !cue.hello && !cue.walk && !cue.dance && !cue.morning && !cue.visit && cue.focus === undefined) setTimeout(() => { if (!walking && !(botEl.classList.contains('pm-saying') && botEl.classList.contains('pm-long'))) say(said, 2600); }, 700);
       requestAnimationFrame(() => {
         if (typeof cue.go === 'number' && cue.go !== cur && cue.go < doors.length) page._go(cue.go);
         if (cue.near) setTimeout(() => page._near(cue.near[0], cue.near[1]), 600);
         if (cue.face) setTimeout(() => page._face(cue.face), cue.go !== undefined ? 650 : 0);
-        if (cue.hello) setTimeout(() => page._hello(), 300);
+        if (cue.hello) setTimeout(() => page._hello(said), 300);
       });
       if (cue.walk) pendingWalk = cue.walk;
     }
@@ -614,6 +1365,38 @@
       const w = pendingWalk; pendingWalk = null; walk(w);
     }, 500);
     else if (!greeted) setTimeout(() => { if (page.isConnected && !walking && !pendingWalk && !greeted && !document.querySelector('.p-sheet')) page._hello(); }, 900);
+
+    // Moods: cheer when ATOM finishes something, shiver when the battery is low.
+    const note = document.querySelector('.pm-atomnote:not(.failed) b');
+    const noteText = note ? note.textContent : '';
+    if (mood.cheerFor === null) mood.cheerFor = noteText;
+    else if (noteText && noteText !== mood.cheerFor) { mood.cheerFor = noteText; setTimeout(cheer, 400); }
+    else if (!noteText) mood.cheerFor = '';
+    const batt = document.querySelector('.p-batt'), pct = batt ? parseInt(batt.textContent, 10) : NaN;
+    const cold = pct <= 20 && !batt.classList.contains('p-chg');
+    bot.classList.toggle('pm-cold', !!cold);
+    if (cold && Date.now() - mood.coldAt > 600000) { mood.coldAt = Date.now(); setTimeout(() => { if (!walking) say('Brr... I need a charge!', 2200); }, 1200); }
+    if (!cold) mood.coldAt = 0;
+    weatherFx(page, wcv, flash);
+    // Paper planes: news that just came in flies to its app (or to the character).
+    if (seenNews && !vis) {
+      const fresh = Object.keys(news).filter(k => (news[k] || 0) > (seenNews[k] || 0));
+      if (fresh.length) {
+        if (Date.now() < focusUntil) fresh.forEach(k => heldNews.add(k));
+        else fresh.slice(0, 4).forEach((k, i) => setTimeout(() => plane(k), 500 + i * 650));
+      }
+    }
+    seenNews = news;
+    // The morning show, once a day, the first time the space is seen in the morning.
+    if (!vis && !pendingWalk && !walking && morningDue()) setTimeout(() => { if (page.isConnected && morningDue()) morningShow(false); }, 2600);
+
+    if (vis) {
+      const ban = document.createElement('div'); ban.className = 'pm-visitbar';
+      const t = document.createElement('span'); t.textContent = `Visiting ${vis.n ? vis.n + "'s" : "a friend's"} Joy Space`;
+      const home = document.createElement('button'); home.className = 'pm-visithome'; home.textContent = 'Go home';
+      home.addEventListener('click', e => { e.stopPropagation(); if (window.pineSpace.act) window.pineSpace.act({ type: 'visit_end' }); });
+      ban.appendChild(t); ban.appendChild(home); page.appendChild(ban);
+    }
 
     page._kinds = kinds;
     requestAnimationFrame(place);
@@ -632,11 +1415,32 @@
     const av = h('div', 'pm-stavatars');
     (window.pineAvatars ? pineAvatars.list : []).forEach(([id, label]) => {
       const b = h('button', 'pm-stav' + (id === avatarId ? ' on' : ''));
-      b.dataset.avatar = id; b.innerHTML = pineAvatars.svg(id); b.appendChild(h('span', '', label));
+      b.dataset.avatar = id; b.innerHTML = pineAvatars.svg(id, outfit); b.appendChild(h('span', '', label));
       b.addEventListener('click', () => { avatarId = id; av.querySelectorAll('.pm-stav').forEach(x => x.classList.toggle('on', x === b)); act({ type: 'set_avatar', name: id }); });
       av.appendChild(b);
     });
     sheet.appendChild(av);
+    // Dress up: a hat, glasses and a cape (no hat picked in December: a Santa hat).
+    sheet.appendChild(h('p', 'pm-stlabel', 'Dress up'));
+    const worn = window.pineAvatars ? pineAvatars.dressed(outfit) : {};
+    const SLOT = { hat: '🎩', glasses: '🕶️', cape: '🦸' };
+    Object.entries(window.pineAvatars ? pineAvatars.outfits : {}).forEach(([slot, items]) => {
+      const row = h('div', 'pm-stoutfit'); row.dataset.slot = slot;
+      row.appendChild(h('i', '', SLOT[slot] || ''));
+      items.forEach(([id, label]) => {
+        const b = h('button', 'pm-stwear' + (worn[slot] === id ? ' on' : ''), id ? label : 'None');
+        b.dataset.slot = slot; b.dataset.item = id;
+        b.addEventListener('click', () => {
+          outfit = Object.assign({}, outfit, { [slot]: id }); dressKey = avatarId + JSON.stringify(outfit);
+          row.querySelectorAll('.pm-stwear').forEach(x => x.classList.toggle('on', x === b));
+          av.querySelectorAll('.pm-stav').forEach(x => { const sv = x.querySelector('svg'), t = document.createElement('div'); t.innerHTML = pineAvatars.svg(x.dataset.avatar, outfit); if (sv) sv.replaceWith(t.firstElementChild); });
+          redress(); if (id) { playOn('pm-hello', 1000); }
+          act({ type: 'set_outfit', slot, item: id });
+        });
+        row.appendChild(b);
+      });
+      sheet.appendChild(row);
+    });
     const n = cur;
     sheet.appendChild(h('p', 'pm-stlabel', screenName(n) + "'s world"));
     const wl = h('div', 'pm-stworlds');
@@ -655,7 +1459,23 @@
     const save = h('button', 'pm-stsave', 'Save');
     save.addEventListener('click', () => { const v = input.value.trim(); names[n] = v; act({ type: 'screen_name', page: n, name: v }); input.blur(); });
     row.appendChild(input); row.appendChild(save); sheet.appendChild(row);
-    sheet.appendChild(h('p', 'pm-sttip', 'Or just ask Joy: "make me a travel screen", "make this screen neon", "be a fox".'));
+    // Memories and friends.
+    sheet.appendChild(h('p', 'pm-stlabel', 'Memories and friends'));
+    const mf = h('div', 'pm-stmore');
+    const mb = (cls, text, fn) => { const b = h('button', 'pm-stwear ' + cls, text); b.addEventListener('click', fn); mf.appendChild(b); };
+    mb('pm-stplant', '🌱 Plant photos', () => { m.remove(); plant(); });
+    mb('pm-stpost', '💌 Make a postcard', () => { m.remove(); postcard(); });
+    mb('pm-stinvite', '🚀 Invite a friend', () => { const v = me.value.trim(); try { localStorage.setItem('pm-myname', v); } catch (_) {} m.remove(); invite(v); });
+    sheet.appendChild(mf);
+    const me = h('input'); me.id = 'pm-stme'; me.maxLength = 24; me.placeholder = 'Your name, for friends who visit'; me.autocomplete = 'off';
+    try { me.value = localStorage.getItem('pm-myname') || ''; } catch (_) {}
+    me.className = 'pm-stmeinput'; sheet.appendChild(me);
+    const tl = h('label', 'pm-sttilt');
+    const tb = h('input'); tb.type = 'checkbox'; tb.id = 'pm-sttilt'; tb.checked = tiltOn;
+    tb.addEventListener('change', () => { tiltOn = tb.checked; try { localStorage.setItem('pm-tilt', tiltOn ? '1' : '0'); } catch (_) {} if (!tiltOn) { par.y = 0; par.t = 0; tiltBase = null; const p = live(); if (p && p._later) p._later(); } });
+    tl.appendChild(tb); tl.appendChild(h('span', '', 'Tilt the phone to look around'));
+    sheet.appendChild(tl);
+    sheet.appendChild(h('p', 'pm-sttip', 'Or just ask Joy: "make me a travel screen", "make this screen neon", "be a fox", "put on a crown", "make it snow". Rub me to tickle me, tap me twice to dance, shake the phone to tidy up.'));
     const done = h('button', 'pm-stdone', 'Done');
     const close = () => m.remove();
     done.addEventListener('click', close);
@@ -697,7 +1517,20 @@
     svg.replaceWith(talk); talk.appendChild(svg); talk.appendChild(document.createTextNode('Talk'));
   }
 
-  window.pineSpace = { build, header, askBar, dock, studio, worlds: WORLDS,
+  window.pineSpace = { build, header, askBar, dock, studio, joyFace, worlds: WORLDS,
+    say: (text, ms, long) => say(text, ms, long),
+    // Joy is working out an answer to something said to the character.
+    thinking: on => { if (!botEl) return; botEl.classList.toggle('pm-thinking', !!on); clearTimeout(botEl._think); if (on) botEl._think = setTimeout(() => botEl.classList.remove('pm-thinking'), 20000); },
+    me: () => ({ avatar: avatarId, outfit }),
+    // For tests and demos: { hour, weather } ("snow", "rain"...; null puts back the real ones).
+    debug: o => { if ('hour' in o) sky.hour = o.hour; if ('weather' in o) { sky.force = o.weather; sky.forceUntil = o.weather ? Date.now() + 3600000 : 0; } const p = live(); if (p && p._place) p._place(); return { sky: phase(hourNow()), weather: weatherKind() }; },
+    shake: () => shook(),
+    plane: key => plane(key),
+    plant: () => plant(),
+    postcard: id => { postcard(id); },
+    invite: (name, msg) => invite(name, msg),
+    morning: () => { morningShow(true); },
+    focus: min => min > 0 ? startFocus(min) : endFocus(true),
     screen: () => cur,
     go: n => { const p = document.querySelector('.pm-spacepage'); if (p && p._go) p._go(n); else cur = n; },
     face: key => { const p = document.querySelector('.pm-spacepage'); return !!(p && p._face && p._face(key)); } };

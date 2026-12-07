@@ -56,7 +56,7 @@
 
 /* ATOM. */
 .pm-sbot{position:absolute;left:0;top:0;width:80px;overflow:visible;padding:0;border:0;background:none;display:flex;flex-direction:column;align-items:center;transform-origin:50% 100%;will-change:transform}
-.pm-sbot svg{width:84px;height:105px;filter:drop-shadow(0 10px 18px rgba(0,0,0,.55)) drop-shadow(0 0 22px rgba(255,181,46,.35));animation:pm-bob 3.2s ease-in-out infinite}
+.pm-sbot svg{width:84px;height:119px;filter:drop-shadow(0 10px 18px rgba(0,0,0,.55)) drop-shadow(0 0 22px rgba(255,181,46,.35));animation:pm-bob 3.2s ease-in-out infinite}
 .pm-sbot .pm-blabel{pointer-events:none;margin-top:-2px;padding:2px 9px;border-radius:99px;background:rgba(20,18,44,.75);border:1px solid rgba(159,247,232,.35);font:600 10px var(--j-font);color:#bff8ef;white-space:nowrap}
 .pm-sbot-tip{filter:drop-shadow(0 0 5px #9ff7e8);animation:pm-tip 1.8s ease-in-out infinite}
 .pm-sbot-hand{animation:pm-bob 2.6s ease-in-out infinite reverse}
@@ -135,7 +135,7 @@
 .pm-stlabel{margin:12px 0 6px;font:600 12px var(--j-font);color:#b7b0e6;text-transform:uppercase;letter-spacing:.06em}
 .pm-stavatars{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .pm-stav{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px 8px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#ece9ff;font:600 11px var(--j-font)}
-.pm-stav svg{width:56px;height:70px}
+.pm-stav svg{width:56px;height:79px}
 .pm-stav.on,.pm-stworld.on{border-color:#2ee3c7;background:rgba(46,227,199,.14);box-shadow:0 0 14px rgba(46,227,199,.35)}
 .pm-stworlds{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .pm-stworld{display:flex;align-items:center;gap:8px;padding:8px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#ece9ff;font:600 12px var(--j-font);text-align:left}
@@ -145,3 +145,125 @@
 .pm-stsave,.pm-stdone{padding:10px 16px;border-radius:12px;border:0;background:linear-gradient(140deg,#8b7cff,#5b3fd9);color:#fff;font:700 14px var(--j-font)}
 .pm-stdone{display:block;width:100%;margin-top:14px}
 .pm-sttip{margin:12px 0 0;font:500 12px var(--j-font);color:#b7b0e6}
+/* Build 2: the buddy and the sky. */
+.pm-mouth .pm-open{opacity:0;transform-box:fill-box;transform-origin:50% 30%}
+.pm-sbot .pm-mouth .pm-smile{transition:opacity .12s}
+.pm-joy-talking .pm-mouth .pm-smile,.pm-sbot.pm-giggle .pm-mouth .pm-smile,.pm-sbot.pm-dance .pm-mouth .pm-smile,.pm-sbot.pm-cheer .pm-mouth .pm-smile,.pm-sbot.pm-startle .pm-mouth .pm-smile{opacity:0}
+.pm-joy-talking .pm-mouth .pm-open{opacity:1;animation:pm-yap .16s ease-in-out infinite alternate}
+.pm-sbot.pm-giggle .pm-mouth .pm-open,.pm-sbot.pm-dance .pm-mouth .pm-open,.pm-sbot.pm-cheer .pm-mouth .pm-open{opacity:1;animation:pm-yap .2s ease-in-out infinite alternate}
+.pm-sbot.pm-startle .pm-mouth .pm-open{opacity:1}
+@keyframes pm-yap{from{scale:1 .2}to{scale:1 1.05}}
+.pm-joy-talking .pm-sbot svg{animation:pm-talkbob .34s ease-in-out infinite alternate}
+@keyframes pm-talkbob{from{translate:0 0;scale:1 1}to{translate:0 -4px;scale:1.03 .98}}
+.pm-sbot.pm-happy .pm-eyes{scale:1 .45}
+.pm-sbot.pm-happy .pm-pupils{opacity:.85}
+.pm-sbot.pm-giggle svg{animation:pm-giggle .12s ease-in-out 7}
+@keyframes pm-giggle{0%,100%{rotate:-6deg}50%{rotate:6deg;translate:0 -3px}}
+.pm-sbot.pm-dance svg{animation:pm-dance .62s ease-in-out 4}
+@keyframes pm-dance{0%{rotate:0;translate:0 0}20%{rotate:-14deg;translate:-8px -10px}45%{rotate:12deg;translate:8px 0}70%{rotate:-8deg;translate:-4px -14px;scale:1.06 .96}100%{rotate:0;translate:0 0}}
+.pm-sbot.pm-dance .pm-hand{animation:pm-wave .31s ease-in-out 8}
+.pm-sbot.pm-cheer svg{animation:pm-cheer .5s cubic-bezier(.3,1.6,.5,1) 4}
+@keyframes pm-cheer{0%,100%{translate:0 0;scale:1}35%{translate:0 -22px;scale:1.08 .95}60%{translate:0 0;scale:1.06 .9}}
+.pm-sbot.pm-cheer .pm-hand{animation:pm-wave .25s ease-in-out 8}
+.pm-sbot.pm-spin svg{animation:pm-spin .9s cubic-bezier(.5,0,.3,1)}
+@keyframes pm-spin{from{rotate:y 0deg}to{rotate:y 360deg}}
+.pm-sbot.pm-startle svg{animation:pm-startle .5s ease-out}
+@keyframes pm-startle{0%{translate:0 0}20%{translate:0 -14px;scale:1.08 1.12}60%{translate:0 0}80%{translate:-3px 0}100%{translate:0 0}}
+.pm-sbot.pm-cold:not(.pm-walking):not(.pm-dance):not(.pm-giggle) svg{animation:pm-shiver 3.4s linear infinite;filter:drop-shadow(0 10px 18px rgba(0,0,0,.55)) drop-shadow(0 0 18px rgba(140,200,255,.55)) saturate(.75)}
+@keyframes pm-shiver{0%,72%,100%{translate:0 0}74%,78%,82%,86%,90%{translate:-2px 0}76%,80%,84%,88%,92%{translate:2px 0}}
+.pm-sbot.pm-cold::after{content:"🪫";position:absolute;top:10px;left:-6px;font-size:16px;pointer-events:none;animation:pm-tip 1.6s ease-in-out infinite}
+.pm-sbot .pm-fly{position:absolute;bottom:55%;font-style:normal;font-size:18px;pointer-events:none;opacity:0;animation:pm-flyup 1.4s ease-out forwards}
+.pm-sbot .pm-fly.pm-note{font-size:20px;color:#ffe27a;text-shadow:0 0 8px rgba(255,226,122,.8);font-weight:800}
+.pm-sbot .pm-fly.pm-confetti{font-size:16px}
+@keyframes pm-flyup{0%{opacity:0;translate:0 0;scale:.5}15%{opacity:1;scale:1.1}100%{opacity:0;translate:var(--dx,0) -80px;scale:.9}}
+/* The sky follows the time of day; the weather happens inside the space. */
+.pm-skytint{position:absolute;inset:0;pointer-events:none;transition:background 2s,opacity 2s}
+.pm-spacepage[data-sky=dawn] .pm-skytint{background:linear-gradient(to top,rgba(255,150,110,.28),rgba(255,120,160,.10) 45%,transparent 75%);mix-blend-mode:screen}
+.pm-spacepage[data-sky=day] .pm-skytint{background:radial-gradient(120% 70% at 50% 0%,rgba(150,205,255,.30),rgba(150,205,255,.08) 60%,transparent);mix-blend-mode:screen}
+.pm-spacepage[data-sky=dusk] .pm-skytint{background:linear-gradient(to top,rgba(255,120,70,.30),rgba(200,80,160,.14) 50%,transparent 80%);mix-blend-mode:screen}
+.pm-spacepage[data-sky=night] .pm-skytint{background:linear-gradient(to bottom,rgba(0,0,20,.28),transparent 70%)}
+.pm-spacepage[data-weather=rain] .pm-skytint,.pm-spacepage[data-weather=storm] .pm-skytint{background:linear-gradient(to bottom,rgba(10,14,30,.42),rgba(10,14,30,.15));mix-blend-mode:normal}
+.pm-spacepage[data-weather=fog] .pm-skytint{background:linear-gradient(to top,rgba(200,205,225,.18),transparent);mix-blend-mode:screen}
+.pm-sweather{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.pm-flash{position:absolute;inset:0;pointer-events:none;background:#eef3ff;opacity:0;z-index:2500}
+.pm-flash.pm-flashing{animation:pm-flash .9s ease-out}
+@keyframes pm-flash{0%{opacity:0}6%{opacity:.55}12%{opacity:.05}20%{opacity:.4}100%{opacity:0}}
+.pm-glide .p-app{transition:transform .8s cubic-bezier(.2,.9,.25,1.15)}
+/* Joy's chat: the character's face, talking. */
+.pm-joyface{display:inline-flex;width:34px;height:40px;margin:-6px 2px -4px -4px;flex:none}
+.pm-joyface svg{width:34px;height:48px;margin-top:-6px;overflow:visible}
+.p-listening .pm-joyface{animation:pm-pulse 1.2s ease-in-out infinite}
+.pm-joy-talking .pm-joyface svg{animation:pm-talkbob .34s ease-in-out infinite alternate}
+/* Studio: dress up, tilt. */
+.pm-stoutfit{display:flex;gap:6px;overflow-x:auto;align-items:center;padding:2px 0 6px;scrollbar-width:none}
+.pm-stoutfit>i{font-style:normal;font-size:18px;flex:none;width:24px;text-align:center}
+.pm-stwear{flex:none;padding:6px 11px;border-radius:99px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#ece9ff;font:600 12px var(--j-font);white-space:nowrap}
+.pm-stwear.on{border-color:#2ee3c7;background:rgba(46,227,199,.16);box-shadow:0 0 12px rgba(46,227,199,.35)}
+.pm-sttilt{display:flex;align-items:center;gap:10px;margin:12px 0 2px;color:#ece9ff;font:600 13px var(--j-font)}
+.pm-sttilt input{width:20px;height:20px;accent-color:#2ee3c7}
+/* Tap the character to talk: it listens (glowing rings), thinks, and answers in a bigger bubble. */
+.pm-space-listening .pm-sbot::before{content:"";position:absolute;left:50%;top:42%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;pointer-events:none;border:2px solid rgba(46,227,199,.8);box-shadow:0 0 24px rgba(46,227,199,.6),inset 0 0 18px rgba(46,227,199,.35);animation:pm-listen 1.3s ease-out infinite}
+@keyframes pm-listen{0%{scale:.7;opacity:.9}100%{scale:1.35;opacity:0}}
+.pm-space-listening .pm-sbot svg{animation:pm-breathe 1.2s ease-in-out infinite}
+.pm-space-listening .pm-sbot .pm-blabel{background:rgba(46,227,199,.85);color:#06221d}
+.pm-sbot.pm-thinking .pm-say::after{content:" ●●●";letter-spacing:1px;animation:pm-tip 1s ease-in-out infinite}
+.pm-sbot.pm-thinking svg{animation:pm-hop 1s ease-in-out infinite}
+.pm-sbot.pm-long .pm-say{white-space:normal;width:max-content;max-width:min(250px,80vw);display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;line-height:1.35;text-align:left;font-weight:600;font-size:13px;padding:8px 12px}
+/* Build 3: news, planes, the PC line, focus, the morning show, catching and grouping. */
+.pm-spacepage .p-app.pm-news>i{box-shadow:0 0 0 2px rgba(255,194,75,.85),0 0 22px rgba(255,194,75,.65);animation:pm-newsglow 2.2s ease-in-out infinite}
+@keyframes pm-newsglow{0%,100%{filter:brightness(1)}50%{filter:brightness(1.25)}}
+.pm-spacepage .p-app .pm-badge{position:absolute;top:-4px;left:calc(50% + 14px);min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#ff5fa3;color:#fff;font:800 11px/20px var(--j-font);text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.45);pointer-events:none}
+.pm-spacepage .p-app.pm-landed>i{animation:pm-land .8s cubic-bezier(.3,1.6,.5,1)}
+@keyframes pm-land{0%{scale:1}25%{scale:1.3 .8}55%{scale:.9 1.15}100%{scale:1}}
+.pm-plane{position:absolute;left:0;top:0;width:30px;height:30px;z-index:2600;pointer-events:none;filter:drop-shadow(0 4px 6px rgba(0,0,0,.45))}
+.pm-plane svg{width:100%;height:100%}
+.pm-pc{position:absolute;left:0;top:0;z-index:1400;display:flex;flex-direction:column;align-items:flex-end;gap:2px;padding:0;border:0;background:none;color:#bff8ef;font:700 10px var(--j-font)}
+.pm-pc i{width:48px;height:48px;border-radius:50%;box-shadow:0 0 22px rgba(46,227,199,.6);animation:pm-bob 3s ease-in-out infinite}
+.pm-pc svg{width:100%;height:100%}
+.pm-pc span{white-space:nowrap;padding:2px 8px;border-radius:99px;background:rgba(10,20,40,.7);border:1px solid rgba(46,227,199,.4)}
+.pm-pcline{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1300;overflow:visible}
+.pm-pcline path{fill:none;stroke-linecap:round}
+.pm-pcline .pm-pcl1{stroke:rgba(46,227,199,.28);stroke-width:5}
+.pm-pcline .pm-pcl2{stroke:#9ff7e8;stroke-width:2.2;stroke-dasharray:3 14;animation:pm-pcflow .9s linear infinite;filter:drop-shadow(0 0 4px #2ee3c7)}
+@keyframes pm-pcflow{to{stroke-dashoffset:-17}}
+.pm-sbot.pm-catch svg{scale:1.15;filter:drop-shadow(0 0 18px #2ee3c7)}
+.pm-sbot.pm-catchit svg{animation:pm-cheer .45s cubic-bezier(.3,1.6,.5,1) 2}
+.pm-spacepage .p-app.pm-drop-on>i{box-shadow:0 0 0 3px #2ee3c7,0 0 24px rgba(46,227,199,.8);scale:1.15;transition:scale .15s}
+.pm-spacepage.pm-focus::after{content:"";position:absolute;left:var(--bx,50%);top:var(--by,45%);width:min(300px,78vw);aspect-ratio:1;translate:-50% -50%;border-radius:50%;pointer-events:none;z-index:1450;background:radial-gradient(circle,rgba(159,247,232,.10),rgba(139,124,255,.10) 60%,rgba(255,255,255,.04) 70%,transparent 71%);box-shadow:inset 0 0 40px rgba(159,247,232,.25);border:1px solid rgba(255,255,255,.22);animation:pm-breathe 6s ease-in-out infinite}
+.pm-spacepage.pm-focus .p-app,.pm-spacepage.pm-focus .pm-door{opacity:.32!important;filter:saturate(.5) blur(.4px)}
+.pm-spacepage.pm-focus .pm-sweather,.pm-spacepage.pm-focus .pm-plane{opacity:.4}
+.pm-sbot.pm-focusing svg{animation:pm-breathe 4s ease-in-out infinite}
+.pm-sbot.pm-focusing .pm-blabel{display:none}
+.pm-ftime{display:flex;align-items:center;gap:6px;margin-top:2px;padding:3px 4px 3px 4px;border-radius:99px;background:rgba(20,18,44,.85);border:1px solid rgba(159,247,232,.4);color:#e9fffb;font:700 11px var(--j-font);white-space:nowrap}
+.pm-ftime svg{width:18px;height:18px;rotate:-90deg}
+.pm-ftime circle{fill:none;stroke-width:4}
+.pm-ftrack{stroke:rgba(255,255,255,.15)}
+.pm-fleft{stroke:#2ee3c7;stroke-dasharray:94.25;stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+.pm-ftime em{font-style:normal;padding:2px 9px;border-radius:99px;background:rgba(255,255,255,.14);color:#fff}
+.pm-spacepage.pm-sunrise .pm-skytint{animation:pm-sunrise 4s ease-out}
+@keyframes pm-sunrise{0%{background:linear-gradient(to top,rgba(255,170,90,.0),transparent);opacity:1}30%{background:linear-gradient(to top,rgba(255,170,90,.55),rgba(255,120,160,.2) 50%,transparent 80%)}100%{opacity:1}}
+/* Build 4: the Memory Garden, postcards, visiting a friend. */
+.pm-photo{position:absolute;left:0;top:0;padding:0;border:0;background:none;will-change:transform}
+.pm-photo>i{display:block;width:58px;padding:4px 4px 14px;background:#fffdf6;border-radius:3px;box-shadow:0 8px 18px rgba(0,0,0,.45),0 0 18px rgba(255,214,240,.25);rotate:var(--tilt,0deg);animation:pm-float 4.4s ease-in-out infinite;animation-delay:calc(var(--bob,0s) * -1)}
+.pm-photo img{display:block;width:50px;height:50px;object-fit:cover;background:linear-gradient(135deg,#ffd6ec,#c9b8ff)}
+.pm-photo>i::after{content:"🌷";position:absolute;left:50%;bottom:-20px;translate:-50% 0;font-size:13px;font-style:normal;opacity:.9}
+.pm-photo.pm-elsewhere{display:none}
+.pm-lightbox,.pm-postcard{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center}
+.pm-lbcard,.pm-pcsheet{position:relative;width:min(92vw,420px);max-height:92vh;overflow:auto;padding:16px;border-radius:22px;background:rgba(20,16,48,.97);border:1px solid rgba(255,255,255,.16);box-shadow:0 20px 60px rgba(0,0,0,.6);color:#ece9ff;font:600 13px var(--j-font);display:flex;flex-direction:column;gap:10px;animation:pm-up .2s ease-out}
+.pm-lbcard img{width:100%;max-height:60vh;object-fit:contain;border-radius:10px;background:#000}
+.pm-lbcard p{margin:0;text-align:center;color:#bfb8ff}
+.pm-lbrow{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.pm-lbcard-btn{padding:9px 16px;border-radius:99px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;font:700 13px var(--j-font)}
+.pm-lbcard-btn.primary{background:linear-gradient(135deg,#8b7cff,#ff5fa3);border-color:transparent}
+.pm-pccanvas{width:100%;aspect-ratio:4/5;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+#pm-pctext,.pm-stmeinput{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#fff;font:600 14px var(--j-font)}
+.pm-stmore{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:6px}
+.pm-stmeinput{margin-bottom:4px}
+.pm-host .pm-blabel{background:rgba(255,95,163,.8);color:#fff;border-color:transparent}
+.pm-host svg{animation-delay:-1.3s}
+.pm-host.pm-saying .pm-say{opacity:1;scale:1}
+.pm-host.pm-hello svg{animation:pm-hop .5s ease-out 2}
+.pm-visitbar{position:absolute;left:12px;right:12px;top:118px;z-index:2400;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 8px 8px 14px;border-radius:16px;background:rgba(255,95,163,.18);border:1px solid rgba(255,95,163,.5);backdrop-filter:blur(8px);color:#fff;font:700 13px var(--j-font)}
+.pm-visithome{padding:7px 14px;border-radius:99px;border:0;background:#fff;color:#4b2a7a;font:800 12px var(--j-font)}
+/* Joy Store apps (Telegram, WhatsApp...) and phone apps show their own icon once the phone has painted it. */
+.pm-spacepage .p-app.pm-st>i.has{background-size:cover!important;background-position:center!important;background-repeat:no-repeat!important;color:transparent!important;font-size:0}

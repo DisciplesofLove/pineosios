@@ -27,6 +27,11 @@ pub fn blob(rt: &Runtime, a: &Value) -> String {
         "pdfworker" => json!({ "text": PDFJS_WORKER }),
         "pdf" => match ok(rt.call("pdf", "bytes", json!({ "path": a["path"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
         "photo" => match ok(rt.call("photo", "bytes", json!({ "path": a["path"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
+        // A Memory Garden photo, by its id.
+        "garden" => match a["id"].as_str().filter(|id| crate::home::garden_id_ok(id)).and_then(|id| std::fs::read(crate::home::garden_dir().join(format!("{id}.jpg"))).ok()) {
+            Some(b) => json!({ "b64": pine_apps::b64::encode(&b) }),
+            None => json!({ "error": "That photo isn't in the garden any more." }),
+        },
         // Photo's save: the page needs the new file's name (for the phone's gallery), so it comes back as data.
         "photosave" => match ok(rt.call("photo", "save", json!({ "path": a["path"], "b64": a["b64"], "replace": a["replace"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
         "svg" => match ok(rt.call("vector", "text", json!({ "path": a["path"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
@@ -125,6 +130,7 @@ const PM_CSS: &str = "\
 .pm-ggrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 6px;max-height:50vh;overflow-y:auto}\
 .pm-dtip{grid-column:1/-1;margin:10px 0 0;text-align:center;color:var(--j-ink-3);font:400 12px var(--j-font)}\
 .p-app.pm-pin i{background:rgba(255,255,255,.1) center/cover no-repeat;font:700 20px var(--j-font);font-style:normal;color:var(--j-ink)}\
+.p-app.web i.has,.pm-web-app i.has{background-size:cover;background-position:center;background-color:transparent!important;border-color:transparent;color:transparent!important}\
 .p-app.pm-pin i.has{background-size:cover;background-position:center;background-color:transparent;border-color:transparent;color:transparent;backdrop-filter:none}\
 .pm-getapp{flex:0 0 auto;margin:10px 18px 18px;padding:13px;border-radius:16px;border:1px solid var(--j-glass-edge);color:var(--j-ink);font:600 15px var(--j-font)}\
 .pm-none{margin:24px;text-align:center;color:var(--j-ink-2);font:500 14px var(--j-font)}\
@@ -178,7 +184,9 @@ pub enum UiAction {
     /// Start Joy's conversation over with an empty chat.
     ChatNew,
     /// `here`: the Joy Space screen the owner is looking at.
-    Ask { text: String, #[serde(default)] here: Option<usize> },
+    /// `quiet`: asked out loud from the character in Joy Space; a plain answer shows (and is
+    /// spoken) on the home screen, without opening Joy's chat.
+    Ask { text: String, #[serde(default)] here: Option<usize>, #[serde(default)] quiet: bool },
     Confirm { yes: bool },
     Open { app: String },
     Back,
@@ -214,6 +222,15 @@ pub enum UiAction {
     HomeNew { key: String },
     /// Put a tile into a group (made if it doesn't exist yet).
     HomeGroup { key: String, group: String },
+    /// Joy Space: an app dropped onto another app (a new group named for what they are) or onto a group.
+    HomeJoin { key: String, onto: String },
+    /// The Memory Garden: plant photos (files from the phone's picker, or base64 JPEGs), or take one out.
+    GardenAdd { #[serde(default)] from: Vec<String>, #[serde(default)] b64: Vec<String> },
+    GardenRemove { id: String },
+    /// Invite a friend to visit: share a `joyspace-` link (made by the page) with any app.
+    SpaceShare { link: String },
+    /// Leave a friend's Joy Space.
+    VisitEnd,
     HomeUngroup { key: String },
     /// Take a built-in or Joy Store tile off the home screen (it stays in All apps).
     HomeRemove { key: String },
@@ -223,6 +240,9 @@ pub enum UiAction {
     ScreenName { page: usize, #[serde(default)] name: String },
     ScreenTheme { page: usize, theme: String },
     SetAvatar { name: String },
+    SetOutfit { slot: String, #[serde(default)] item: String },
+    /// Shake the phone: this screen's apps float back onto their rings.
+    HomeTidy { page: usize },
     /// Press and hold on a built-in or Joy Store app in All apps: Open, and Add to / Remove from home.
     KeyMenu { key: String, #[serde(default)] name: String },
     GroupRename { name: String, to: String },
@@ -316,6 +336,8 @@ pub struct MobileShell {
     /// Something for Joy Space to show once (ATOM walking to an app Joy used, going to a
     /// screen): JSON with a `seq` (when it was made, Unix ms) so the page plays it only once.
     cue: Option<Value>,
+    /// Visiting a friend's Joy Space: their `joyspace-` link.
+    visit: Option<String>,
 }
 
 /// The phone's own apps, by name. In a preview (no phone around the page)
@@ -1135,6 +1157,57 @@ impl MobileShell {
                 self.cue(json!({ "go": n }));
                 said
             }
+            Cmd::Wear { slot, item } => {
+                let hm = self.home.get_or_insert_with(crate::home::Home::load);
+                if !hm.wear(&slot, &item) { return None }
+                hm.save();
+                self.cue(json!({ "hello": true }));
+                let thing = match (slot.as_str(), item.as_str()) {
+                    (_, "") => return Some(format!("Okay, the {slot} is off.")),
+                    ("hat", "santa") => "my Santa hat", ("hat", "party") => "a party hat", ("hat", "top") => "a top hat", ("hat", "crown") => "a crown",
+                    ("hat", "cap") => "a cap", ("hat", "flower") => "a flower", ("hat", "wizard") => "a wizard hat",
+                    ("glasses", "shades") => "star shades", ("glasses", "heart") => "heart glasses", ("glasses", _) => "glasses",
+                    ("cape", "gold") => "a gold cape", ("cape", "violet") => "a violet cape", _ => "a red cape",
+                };
+                format!("Ta-da! I'm wearing {thing}.")
+            }
+            Cmd::Tidy => {
+                let hm = self.home.get_or_insert_with(crate::home::Home::load);
+                let n = here.min(hm.screens() - 1);
+                hm.tidy_screen(n);
+                hm.save();
+                self.cue(json!({ "go": n, "tidy": true }));
+                "All tidy!".into()
+            }
+            Cmd::Focus(min) => {
+                self.cue(json!({ "focus": min }));
+                if min == 0 { "Focus is over. Nice work!".into() } else { format!("Focus time: {min} minutes. I'll hold your news until you're done.") }
+            }
+            Cmd::Postcard => { self.cue(json!({ "postcard": true })); "Let's make a postcard!".into() }
+            Cmd::Garden { plant } => {
+                if plant { self.cue(json!({ "go": 0, "pick": true })); "Pick photos to plant in your Memory Garden.".into() }
+                else {
+                    let n = self.home.get_or_insert_with(crate::home::Home::load).garden.len();
+                    self.cue(json!({ "go": 0, "garden": true }));
+                    if n == 0 { "Your Memory Garden is empty. Say \"plant a photo\" to start it.".into() } else { format!("Here's your Memory Garden: {n} photo{}.", if n == 1 { "" } else { "s" }) }
+                }
+            }
+            Cmd::Invite => { self.cue(json!({ "invite": true })); "Let's invite a friend over!".into() }
+            Cmd::Morning => {
+                self.cue(json!({ "morning": true }));
+                "Good morning! Here's your day.".into()
+            }
+            Cmd::Dance => {
+                self.cue(json!({ "dance": true }));
+                "Watch my moves!".into()
+            }
+            Cmd::Weather(kind) => {
+                self.cue(json!({ "weather": kind }));
+                match kind.as_str() {
+                    "snow" => "Let it snow!", "rain" => "Here comes the rain.", "storm" => "Ooh, thunder!", "fog" => "Spooky fog...",
+                    "clear" => "Sunshine for you!", _ => "Clouds rolling in.",
+                }.into()
+            }
             Cmd::Avatar(what) => {
                 let w = what.to_lowercase();
                 let id = crate::home::AVATARS.iter().find(|(id, label)| w == *id || label.to_lowercase().split_whitespace().any(|p| p == w)).map(|a| a.0).or_else(|| Some(match w.as_str() {
@@ -1207,6 +1280,125 @@ impl MobileShell {
             Ok(v) => Some(v),
             Err(e) => { self.toast = Some(e); None }
         }
+    }
+
+    /// Joy answers something asked (typed or said).
+    fn ask(&mut self, rt: &Runtime, text: String, here: Option<usize>) {
+        let text = text.trim().to_string();
+        if text.is_empty() { return }
+        if matches!(text.to_lowercase().trim_end_matches(['.', '!']), "new chat" | "clear chat" | "clear the chat" | "start over" | "start a new chat") {
+            return self.act(rt, UiAction::ChatNew);
+        }
+        self.chat_mut().push(Line::You(text.clone()));
+        // Joy Space by voice or typing: go to a screen, move an app, make a screen, a world, an avatar.
+        if let Some(cmd) = crate::spacetalk::parse(&text) {
+            if let Some(said) = self.space_talk(rt, cmd, here) {
+                self.chat_mut().push(Line::Joy(said.clone()));
+                // Close Joy so the space can be seen doing it; what she said shows on the home screen.
+                self.chat_close();
+                self.toast = Some(said);
+                return;
+            }
+        }
+        // A friend's Joy Space invite: go visit.
+        if let Some(link) = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')).find(|w| w.starts_with("joyspace-") && w.len() > 20) {
+            self.visit = Some(link.chars().take(6000).collect());
+            self.chat_mut().push(Line::Joy("Let's go visit! 🚀".into()));
+            self.chat_close();
+            self.cue(json!({ "visit": true }));
+            return;
+        }
+        // A Joy Share link someone sent: the PC gets it, and a Done card opens it.
+        if let Some(link) = share_link(&text) {
+            let what = share_name(&link).unwrap_or_else(|| "the share".into());
+            let line = match joy::share_get(&link) {
+                Ok(id) => {
+                    let mut tasks = self.atom.take().unwrap_or_else(load_atom);
+                    tasks.retain(|t| t.id != format!("share:{id}"));
+                    tasks.insert(0, AtomTask { id: format!("share:{id}"), request: format!("get {what} with Joy Share"), status: "running".into(), summary: String::new(), waiting_on: None, told: false, ask: None, made: Vec::new() });
+                    tasks.truncate(12);
+                    save_atom(&tasks);
+                    self.atom = Some(tasks);
+                    self.atom_checked = None;
+                    format!("Your PC is getting {what} with Joy Share, straight from the people who have it. I'll tell you here when it's ready to open.")
+                }
+                Err(e) => format!("I couldn't get that share. {e}"),
+            };
+            self.chat_mut().push(Line::Joy(line));
+            return;
+        }
+        // A job for ATOM goes to the PC as a task, not to the chat model.
+        if let Some(job) = for_atom(&text) {
+            let line = match joy::atom_start(&job) {
+                Ok(id) => {
+                    let mut tasks = self.atom.take().unwrap_or_else(load_atom);
+                    tasks.insert(0, AtomTask { id, request: job, status: "running".into(), summary: String::new(), waiting_on: None, told: false, ask: None, made: Vec::new() });
+                    tasks.truncate(12);
+                    save_atom(&tasks);
+                    self.atom = Some(tasks);
+                    self.atom_checked = None;
+                    "I've handed that to ATOM on your PC. It asks you before anything is sent or anyone is called. I'll tell you here when it's done, and you can follow it on your rundown.".to_string()
+                }
+                Err(e) => format!("I couldn't hand that to ATOM. {e}"),
+            };
+            self.chat_mut().push(Line::Joy(line));
+            return;
+        }
+        if let Some(said) = missed(&text) {
+            self.chat_mut().push(Line::Joy(said));
+            return;
+        }
+        // Directions and music go to the phone's own apps. If none can take it, Joy answers as usual.
+        if let Some((method, args, said)) = handoff(&text) {
+            if pine_hal::host::installed().map(|p| p.call(method, args)).is_some_and(|r| r.is_ok()) {
+                self.chat_mut().push(Line::Joy(said));
+                return;
+            }
+        }
+        // An email: Joy writes it (with the PC) or takes the words as they are (offline),
+        // and the phone's mail app opens with it ready. Sending stays the owner's tap.
+        if let (Some((who, about)), Some(phone)) = (email_request(&text), pine_hal::host::installed()) {
+            let to = email_for(rt, &who);
+            let online = ok(rt.call("system", "info", Value::Null)).map(|i| i["ai"] != "local").unwrap_or(false);
+            let written = (online && !about.is_empty()).then(|| joy::write(
+                "You write short, friendly emails for the phone's owner. Answer with only the email body: no subject line, no placeholders like [Name], no Markdown. Sign off without a name.",
+                &format!("Write an email to {who} about: {about}"))).and_then(Result::ok);
+            let subject = { let mut c = about.chars(); c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default() };
+            let subject: String = subject.chars().take(70).collect();
+            let body = written.clone().unwrap_or_else(|| about.clone());
+            let args = json!({ "to": to.clone().unwrap_or_default(), "subject": subject, "body": body });
+            // When the owner let this phone send mail through the PC, Joy shows the email and sends it on a tap.
+            let can_send = to.as_ref().filter(|_| online).map(|a| joy::mail_check(a, &subject, &body));
+            // Why Joy can't send it herself, when the PC said so in words the owner can act on.
+            let why_not = match &can_send { Some(Err(e)) if e.contains("API Gateway") || e.contains("Email page") => Some(e.clone()), _ => None };
+            if let Some(Ok(from)) = can_send {
+                let with = |kind: &str| { let mut a = args.clone(); a["type"] = json!(kind); a.to_string() };
+                self.chat_mut().push(Line::Done {
+                    title: format!("Email to {who}"),
+                    text: format!("From {from}\nTo {}\nSubject: {subject}\n\n{body}", to.as_deref().unwrap_or("")),
+                    buttons: vec![("Send it".into(), with("mail_send")), ("Open in mail app".into(), with("mail_open")), ("Not now".into(), with("mail_drop"))],
+                });
+                return;
+            }
+            let line = match phone.call("intent.email", args) {
+                Ok(_) => {
+                    let mut said = match &to { Some(a) => format!("Your email to {who} ({a}) is ready in your mail app."), None => format!("Your email is ready in your mail app. I couldn't find {who}'s email address in Contacts, so add it in the To line.") };
+                    said.push_str(if written.is_some() { " I wrote it for you: check it and tap Send." } else if online || about.is_empty() { " Check it and tap Send." } else { " I'm offline, so I put in your words as they are. Check it and tap Send; it goes out when you have signal." });
+                    if let Some(why) = &why_not { said.push_str(&format!("\n\nI could send it for you myself, but your PC said: {why}")) }
+                    said
+                }
+                Err(e) => format!("I couldn't open your mail app: {e}"),
+            };
+            self.chat_mut().push(Line::Joy(line));
+            return;
+        }
+        // One of the phone's own apps, by name: open it straight away.
+        if let Some((name, package)) = named_app(&text) {
+            let line = match launch(&package) { Ok(()) => format!("Opening {name}."), Err(e) => format!("Sorry, {name} didn't open: {e}") };
+            self.chat_mut().push(Line::Joy(line));
+            return;
+        }
+        self.agent(rt, "ask", json!({ "text": text }));
     }
 
     fn agent(&mut self, rt: &Runtime, method: &str, params: Value) {
@@ -1318,6 +1510,15 @@ impl MobileShell {
                     self.cue(json!({ "hello": true }));
                 }
             }
+            UiAction::SetOutfit { slot, item } => {
+                let home = self.home.get_or_insert_with(crate::home::Home::load);
+                if home.wear(&slot, &item) { home.save(); }
+            }
+            UiAction::HomeTidy { page } => {
+                let home = self.home.get_or_insert_with(crate::home::Home::load);
+                home.tidy_screen(page);
+                home.save();
+            }
             UiAction::HomeSpots { spots } => {
                 let home = self.home.get_or_insert_with(crate::home::Home::load);
                 home.put(spots);
@@ -1339,6 +1540,54 @@ impl MobileShell {
                     Err(e) => self.toast = Some(e),
                 }
             }
+            UiAction::HomeJoin { key, onto } => {
+                let names = self.app_names(false);
+                let name_of = |k: &str| names.iter().find(|(_, key)| key == k).map(|(n, _)| n.clone()).unwrap_or_default();
+                let home = self.home.get_or_insert_with(crate::home::Home::load);
+                let made = match onto.strip_prefix("group:") {
+                    Some(g) => home.group(&key, g).map(|n| (n, false)),
+                    None => {
+                        let at = home.spots.get(&onto).copied();
+                        let name = crate::home::group_name(&name_of(&key), &name_of(&onto), &home.groups());
+                        home.group(&onto, &name).and_then(|n| home.group(&key, &n).map(|n| (n, true))).inspect(|(n, _)| {
+                            if let Some(xz) = at { home.spots.insert(format!("group:{n}"), xz); }
+                        })
+                    }
+                };
+                match made {
+                    Ok((n, new)) => {
+                        home.save();
+                        self.toast = Some(if new { format!("Made a {n} group. Hold it to rename it.") } else { format!("Added to {n}.") });
+                        self.cue(json!({ "face": format!("group:{n}"), "join": format!("group:{n}") }));
+                    }
+                    Err(e) => self.toast = Some(e),
+                }
+            }
+            UiAction::GardenAdd { from, b64 } => {
+                let home = self.home.get_or_insert_with(crate::home::Home::load);
+                match home.plant(&from, &b64) {
+                    Ok(n) => {
+                        home.save();
+                        self.toast = Some(if n == 1 { "Planted in your Memory Garden!".into() } else { format!("Planted {n} photos in your Memory Garden!") });
+                        self.cue(json!({ "go": 0, "garden": true }));
+                    }
+                    Err(e) => self.toast = Some(e),
+                }
+            }
+            UiAction::GardenRemove { id } => {
+                let home = self.home.get_or_insert_with(crate::home::Home::load);
+                home.unplant(&id);
+                home.save();
+            }
+            UiAction::SpaceShare { link } => {
+                if !link.starts_with("joyspace-") || link.len() > 6000 { return }
+                let text = format!("Come visit my Joy Space! Paste this into Joy on your PineOS phone:\n{link}");
+                match pine_hal::host::installed() {
+                    Some(p) => if let Err(e) = p.call("intent.share", json!({ "text": text })) { self.toast = Some(format!("I couldn't open sharing. {e}")) },
+                    None => self.toast = Some("Invite ready to share.".into()),
+                }
+            }
+            UiAction::VisitEnd => { self.visit = None; self.cue(json!({ "hello": true })); self.toast = Some("Home sweet home!".into()) }
             UiAction::HomeUngroup { key } => {
                 self.tile_menu = None;
                 let home = self.home.get_or_insert_with(crate::home::Home::load);
@@ -1517,7 +1766,7 @@ impl MobileShell {
                 let (svc, m) = method.split_once('.').unwrap_or((method.as_str(), ""));
                 if let Some(v) = self.call(rt, svc, m, args) {
                     // A search result or store tile that leads somewhere else.
-                    if let Some(text) = v["ask"].as_str() { self.page = None; return self.act(rt, UiAction::Ask { text: text.into(), here: None }) }
+                    if let Some(text) = v["ask"].as_str() { self.page = None; return self.act(rt, UiAction::Ask { text: text.into(), here: None, quiet: false }) }
                     if let Some(app) = v["open"].as_str() {
                         // From Joy's chat (a Done card's Open): the app comes up in front.
                         if self.chat.is_some() { self.chat_close() }
@@ -1537,114 +1786,17 @@ impl MobileShell {
                 }
                 if let Some(app) = self.open_app() { self.app_page(rt, app, false) }
             }
-            UiAction::Ask { text, here } => {
-                let text = text.trim().to_string();
-                if text.is_empty() { return }
-                if matches!(text.to_lowercase().trim_end_matches(['.', '!']), "new chat" | "clear chat" | "clear the chat" | "start over" | "start a new chat") {
-                    return self.act(rt, UiAction::ChatNew);
-                }
-                self.chat_mut().push(Line::You(text.clone()));
-                // Joy Space by voice or typing: go to a screen, move an app, make a screen, a world, an avatar.
-                if let Some(cmd) = crate::spacetalk::parse(&text) {
-                    if let Some(said) = self.space_talk(rt, cmd, here) {
-                        self.chat_mut().push(Line::Joy(said.clone()));
-                        // Close Joy so the space can be seen doing it; what she said shows on the home screen.
+            UiAction::Ask { text, here, quiet } => {
+                let was_open = self.chat.is_some();
+                self.ask(rt, text, here);
+                // Asked from the character: a plain answer is said on the home screen. A question
+                // that needs a tap (Yes / Not now, a Done card) opens Joy as usual.
+                if quiet && !was_open {
+                    if let Some(Some(Line::Joy(said))) = self.chat.as_ref().map(|c| c.last().cloned()) {
                         self.chat_close();
                         self.toast = Some(said);
-                        return;
                     }
                 }
-                // A Joy Share link someone sent: the PC gets it, and a Done card opens it.
-                if let Some(link) = share_link(&text) {
-                    let what = share_name(&link).unwrap_or_else(|| "the share".into());
-                    let line = match joy::share_get(&link) {
-                        Ok(id) => {
-                            let mut tasks = self.atom.take().unwrap_or_else(load_atom);
-                            tasks.retain(|t| t.id != format!("share:{id}"));
-                            tasks.insert(0, AtomTask { id: format!("share:{id}"), request: format!("get {what} with Joy Share"), status: "running".into(), summary: String::new(), waiting_on: None, told: false, ask: None, made: Vec::new() });
-                            tasks.truncate(12);
-                            save_atom(&tasks);
-                            self.atom = Some(tasks);
-                            self.atom_checked = None;
-                            format!("Your PC is getting {what} with Joy Share, straight from the people who have it. I'll tell you here when it's ready to open.")
-                        }
-                        Err(e) => format!("I couldn't get that share. {e}"),
-                    };
-                    self.chat_mut().push(Line::Joy(line));
-                    return;
-                }
-                // A job for ATOM goes to the PC as a task, not to the chat model.
-                if let Some(job) = for_atom(&text) {
-                    let line = match joy::atom_start(&job) {
-                        Ok(id) => {
-                            let mut tasks = self.atom.take().unwrap_or_else(load_atom);
-                            tasks.insert(0, AtomTask { id, request: job, status: "running".into(), summary: String::new(), waiting_on: None, told: false, ask: None, made: Vec::new() });
-                            tasks.truncate(12);
-                            save_atom(&tasks);
-                            self.atom = Some(tasks);
-                            self.atom_checked = None;
-                            "I've handed that to ATOM on your PC. It asks you before anything is sent or anyone is called. I'll tell you here when it's done, and you can follow it on your rundown.".to_string()
-                        }
-                        Err(e) => format!("I couldn't hand that to ATOM. {e}"),
-                    };
-                    self.chat_mut().push(Line::Joy(line));
-                    return;
-                }
-                if let Some(said) = missed(&text) {
-                    self.chat_mut().push(Line::Joy(said));
-                    return;
-                }
-                // Directions and music go to the phone's own apps. If none can take it, Joy answers as usual.
-                if let Some((method, args, said)) = handoff(&text) {
-                    if pine_hal::host::installed().map(|p| p.call(method, args)).is_some_and(|r| r.is_ok()) {
-                        self.chat_mut().push(Line::Joy(said));
-                        return;
-                    }
-                }
-                // An email: Joy writes it (with the PC) or takes the words as they are (offline),
-                // and the phone's mail app opens with it ready. Sending stays the owner's tap.
-                if let (Some((who, about)), Some(phone)) = (email_request(&text), pine_hal::host::installed()) {
-                    let to = email_for(rt, &who);
-                    let online = ok(rt.call("system", "info", Value::Null)).map(|i| i["ai"] != "local").unwrap_or(false);
-                    let written = (online && !about.is_empty()).then(|| joy::write(
-                        "You write short, friendly emails for the phone's owner. Answer with only the email body: no subject line, no placeholders like [Name], no Markdown. Sign off without a name.",
-                        &format!("Write an email to {who} about: {about}"))).and_then(Result::ok);
-                    let subject = { let mut c = about.chars(); c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default() };
-                    let subject: String = subject.chars().take(70).collect();
-                    let body = written.clone().unwrap_or_else(|| about.clone());
-                    let args = json!({ "to": to.clone().unwrap_or_default(), "subject": subject, "body": body });
-                    // When the owner let this phone send mail through the PC, Joy shows the email and sends it on a tap.
-                    let can_send = to.as_ref().filter(|_| online).map(|a| joy::mail_check(a, &subject, &body));
-                    // Why Joy can't send it herself, when the PC said so in words the owner can act on.
-                    let why_not = match &can_send { Some(Err(e)) if e.contains("API Gateway") || e.contains("Email page") => Some(e.clone()), _ => None };
-                    if let Some(Ok(from)) = can_send {
-                        let with = |kind: &str| { let mut a = args.clone(); a["type"] = json!(kind); a.to_string() };
-                        self.chat_mut().push(Line::Done {
-                            title: format!("Email to {who}"),
-                            text: format!("From {from}\nTo {}\nSubject: {subject}\n\n{body}", to.as_deref().unwrap_or("")),
-                            buttons: vec![("Send it".into(), with("mail_send")), ("Open in mail app".into(), with("mail_open")), ("Not now".into(), with("mail_drop"))],
-                        });
-                        return;
-                    }
-                    let line = match phone.call("intent.email", args) {
-                        Ok(_) => {
-                            let mut said = match &to { Some(a) => format!("Your email to {who} ({a}) is ready in your mail app."), None => format!("Your email is ready in your mail app. I couldn't find {who}'s email address in Contacts, so add it in the To line.") };
-                            said.push_str(if written.is_some() { " I wrote it for you: check it and tap Send." } else if online || about.is_empty() { " Check it and tap Send." } else { " I'm offline, so I put in your words as they are. Check it and tap Send; it goes out when you have signal." });
-                            if let Some(why) = &why_not { said.push_str(&format!("\n\nI could send it for you myself, but your PC said: {why}")) }
-                            said
-                        }
-                        Err(e) => format!("I couldn't open your mail app: {e}"),
-                    };
-                    self.chat_mut().push(Line::Joy(line));
-                    return;
-                }
-                // One of the phone's own apps, by name: open it straight away.
-                if let Some((name, package)) = named_app(&text) {
-                    let line = match launch(&package) { Ok(()) => format!("Opening {name}."), Err(e) => format!("Sorry, {name} didn't open: {e}") };
-                    self.chat_mut().push(Line::Joy(line));
-                    return;
-                }
-                self.agent(rt, "ask", json!({ "text": text }));
             }
             UiAction::Confirm { yes } => {
                 self.chat_mut().push(Line::You(if yes { "Yes" } else { "Not now" }.into()));
@@ -1825,8 +1977,8 @@ impl MobileShell {
                 d.push_str(&format!("<button class=\"pm-sapp pm-home-app\" data-app=\"{id}\" data-key=\"app:{id}\" data-name=\"{}\"><i class=\"pm-sicon\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"{path}\"/></svg></i><span>{label}</span></button>", label.to_lowercase()));
             }
             for t in &self.store_tiles {
-                d.push_str(&format!("<button class=\"pm-sapp pm-web-app\" data-key=\"web:{}\" data-call=\"store.launch\" data-args=\"{}\" data-name=\"{}\"><i class=\"pm-wicon\" style=\"--h: {}\">{}</i><span>{}</span></button>",
-                    esc(&t.id), esc(&json!({ "id": t.id }).to_string()), esc(&t.name.to_lowercase()), t.hue, esc(&t.letter), esc(&t.name)));
+                d.push_str(&format!("<button class=\"pm-sapp pm-web-app\" data-key=\"web:{}\" data-call=\"store.launch\" data-args=\"{}\" data-name=\"{}\"><i class=\"pm-wicon\" style=\"--h: {}\" data-icon=\"{}\" data-site=\"{}\">{}</i><span>{}</span></button>",
+                    esc(&t.id), esc(&json!({ "id": t.id }).to_string()), esc(&t.name.to_lowercase()), t.hue, esc(&t.package), esc(&t.site), esc(&t.letter), esc(&t.name)));
             }
             for (id, label, path) in pine_shell::SUITE {
                 d.push_str(&format!("<button class=\"pm-sapp\" data-app=\"{id}\" data-key=\"app:{id}\" data-name=\"{} {}\"><i class=\"pm-sicon\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"{path}\"/></svg></i><span>{label}</span></button>", label.to_lowercase(), match *id { "writer" => "word document docx doc office letter", "sheets" => "excel spreadsheet xlsx csv table budget office", "pdf" => "pdf acrobat reader document office", "slides" => "powerpoint pptx presentation deck office", "photo" => "photo picture image edit crop gallery", "vector" => "svg drawing draw logo icon illustration", "layout" => "page layout flyer poster brochure designcraft publisher", _ => "office" }));
@@ -1847,7 +1999,17 @@ impl MobileShell {
             html.push_str(&today);
             let layout = serde_json::to_string(self.home.get_or_insert_with(crate::home::Home::load)).unwrap_or_default();
             let cue = self.cue.as_ref().map(|c| c.to_string()).unwrap_or_default();
-            html.push_str(&format!("<div id=\"pm-home\" hidden data-layout=\"{}\" data-open=\"{}\" data-cue=\"{}\"></div>", esc(&layout), esc(self.open_group.as_deref().unwrap_or("")), esc(&cue)));
+            // Which apps have news (counts only: no titles or words leave the rundown), and
+            // how many ATOM jobs the PC is working on, for Joy Space's paper planes and PC line.
+            let mut news = serde_json::Map::new();
+            for n in &self.phone_items {
+                let key = if n.package.is_empty() { "_other".to_string() } else { format!("pkg:{}", n.package) };
+                let c = news.get(&key).and_then(|v| v.as_u64()).unwrap_or(0);
+                news.insert(key, json!(c + 1));
+            }
+            let busy = self.atom.as_ref().map_or(0, |t| t.iter().filter(|t| t.status == "running" || t.status == "queued").count());
+            html.push_str(&format!("<div id=\"pm-home\" hidden data-layout=\"{}\" data-open=\"{}\" data-cue=\"{}\" data-news=\"{}\" data-atom=\"{busy}\" data-visit=\"{}\"></div>",
+                esc(&layout), esc(self.open_group.as_deref().unwrap_or("")), esc(&cue), esc(&Value::Object(news).to_string()), esc(self.visit.as_deref().unwrap_or(""))));
         }
         // A job ATOM finished while Joy was closed: a note over everything (the drawer too)
         // until Joy is opened, where its Done card waits.

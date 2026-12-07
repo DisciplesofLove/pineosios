@@ -16,6 +16,10 @@
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
     <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>iOS shares the name of your Wi-Fi network only with apps that have location access.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Joy listens when you tap ATOM or the mic, so you can talk instead of typing.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Your words are turned into text so Joy can answer what you said.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>Joy saves your Joy Space postcards to your photos.</string>
+    <key>NSMotionUsageDescription</key><string>Joy Space leans when you tilt your iPhone, and tidies up when you shake it.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Joy reaches World AI through JoyCreate on your PC.</string>
     <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>LSApplicationQueriesSchemes</key><array><string>tel</string></array>

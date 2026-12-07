@@ -15,6 +15,45 @@ pub enum Cmd {
     Theme { screen: Option<String>, theme: String },
     Rename { screen: Option<String>, name: String },
     Avatar(String),
+    /// Wear something, or take it off (`item` ""): slot "hat", "glasses" or "cape".
+    Wear { slot: String, item: String },
+    /// Put this screen's apps back on their rings.
+    Tidy,
+    /// The character dances.
+    Dance,
+    /// A focus bubble for so many minutes (0 ends it).
+    Focus(u32),
+    /// The morning show: the character walks you through your day.
+    Morning,
+    /// A postcard from the character, to send to someone.
+    Postcard,
+    /// The Memory Garden: show it, or plant a photo in it.
+    Garden { plant: bool },
+    /// Invite a friend to visit this Joy Space.
+    Invite,
+    /// Weather inside the space for a minute: "make it snow" ("rain", "storm", "fog", "clear", "cloud").
+    Weather(String),
+}
+
+/// An outfit by any word for it: ("hat", "santa").
+pub fn outfit_word(w: &str) -> Option<(&'static str, &'static str)> {
+    let l = w.trim().to_lowercase();
+    let has = |ws: &[&str]| ws.iter().any(|x| l.contains(x));
+    Some(if has(&["gold cape"]) { ("cape", "gold") }
+    else if has(&["purple cape", "violet cape"]) { ("cape", "violet") }
+    else if has(&["cape"]) { ("cape", "red") }
+    else if has(&["santa", "christmas"]) { ("hat", "santa") }
+    else if has(&["party"]) { ("hat", "party") }
+    else if has(&["top hat"]) { ("hat", "top") }
+    else if has(&["crown", "tiara"]) { ("hat", "crown") }
+    else if has(&["cap", "baseball"]) { ("hat", "cap") }
+    else if has(&["flower"]) { ("hat", "flower") }
+    else if has(&["wizard", "witch"]) { ("hat", "wizard") }
+    else if has(&["sunglasses", "shades", "star glasses"]) { ("glasses", "shades") }
+    else if has(&["heart"]) { ("glasses", "heart") }
+    else if has(&["glasses", "specs"]) { ("glasses", "round") }
+    else if has(&["hat"]) { ("hat", "party") }
+    else { return None })
 }
 
 /// A world by any word for it.
@@ -137,6 +176,42 @@ pub fn parse(text: &str) -> Option<Cmd> {
         return Some(Cmd::Avatar(tidy(rest)));
     }
 
+    if (l.contains("postcard") || l.contains("post card")) && ["make", "send", "create", "write", "do"].iter().any(|v| l.contains(v)) { return Some(Cmd::Postcard) }
+    if l.contains("garden") || l.contains("memory garden") {
+        if ["plant", "add", "put"].iter().any(|v| l.contains(v)) { return Some(Cmd::Garden { plant: true }) }
+        if ["show", "open", "see", "go to", "take me", "my garden", "memory garden"].iter().any(|v| l.contains(v)) { return Some(Cmd::Garden { plant: false }) }
+    }
+    if (l.contains("invite") || l.contains("share my space") || l.contains("share my joy space")) && (l.contains("space") || l.contains("visit") || l.contains("friend")) { return Some(Cmd::Invite) }
+    if matches!(l.as_str(), "morning show" | "do the morning show" | "start the morning show" | "show me my morning" | "play the morning show") { return Some(Cmd::Morning) }
+    if matches!(l.as_str(), "stop focus" | "end focus" | "stop focusing" | "focus off" | "end the focus bubble" | "i'm done focusing" | "im done focusing" | "turn off focus") { return Some(Cmd::Focus(0)) }
+    if l.starts_with("focus") || l.starts_with("start focus") || l.starts_with("help me focus") || l.starts_with("start a focus") || l == "focus mode" || l.starts_with("put me in a focus") {
+        let words: Vec<&str> = l.split_whitespace().collect();
+        let mut min = words.iter().find_map(|w| w.parse::<u32>().ok()).unwrap_or(25);
+        if l.contains("hour") { min = if words.iter().any(|w| w.parse::<u32>().is_ok()) { min * 60 } else { 60 } }
+        if l.contains("half an hour") { min = 30 }
+        return Some(Cmd::Focus(min.clamp(1, 240)));
+    }
+    if matches!(l.trim_end_matches(['!', '.']), "dance" | "dance for me" | "do a dance" | "show me a dance" | "dance party" | "let's dance" | "lets dance" | "do a little dance" | "show me your moves") { return Some(Cmd::Dance) }
+    // Weather in the space: "make it snow", "let it rain", "make it sunny".
+    if let Some(rest) = strip(t, &["make it ", "let it ", "can you make it "]) {
+        let w = rest.trim().trim_end_matches(['!', '.']).to_lowercase();
+        let k = match w.as_str() {
+            "snow" | "snowy" | "snow in here" => "snow", "rain" | "rainy" | "rain in here" | "pour" => "rain",
+            "storm" | "stormy" | "thunder" | "thunderstorm" => "storm", "foggy" | "fog" | "misty" => "fog",
+            "sunny" | "sunshine" | "shine" | "clear" => "clear", "cloudy" | "cloud" => "cloud", _ => "",
+        };
+        if !k.is_empty() { return Some(Cmd::Weather(k.into())) }
+    }
+    // Clothes: "put on a santa hat", "wear sunglasses", "take off the hat", "dress up in a cape".
+    if let Some(rest) = strip(t, &["take off ", "remove the ", "remove your ", "lose the "]) {
+        let r = rest.to_lowercase();
+        for slot in ["hat", "glasses", "cape"] { if r.contains(slot) || (slot == "glasses" && (r.contains("shades") || r.contains("sunglasses"))) { return Some(Cmd::Wear { slot: slot.into(), item: String::new() }) } }
+    }
+    if let Some(rest) = strip(t, &["put on ", "wear ", "dress up in ", "dress up as ", "dress in ", "try on ", "give yourself "]) {
+        if let Some((slot, item)) = outfit_word(rest) { return Some(Cmd::Wear { slot: slot.into(), item: item.into() }) }
+    }
+    if matches!(l.as_str(), "tidy up" | "tidy this screen" | "tidy up this screen" | "clean up" | "clean up this screen" | "tidy" | "organize this screen" | "tidy my screen") { return Some(Cmd::Tidy) }
+
     // Going somewhere.
     if matches!(l.as_str(), "go home" | "go to home" | "home screen" | "go to the home screen" | "go to my home screen") { return Some(Cmd::Go("Home".into())) }
     if let Some(rest) = strip(t, &["take me to ", "go to ", "switch to ", "jump to ", "show me ", "open ", "show "]) {
@@ -243,6 +318,24 @@ mod tests {
         assert_eq!(parse("call screen 2 Music"), Some(Cmd::Rename { screen: Some("screen 2".into()), name: "Music".into() }));
         assert_eq!(parse("change my avatar to a fox"), Some(Cmd::Avatar("fox".into())));
         assert_eq!(parse("be a cat"), Some(Cmd::Avatar("cat".into())));
+        assert_eq!(parse("put on a santa hat"), Some(Cmd::Wear { slot: "hat".into(), item: "santa".into() }));
+        assert_eq!(parse("wear sunglasses"), Some(Cmd::Wear { slot: "glasses".into(), item: "shades".into() }));
+        assert_eq!(parse("take off the hat"), Some(Cmd::Wear { slot: "hat".into(), item: String::new() }));
+        assert_eq!(parse("dress up in a gold cape"), Some(Cmd::Wear { slot: "cape".into(), item: "gold".into() }));
+        assert_eq!(parse("tidy up"), Some(Cmd::Tidy));
+        assert_eq!(parse("Dance for me!"), Some(Cmd::Dance));
+        assert_eq!(parse("focus for 45 minutes"), Some(Cmd::Focus(45)));
+        assert_eq!(parse("help me focus"), Some(Cmd::Focus(25)));
+        assert_eq!(parse("focus for an hour"), Some(Cmd::Focus(60)));
+        assert_eq!(parse("stop focus"), Some(Cmd::Focus(0)));
+        assert_eq!(parse("morning show"), Some(Cmd::Morning));
+        assert_eq!(parse("make a postcard"), Some(Cmd::Postcard));
+        assert_eq!(parse("plant a photo in my garden"), Some(Cmd::Garden { plant: true }));
+        assert_eq!(parse("show me my memory garden"), Some(Cmd::Garden { plant: false }));
+        assert_eq!(parse("invite a friend to visit my space"), Some(Cmd::Invite));
+        assert_eq!(parse("make it snow"), Some(Cmd::Weather("snow".into())));
+        assert_eq!(parse("let it rain!"), Some(Cmd::Weather("rain".into())));
+        assert_eq!(parse("make it an ocean"), Some(Cmd::Theme { screen: None, theme: "ocean".into() }));
         assert_eq!(theme_for("Recipes"), theme_for("recipes"));
         assert!(category("Travel").1.contains(&"maps"));
     }

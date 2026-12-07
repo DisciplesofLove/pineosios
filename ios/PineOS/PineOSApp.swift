@@ -22,11 +22,14 @@ enum Pine {
     /// One serial queue: PineOS calls stay in order and off the main thread.
     static let worker = DispatchQueue(label: "org.pineos.worker")
 
+    /// PineOS's private folder (joy.json, home.json, chat …).
+    static let runtimeDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("pineos")
+
     static func start() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("pineos")
+        try? FileManager.default.createDirectory(at: runtimeDir, withIntermediateDirectories: true)
         var platform = IOSPlatform.cPlatform()
-        _ = dir.path.withCString { pineos_start($0, &platform) }
+        _ = runtimeDir.path.withCString { pineos_start($0, &platform) }
     }
 
     static func take(_ p: UnsafeMutablePointer<CChar>?) -> String {

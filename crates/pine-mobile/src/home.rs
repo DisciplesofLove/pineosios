@@ -35,7 +35,29 @@ pub struct Home {
     /// The character standing in the middle of Joy Space ("" is ATOM).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub avatar: String,
+    /// What the character wears: "hat", "glasses", "cape" -> a name ("" = none). No "hat" at all:
+    /// the season's (a Santa hat in December).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub outfit: std::collections::BTreeMap<String, String>,
+    /// The Memory Garden: photos the owner planted around Home, newest last (files in
+    /// `<runtime>/garden/<id>.jpg`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub garden: Vec<String>,
 }
+
+/// Where the Memory Garden's photos are kept.
+pub fn garden_dir() -> PathBuf { pine_core::runtime_dir().join("garden") }
+/// At most this many photos in the garden; planting more lets the oldest go.
+pub const GARDEN_MAX: usize = 30;
+/// A garden photo id: digits only, so it can't name a file anywhere else.
+pub fn garden_id_ok(id: &str) -> bool { !id.is_empty() && id.len() < 40 && id.bytes().all(|b| b.is_ascii_digit()) }
+
+/// What the character can wear, by slot.
+pub const OUTFITS: &[(&str, &[&str])] = &[
+    ("hat", &["", "santa", "party", "top", "crown", "cap", "flower", "wizard"]),
+    ("glasses", &["", "round", "shades", "heart"]),
+    ("cape", &["", "red", "violet", "gold"]),
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
@@ -61,7 +83,52 @@ fn group_key(key: &str) -> Option<&str> { key.strip_prefix("group:") }
 
 fn same(a: &str, b: &str) -> bool { a.trim().eq_ignore_ascii_case(b.trim()) }
 
+/// A name for a group made by dropping one app on another: what both are, or a plain "Folder"
+/// (with a number when that name is taken).
+pub fn group_name(a: &str, b: &str, taken: &[String]) -> String {
+    const KINDS: &[(&str, &[&str])] = &[
+        ("Chat", &["telegram", "whatsapp", "messages", "messenger", "signal", "discord", "instagram", "facebook", "snapchat", "tiktok", "x", "twitter", "phone", "contacts", "mail", "gmail", "outlook"]),
+        ("Games", &["game", "games", "roblox", "minecraft", "candy", "chess", "puzzle", "pokemon", "fortnite"]),
+        ("Office", &["writer", "sheets", "pdf", "slides", "layout", "word", "excel", "powerpoint", "docs", "drive", "notes", "files"]),
+        ("Create", &["photo", "vector", "camera", "gallery", "photos", "create", "canva", "capcut", "editor"]),
+        ("Music", &["spotify", "music", "youtube music", "pandora", "soundcloud", "podcasts", "audible"]),
+        ("Watch", &["youtube", "netflix", "hulu", "disney", "prime video", "twitch", "tv"]),
+        ("Travel", &["maps", "uber", "lyft", "airbnb", "booking", "expedia", "weather", "waze"]),
+        ("Shopping", &["amazon", "ebay", "walmart", "target", "etsy", "store", "shop", "cash app", "paypal", "venmo", "bank"]),
+        ("Tools", &["clock", "calculator", "calendar", "settings", "weather", "notes", "files", "browser", "chrome", "my plan"]),
+    ];
+    let kinds = |n: &str| { let l = n.to_lowercase(); KINDS.iter().filter(|(_, ws)| ws.iter().any(|w| l == *w || l.split(|c: char| !c.is_alphanumeric()).any(|p| p == *w))).map(|(k, _)| *k).collect::<Vec<_>>() };
+    let (ka, kb) = (kinds(a), kinds(b));
+    let base = ka.iter().find(|k| kb.contains(k)).copied().unwrap_or("Folder");
+    if !taken.iter().any(|t| same(t, base)) { return base.into() }
+    (2..).map(|n| format!("{base} {n}")).find(|c| !taken.iter().any(|t| same(t, c))).unwrap()
+}
+
 impl Home {
+    /// Plant photos (already small JPEGs): from files (Android's picker copies them) or as base64.
+    pub fn plant(&mut self, files: &[String], b64: &[String]) -> Result<usize, String> {
+        let dir = garden_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let mut n = 0;
+        let datas = files.iter().filter_map(|f| { let b = std::fs::read(f).ok(); let _ = std::fs::remove_file(f); b })
+            .chain(b64.iter().filter_map(|s| pine_apps::b64::decode(s.split(',').next_back().unwrap_or(""))));
+        for bytes in datas {
+            if bytes.len() < 100 || bytes.len() > 4_000_000 { continue }
+            let id = format!("{}", now + n as u128);
+            if std::fs::write(dir.join(format!("{id}.jpg")), &bytes).is_ok() { self.garden.push(id); n += 1 }
+        }
+        while self.garden.len() > GARDEN_MAX { let old = self.garden.remove(0); let _ = std::fs::remove_file(dir.join(format!("{old}.jpg"))); }
+        if n == 0 { return Err("I couldn't plant that photo.".into()) }
+        Ok(n)
+    }
+
+    pub fn unplant(&mut self, id: &str) {
+        if !garden_id_ok(id) { return }
+        self.garden.retain(|g| g != id);
+        let _ = std::fs::remove_file(garden_dir().join(format!("{id}.jpg")));
+    }
+
     pub fn load() -> Self {
         std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
@@ -250,6 +317,19 @@ impl Home {
         !self.hidden.iter().any(|k| k == key) && (!extra || self.added.iter().any(|k| k == key))
     }
 
+    /// Put a screen's apps back on their rings (forget where they were dragged).
+    pub fn tidy_screen(&mut self, page: usize) {
+        let keys: Vec<String> = self.spots.keys().filter(|k| self.place(k).page == page).cloned().collect();
+        for k in keys { self.spots.remove(&k); }
+    }
+
+    /// Wear something ("" takes it off). False: no such thing.
+    pub fn wear(&mut self, slot: &str, item: &str) -> bool {
+        if !OUTFITS.iter().any(|(s, items)| *s == slot && items.contains(&item)) { return false }
+        self.outfit.insert(slot.to_string(), item.to_string());
+        true
+    }
+
     /// Keep where the owner put tiles (one screen's worth at a time; odd numbers are ignored).
     pub fn put(&mut self, spots: std::collections::BTreeMap<String, [f32; 2]>) {
         for (k, [x, z]) in spots {
@@ -265,6 +345,20 @@ impl Home {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn garden_ids() {
+        assert!(garden_id_ok("1796606806449"));
+        assert!(!garden_id_ok("../x") && !garden_id_ok(""));
+    }
+
+    #[test]
+    fn names_dropped_groups() {
+        assert_eq!(group_name("Telegram", "WhatsApp", &[]), "Chat");
+        assert_eq!(group_name("Clock", "Calculator", &[]), "Tools");
+        assert_eq!(group_name("Clock", "Spotify", &[]), "Folder");
+        assert_eq!(group_name("Clock", "Calculator", &["Tools".into()]), "Tools 2");
+    }
 
     #[test]
     fn screens_and_groups() {
@@ -329,6 +423,15 @@ mod tests {
         assert_eq!(h.screens(), 2, "an empty named screen stays");
         h.name_screen(1, "");
         assert_eq!((h.screens(), h.info.len()), (1, 0), "unnamed and empty, it goes");
+        // Tidy forgets the dragged places on one screen only; outfits are checked.
+        let mut h = Home::default();
+        h.put([("app:clock".to_string(), [1.0, 1.0]), ("app:notes".to_string(), [2.0, 2.0])].into_iter().collect());
+        h.move_to("app:notes", 1);
+        h.put([("app:notes".to_string(), [2.0, 2.0])].into_iter().collect());
+        h.tidy_screen(0);
+        assert!(!h.spots.contains_key("app:clock") && h.spots.contains_key("app:notes"));
+        assert!(h.wear("hat", "crown") && h.wear("hat", "") && !h.wear("hat", "banana") && !h.wear("shoes", "red"));
+        assert_eq!(h.outfit["hat"], "");
         let old: Home = serde_json::from_str(r#"{"pages":[["app:clock"]]}"#).unwrap();
         assert!(old.hidden.is_empty() && old.added.is_empty());
     }

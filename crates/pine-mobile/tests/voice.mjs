@@ -148,5 +148,34 @@ await dragDown(top, top + 300); await page.waitForSelector('.p-sheet', { state: 
 check(true, 'dragging the sheet down closes Joy');
 check(!(await page.isVisible('.pm-drawer, .pm-apps')), 'the drag does not open All apps');
 
+// Joy Space: one tap on the character talks to it right there, no chat box.
+if (await page.isVisible('.p-sheet')) { await page.evaluate(() => window.pine.send({ type: 'back' })); await page.waitForTimeout(400); }
+if (await page.isVisible('.pm-sbot')) {
+  voice.length = 0;
+  const b = await page.locator('.pm-sbot svg').boundingBox();
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(500);
+  check(voice.some(c => c.do === 'listen') && !(await page.isVisible('.p-sheet')), 'one tap on the character listens, without opening the chat box');
+  await ev({ type: 'listening' }); await settle();
+  check(await page.evaluate(() => document.documentElement.classList.contains('pm-space-listening')), 'the character shows it is listening');
+  await ev({ type: 'partial', text: 'what is 6 times' }); await settle();
+  check(/6 times/.test(await page.textContent('.pm-sbot .pm-say')), 'your words show in its bubble');
+  await shot('voice-space-listening');
+  voice.length = 0;
+  await ev({ type: 'heard', text: 'what is 6 times 7' }); await page.waitForTimeout(1200);
+  const spoken = last('speak');
+  check(sent.some(a => a.type === 'ask' && a.quiet && a.text === 'what is 6 times 7') && !(await page.isVisible('.p-sheet')), 'it asks Joy quietly; the chat box stays closed');
+  check(spoken && /42/.test(spoken.text) && /42/.test(await page.textContent('.pm-sbot .pm-say')), `it says the answer out loud and in its bubble: ${spoken && spoken.text}`);
+  await ev({ type: 'speaking' }); await settle();
+  await shot('voice-space-answer');
+  await ev({ type: 'spoken' }); await settle();
+  check(!(await page.evaluate(() => document.documentElement.classList.contains('pm-space-listening'))) && !(await page.isVisible('.p-sheet')), 'and goes quiet after');
+  // Two taps: Joy's box, to type or talk.
+  await page.waitForTimeout(400);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(100); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.waitForSelector('.p-sheet'); await settle();
+  check(await page.isVisible('#joy-input'), 'two taps open the chat box to type or talk');
+  await page.evaluate(() => window.pine.send({ type: 'back' })); await page.waitForTimeout(400);
+} else check(false, 'Joy Space character is on the home screen');
+
 await browser.close();
 proc.kill();

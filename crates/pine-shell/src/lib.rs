@@ -202,7 +202,7 @@ fn StatusBar(state: ShellState) -> Element {
             if state.wifi.is_some() {
                 {icon("M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19.5h.01")}
             }
-            span { class: "p-batt", b { style: "{pct}" } "{state.battery}%" }
+            span { class: if state.charging { "p-batt p-chg" } else { "p-batt" }, b { style: "{pct}" } "{state.battery}%" }
         }
     }
 }
@@ -248,7 +248,7 @@ fn Home(state: ShellState) -> Element {
                 for &(id, label, path) in &ICONS[4..] { AppIcon { key: "{id}", id, label, path } }
                 for t in state.tiles.iter() {
                     button { key: "w{t.id}", class: "p-app web", "data-call": "store.launch", "data-args": serde_json::json!({ "id": t.id }).to_string(),
-                        i { style: "--h: {t.hue}", "{t.letter}" }
+                        i { style: "--h: {t.hue}", "data-icon": "{t.package}", "data-site": "{t.site}", "{t.letter}" }
                         span { "{t.name}" }
                     }
                 }

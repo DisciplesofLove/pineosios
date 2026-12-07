@@ -87,6 +87,9 @@ check(started[0] === 'make a landing page for the flower shop', 'the job goes to
 check((await page.textContent('.p-chat')).includes("I'll tell you here when it's done"), 'Joy says it will tell me when it is done');
 await send({ type: 'back' });
 check(!(await page.isVisible('.p-sheet')), 'Joy closes while ATOM works');
+await page.waitForTimeout(300);
+check(await page.isVisible('.pm-pc') && await page.locator('.pm-pcline .pm-pcl2').evaluate(p => (p.getAttribute('d') || '').startsWith('M')), 'Joy Space shows a line of light to your PC while ATOM works');
+await shot('space-pc-line');
 
 // The phone asks in the background: a slow PC doesn't hold up the screen.
 let t0 = Date.now(); await send({ type: 'refresh' }); await send({ type: 'refresh' });
@@ -101,6 +104,7 @@ for (let i = 0; i < 40 && !note; i++) {
   note = await page.isVisible(noteSel);
 }
 check(note, 'a note says ATOM finished, over the All apps drawer');
+check(!(await page.locator('.pm-pc').count()), 'the PC line goes when the job is done');
 const z = await page.evaluate(() => [getComputedStyle(document.querySelector('.pm-atomnote')).zIndex, getComputedStyle(document.querySelector('.pm-drawer')).zIndex].map(Number));
 check(z[0] > z[1], 'the note sits above the drawer');
 await page.waitForTimeout(400); await shot('mobile-atom-note');
