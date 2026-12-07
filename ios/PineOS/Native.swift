@@ -15,7 +15,7 @@ enum Native {
     document.documentElement.classList.add('pm-ios');
     (function () {
       const st = document.createElement('style');
-      st.textContent = 'html.pm-ios .p-status{visibility:hidden;min-height:0!important;height:max(env(safe-area-inset-top),20px)!important;padding:0!important}';
+      st.textContent = 'html.pm-ios .p-status{visibility:hidden;min-height:0!important;height:max(env(safe-area-inset-top),20px)!important;padding:0!important}html.pm-ios .p-heyjoy{display:none!important}';
       document.documentElement.appendChild(st);
     })();
     window.PineIOS = {
