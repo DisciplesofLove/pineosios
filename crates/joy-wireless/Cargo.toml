@@ -1,0 +1,11 @@
+[package]
+name = "joy-wireless"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Joy Wireless carrier service for PineOS: SIM activation through Reach, plans, usage, APN/VoLTE setup"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+pine-hal.workspace = true

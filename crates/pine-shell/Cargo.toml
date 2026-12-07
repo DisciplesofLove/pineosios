@@ -1,0 +1,31 @@
+[package]
+name = "pine-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PineOS phone shell in the Joy OS (Aurora) look"
+
+[features]
+default = []
+# The real window (WebKitGTK). Off by default so the workspace builds without GTK.
+# The interactive app (state + bus calls), without choosing a window toolkit.
+app = ["dep:tokio", "dep:chrono"]
+# Bus transport over the `pineos daemon` Unix socket.
+unix-bus = ["app", "dep:pine-core"]
+# The Linux window (WebKitGTK).
+desktop = ["unix-bus", "dioxus/desktop", "dioxus/launch"]
+
+[[bin]]
+name = "pine-shell"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[dependencies]
+dioxus = { version = "0.7", default-features = false, features = ["macro", "html", "signals", "hooks", "document"] }
+serde.workspace = true
+serde_json.workspace = true
+pine-apps.workspace = true
+dioxus-ssr = "0.7"
+pine-core = { workspace = true, optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"], optional = true }

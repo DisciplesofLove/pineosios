@@ -1,0 +1,149 @@
+/* Copied from joycreate-rust crates/joy-theme/assets/theme.src.css (tokens, wallpaper, controls), Apache-2.0. Keep in sync by hand. */
+/* Joy OS · Aurora theme.
+   Loaded after every page's own CSS, so it wins without page rewrites.
+   Pages keep using the shared names (--bg, --panel, --line, --accent …);
+   this file maps them onto the design tokens below. */
+
+:root {
+  /* Surfaces */
+  --j-void: #06071a;
+  --j-glass: rgba(24, 26, 58, 0.46);
+  --j-glass-strong: rgba(16, 18, 42, 0.82);
+  --j-glass-edge: rgba(255, 255, 255, 0.10);
+  --j-glass-shine: rgba(255, 255, 255, 0.14);
+  --j-inset: rgba(4, 5, 16, 0.50);
+  --j-hover: rgba(255, 255, 255, 0.07);
+  /* Ink */
+  --j-ink: #eef0ff;
+  --j-ink-2: #a9aed0;
+  --j-ink-3: #8a8fb8;
+  /* Aurora */
+  --j-violet: #8b7cff;
+  --j-violet-2: #b9b0ff;
+  --j-teal: #2dd4bf;
+  --j-pink: #ec4899;
+  --j-blue: #5b8cff;
+  --j-ok: #3ee6c4;
+  --j-warn: #ffc166;
+  --j-bad: #ff6b8b;
+  --j-a: 139 124 255;
+  --j-a2: 185 176 255;
+  --j-a0: 124 92 255;
+  --j-grad: linear-gradient(135deg, #8b7cff 0%, #5b8cff 100%);
+  --j-grad-aurora: conic-gradient(from 210deg, #8b7cff, #2dd4bf, #ec4899, #8b7cff);
+  /* Shape and depth */
+  --j-r-s: 8px;
+  --j-r-m: 12px;
+  --j-r-l: 18px;
+  --j-r-xl: 24px;
+  --j-blur: blur(22px) saturate(150%);
+  --j-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --j-glow: 0 8px 28px -6px rgb(var(--j-a0) / 0.65);
+  /* Type */
+  --j-font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --j-display: "Space Grotesk", "Inter", "Segoe UI", sans-serif;
+  --j-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  /* Motion */
+  --j-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --j-fast: 140ms;
+  --j-med: 260ms;
+  /* Chrome sizes */
+  --j-gap: 12px;
+  --j-dock: 64px;
+  --j-top: 46px;
+  --j-left: calc(var(--j-gap) * 2 + var(--j-dock));
+  --j-head: calc(var(--j-gap) * 2 + var(--j-top));
+
+  /* The names every page already uses */
+  --bg: var(--j-inset);
+  --panel: var(--j-glass);
+  --panel-2: rgba(255, 255, 255, 0.08);
+  --line: var(--j-glass-edge);
+  --text: var(--j-ink);
+  --muted: var(--j-ink-2);
+  --accent: var(--j-violet);
+  --accent-2: var(--j-violet-2);
+  --ok: var(--j-ok);
+  --bad: var(--j-bad);
+  --warn: var(--j-warn);
+  --mono: var(--j-mono);
+  color-scheme: dark;
+}
+
+/* ---------- Wallpaper ---------- */
+html, body { background: var(--j-void); }
+body {
+  font-family: var(--j-font);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  color: var(--j-ink);
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: -10%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(40% 45% at 12% 8%, rgb(var(--j-a0) / 0.62), transparent 70%),
+    radial-gradient(38% 42% at 92% 30%, rgba(45, 212, 191, 0.36), transparent 70%),
+    radial-gradient(45% 40% at 55% 105%, rgba(236, 72, 153, 0.34), transparent 70%),
+    radial-gradient(30% 30% at 70% 0%, rgba(91, 140, 255, 0.22), transparent 70%),
+    var(--j-void);
+  animation: j-drift 38s ease-in-out infinite alternate;
+}
+@keyframes j-drift {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-2%, 1.5%, 0) scale(1.06); }
+}
+::selection { background: rgb(var(--j-a) / 0.45); }
+* { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+h1, h2, h3, .brand { font-family: var(--j-display); letter-spacing: -0.01em; }
+a { color: var(--j-violet-2); }
+
+/* ---------- Controls ---------- */
+button, .attach {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--j-glass-edge);
+  border-radius: 10px;
+  color: var(--j-ink);
+  transition: background var(--j-fast) var(--j-ease), border-color var(--j-fast) var(--j-ease), box-shadow var(--j-fast) var(--j-ease), transform var(--j-fast) var(--j-ease);
+}
+button:hover:not(:disabled), .attach:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgb(var(--j-a2) / 0.45);
+}
+button:active:not(:disabled) { transform: translateY(1px) scale(0.99); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--j-violet-2);
+  outline-offset: 2px;
+}
+button.primary {
+  background: var(--j-grad);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: var(--j-glow);
+}
+button.primary:hover:not(:disabled) { filter: brightness(1.1); border-color: transparent; background: var(--j-grad); }
+button.danger { color: var(--j-bad); }
+input, select, textarea {
+  background: var(--j-inset);
+  border: 1px solid var(--j-glass-edge);
+  border-radius: 10px;
+  transition: border-color var(--j-fast) var(--j-ease), box-shadow var(--j-fast) var(--j-ease);
+}
+input:focus, textarea:focus, select:focus {
+  border-color: rgb(var(--j-a) / 0.8);
+  box-shadow: 0 0 0 3px rgb(var(--j-a) / 0.18);
+}
+input::placeholder, textarea::placeholder { color: var(--j-ink-3); }
+option, optgroup { background: #15173a; color: var(--j-ink); }
+input[type=checkbox], input[type=radio] { accent-color: var(--j-violet); }
+:root[data-accent="ocean"] { --j-violet: #2dd4bf; --j-violet-2: #99f6e4; --j-a: 45 212 191; --j-a2: 153 246 228; --j-a0: 20 184 166; --j-grad: linear-gradient(135deg, #2dd4bf 0%, #3b82f6 100%); }
+:root[data-accent="sunset"] { --j-violet: #fb7185; --j-violet-2: #fdba74; --j-a: 251 113 133; --j-a2: 253 186 116; --j-a0: 236 72 153; --j-grad: linear-gradient(135deg, #f97316 0%, #ec4899 100%); }
+:root[data-accent="forest"] { --j-violet: #34d399; --j-violet-2: #a7f3d0; --j-a: 52 211 153; --j-a2: 167 243 208; --j-a0: 16 185 129; --j-grad: linear-gradient(135deg, #22c55e 0%, #0ea5e9 100%); }
+:root[data-accent="mono"] { --j-violet: #d4d4d8; --j-violet-2: #f4f4f5; --j-a: 212 212 216; --j-a2: 244 244 245; --j-a0: 161 161 170; --j-grad: linear-gradient(135deg, #52525b 0%, #27272a 100%); }
+:root[data-wall="calm"] body::before { opacity: 0.4; }
+:root[data-wall="vivid"] body::before { filter: saturate(1.5) brightness(1.25); }
+:root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after { animation: none !important; transition: none !important; }

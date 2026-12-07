@@ -1,0 +1,14 @@
+/* "My plan" (Joy Wireless) page. Uses Aurora tokens from aurora.css. */
+.p-plan-page { display: flex; flex-direction: column; gap: 8px; }
+.p-plan-hero { display: flex; flex-direction: column; gap: 6px; padding: 16px; border-radius: var(--j-r-l, 18px); }
+.p-plan-hero > span { color: var(--j-ink-2); }
+.p-plan-name { display: flex; justify-content: space-between; align-items: baseline; }
+.p-plan-name b { font: 600 20px var(--j-display); }
+.p-plan-name span { color: var(--j-ink-2); }
+.p-plan-number { font: 500 26px var(--j-display); letter-spacing: .02em; margin-bottom: 6px; }
+.p-plan-warn { color: #ffd3a6; }
+.p-meter-label { display: flex; justify-content: space-between; color: var(--j-ink-2); font-size: 13px; }
+.p-meter { height: 8px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
+.p-meter i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--j-violet-2, #a78bfa), #3ee6c4); }
+.p-offer { cursor: pointer; }
+.p-plan-test { color: var(--j-ink-3); font-size: 12px; text-align: center; margin: 10px 8px 0; }

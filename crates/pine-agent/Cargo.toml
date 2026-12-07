@@ -1,0 +1,23 @@
+[package]
+name = "pine-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Remote backends: Joy/World AI through JoyCreate's gateway, or any
+# OpenAI-compatible chat API. Plain http only, so it stays pure Rust and
+# builds for the PinePhone, Android and iOS without a C toolchain.
+remote = ["dep:ureq"]
+# Adds https (pulls in a TLS stack that needs a C compiler for the target).
+remote-tls = ["remote", "ureq/tls"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+pine-core.workspace = true
+pine-hal.workspace = true
+pine-apps.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ureq = { version = "2", default-features = false, features = ["json"], optional = true }

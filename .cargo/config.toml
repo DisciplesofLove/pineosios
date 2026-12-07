@@ -1,0 +1,8 @@
+# PinePhone (Allwinner A64, Cortex-A53). Static musl binaries linked with the
+# bundled rust-lld, so no cross C toolchain is needed for the pure-Rust crates.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "target-cpu=cortex-a53"]
+
+[alias]
+phone = "build --release --target aarch64-unknown-linux-musl -p pineos"

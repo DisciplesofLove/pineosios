@@ -1,0 +1,34 @@
+[package]
+name = "pine-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PineOS as an app on Android and iOS: the system service, agent and shell in one library"
+
+[lib]
+# staticlib for iOS (linked into the Xcode app), cdylib for Android (libpine_mobile.so).
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[features]
+default = ["remote"]
+# JNI entry points for the Android app (org.pineos.app.PineNative).
+android = ["dep:jni"]
+# Joy/World AI through the JoyCreate gateway on the owner's PC (plain http
+# on the local network, pure Rust).
+remote = ["pine-agent/remote", "pine-apps/net"]
+# Secure (https) links to JoyCreate: Tailscale Funnel, Cloudflare tunnels.
+# The TLS stack builds some C, so it needs the target's C compiler, which
+# the Android NDK and Xcode provide. The app builds turn this on.
+tls = ["remote", "pine-agent/remote-tls", "pine-apps/net-tls"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+pine-core.workspace = true
+pine-hal.workspace = true
+pine-agent.workspace = true
+joy-wireless.workspace = true
+pine-apps.workspace = true
+pine-chat.workspace = true
+pine-shell = { path = "../pine-shell" }
+jni = { version = "0.21", optional = true }

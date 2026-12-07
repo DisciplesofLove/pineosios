@@ -1,0 +1,193 @@
+// Joy says when ATOM finishes a job: a short note while Joy is closed, then a
+// Done card in Joy's chat (once) with Open, Share and Got it. The PC is asked
+// in the background, so a slow PC never holds up the screen.
+//   node crates/pine-mobile/tests/atom_done.mjs <path to webview_host> [screenshot dir]
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { createRequire } from 'node:module';
+import { writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const http = createRequire(import.meta.url)('node:http');
+
+const [host, shots] = process.argv.slice(2);
+// A stand-in for JoyCreate's gateway: the job is running the first time the phone asks, done after.
+let asks = 0, started = [], shared = [], gets = [];
+// A tiny Word file (stored zip) for Open to fetch.
+const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = b => { let c = 0xFFFFFFFF; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function storedZip(files) {
+  const locals = [], centrals = []; let off = 0;
+  for (const [name, text] of files) {
+    const n = Buffer.from(name), d = Buffer.from(text), crc = crc32(d);
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt32LE(crc, 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(d.length, 22); h.writeUInt16LE(n.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(d.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(off, 42);
+    locals.push(h, n, d); centrals.push(c, n); off += 30 + n.length + d.length;
+  }
+  const cd = Buffer.concat(centrals), e = Buffer.alloc(22);
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  return Buffer.concat([...locals, cd, e]);
+}
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const tulipsDocx = storedZip([
+  ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+  ['_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+  ['word/document.xml', `<w:document ${W}><w:body><w:p><w:r><w:t>Tulips for spring</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`],
+]);
+
+const gateway = http.createServer((req, res) => {
+  if (req.url.startsWith('/made/') && req.url.endsWith('.docx')) { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(tulipsDocx); }
+  let body = '';
+  req.on('data', c => body += c);
+  req.on('end', () => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (req.method === 'POST' && req.url.endsWith('/atom/tasks')) { started.push(JSON.parse(body).request); return res.end(JSON.stringify({ id: `run-${started.length}`, status: 'running' })); }
+    if (req.method === 'POST' && req.url.endsWith('/v1/share')) { shared.push(JSON.parse(body)); return res.end(JSON.stringify({ id: 'abc', name: 'Flyer.docx', link: 'joyshare-FLYERLINK' })); }
+    if (req.method === 'POST' && req.url.endsWith('/v1/share/get')) { gets.push(JSON.parse(body).link); return res.end(JSON.stringify({ id: 's1', status: 'running' })); }
+    if (req.url.endsWith('/v1/share/s1')) return res.end(JSON.stringify({ id: 's1', status: 'done', summary: 'Got Tulips.docx (8 KB) with Joy Share.', made: [{ kind: 'document', name: 'Tulips.docx', open: '/made/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Tulips.docx' }] }));
+    if (req.url.endsWith('/atom/tasks/run-3')) return res.end(JSON.stringify({ id: 'run-3', status: 'done', summary: 'Made a flyer and a logo for the shop, and a post for tomorrow.', waiting_on: null,
+      made: [{ kind: 'document', name: 'Flyer.docx', open: '/made/0123456789abcdef0123456789abcdef/Flyer.docx' }, { kind: 'image', name: 'Logo.png', open: '/made/fedcba9876543210fedcba9876543210/Logo.png' }, { kind: 'post', name: 'Fresh tulips today!', open: null }] }));
+    if (req.url.endsWith('/atom/tasks/run-2')) return res.end(JSON.stringify({ id: 'run-2', status: 'done', summary: 'It is 4:30 PM in Tokyo.', waiting_on: null }));
+    if (req.url.endsWith('/atom/tasks/run-1')) {
+      asks++;
+      const answer = asks === 1
+        ? { id: 'run-1', status: 'running', summary: 'Writing the page.', waiting_on: null }
+        : { id: 'run-1', status: 'done', summary: 'Made the flower shop landing page. Preview: https://flowers.example.com/preview.', waiting_on: null };
+      // The first answer is slow, like a PC on a bad connection.
+      return setTimeout(() => res.end(JSON.stringify(answer)), asks === 1 ? 4000 : 0);
+    }
+    res.end('{}');
+  });
+});
+await new Promise(r => gateway.listen(0, '127.0.0.1', r));
+const dir = join(tmpdir(), 'pine-webview-host'); mkdirSync(dir, { recursive: true });
+writeFileSync(join(dir, 'joy.json'), JSON.stringify({ url: `http://127.0.0.1:${gateway.address().port}/v1`, key: 'jc_test', model: 'joy-ai' }));
+const proc = spawn(host, [], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, PINEOS_TEST_KEEP_JOY: '1', PINEOS_FILES: join(dir, 'Files') } });
+const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
+const next = async () => JSON.parse((await lines.next()).value);
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true });
+page.on('pageerror', e => { console.error('page error:', e); process.exitCode = 1; });
+await page.exposeFunction('pineHost', async json => {
+  proc.stdin.write(json + '\n');
+  const html = await next();
+  await page.evaluate(h => window.pine.render(h), html);
+});
+await page.setContent(await next());
+await page.evaluate(() => { window.pineTestSend = j => window.pineHost(j); });
+const send = a => page.evaluate(j => window.pineHost(j), JSON.stringify(a));
+const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
+const shot = async name => shots && page.screenshot({ path: `${shots}/${name}.png` });
+const atomFile = () => JSON.parse(readFileSync(join(dir, 'atom.json'), 'utf8'));
+
+await send({ type: 'ask', text: 'Ask ATOM to make a landing page for the flower shop' });
+check(started[0] === 'make a landing page for the flower shop', 'the job goes to ATOM on the PC');
+check((await page.textContent('.p-chat')).includes("I'll tell you here when it's done"), 'Joy says it will tell me when it is done');
+await send({ type: 'back' });
+check(!(await page.isVisible('.p-sheet')), 'Joy closes while ATOM works');
+
+// The phone asks in the background: a slow PC doesn't hold up the screen.
+let t0 = Date.now(); await send({ type: 'refresh' }); await send({ type: 'refresh' });
+check(Date.now() - t0 < 2000, 'the screen stays quick while the PC is slow to answer');
+
+// Wait for the next check (every 12 seconds) to find the job done, with All apps open.
+await send({ type: 'all_apps' });
+const noteSel = '.pm-atomnote >> text=ATOM finished: make a landing page for the flower shop';
+let note = false;
+for (let i = 0; i < 40 && !note; i++) {
+  await page.waitForTimeout(700); await send({ type: 'refresh' });
+  note = await page.isVisible(noteSel);
+}
+check(note, 'a note says ATOM finished, over the All apps drawer');
+const z = await page.evaluate(() => [getComputedStyle(document.querySelector('.pm-atomnote')).zIndex, getComputedStyle(document.querySelector('.pm-drawer')).zIndex].map(Number));
+check(z[0] > z[1], 'the note sits above the drawer');
+await page.waitForTimeout(400); await shot('mobile-atom-note');
+await send({ type: 'back' });
+for (let i = 0; i < 4; i++) { await page.waitForTimeout(800); await send({ type: 'refresh' }); }
+check(await page.isVisible(noteSel), 'the note stays until Joy is opened');
+
+await page.click('.pm-atomnote'); await page.waitForTimeout(250);
+check(await page.isVisible('.p-sheet') && !(await page.isVisible('.pm-atomnote')), 'tapping the note opens Joy and the note goes');
+const cards = () => page.locator('.p-chat .p-done');
+check(await cards().count() === 1 && (await cards().first().locator('b').textContent()) === 'Done: make a landing page for the flower shop', 'Joy\'s chat shows a Done card for the job');
+check((await cards().first().textContent()).includes('Made the flower shop landing page'), 'the card says what ATOM said');
+const btns = await cards().first().locator('button').allTextContents();
+check(JSON.stringify(btns) === JSON.stringify(['Open', 'Share', 'Got it']), 'the card has Open, Share and Got it');
+const open = JSON.parse(await cards().first().locator('button >> text=Open').getAttribute('data-send'));
+check(open.type === 'link' && open.url === 'https://flowers.example.com/preview', 'Open goes to the link ATOM gave, without the full stop');
+await shot('mobile-atom-done');
+check(atomFile()[0].told === true, 'the job is marked as told, so a restart does not say it again');
+
+await cards().first().locator('button >> text=Open').click(); await page.waitForTimeout(250);
+check((await page.textContent('.p-chat')).includes('Links open on a real phone.'), 'Open asks the phone to open the link');
+for (let i = 0; i < 3; i++) await send({ type: 'refresh' });
+check(await cards().count() === 1, 'the Done card is not repeated while Joy is open');
+await send({ type: 'back' }); await send({ type: 'open_joy' });
+check(await cards().count() === 1, 'the Done card is back when Joy opens again, until Got it');
+
+await cards().first().locator('button >> text=Got it').click(); await page.waitForTimeout(250);
+check(await cards().count() === 0 && atomFile().length === 0, 'Got it clears the card and the job');
+await send({ type: 'back' }); await send({ type: 'open_joy' });
+check(await cards().count() === 0, 'a cleared job does not come back');
+
+// A plain answer, not something made: no Share and no "find it on your PC".
+await send({ type: 'ask', text: 'Ask ATOM what time it is in Tokyo' });
+let plain = false;
+for (let i = 0; i < 30 && !plain; i++) { await page.waitForTimeout(700); await send({ type: 'refresh' }); plain = await cards().count() === 1; }
+check(plain && (await cards().first().textContent()).includes('It is 4:30 PM in Tokyo.'), 'a plain answer gets a Done card too');
+check(JSON.stringify(await cards().first().locator('button').allTextContents()) === '["Got it"]' && !(await cards().first().textContent()).includes('JoyCreate on your PC'), 'a plain answer has only Got it, and no "find it on your PC"');
+
+// What the PC says a job made opens on the phone, from the gateway.
+await cards().first().locator('button >> text=Got it').click(); await page.waitForTimeout(250);
+await send({ type: 'ask', text: 'Ask ATOM to make a flyer, a logo and a post for the shop' });
+let made = false;
+for (let i = 0; i < 30 && !made; i++) { await page.waitForTimeout(700); await send({ type: 'refresh' }); made = await cards().count() === 1; }
+const mbtns = made ? await cards().first().locator('button').allTextContents() : [];
+check(JSON.stringify(mbtns) === JSON.stringify(['Open Flyer.docx', 'Open Logo.png', 'Joy Share', 'Share', 'Got it']), 'each made file gets its own Open, then Joy Share, Share and Got it');
+const base = `http://127.0.0.1:${gateway.address().port}`;
+const flyer = made && JSON.parse(await cards().first().locator('button >> text=Open Flyer.docx').getAttribute('data-send'));
+check(flyer && flyer.type === 'app_call' && flyer.method === 'writer.fetch' && flyer.args.url === `${base}/made/0123456789abcdef0123456789abcdef/Flyer.docx` && flyer.args.name === 'Flyer.docx', 'a document opens in the phone\'s Writer, fetched through the same gateway Joy uses');
+const logo = made && JSON.parse(await cards().first().locator('button >> text=Open Logo.png').getAttribute('data-send'));
+check(logo && logo.type === 'link', 'other files still open in the phone\'s app for them');
+const mtext = made ? await cards().first().textContent() : '';
+check(mtext.includes('Made: Flyer.docx (document), Logo.png (image), Fresh tulips today! (post)') && mtext.includes('Posts wait for your OK on the Social page') && !mtext.includes('JoyCreate on your PC.'), 'the card lists what was made, and says where a post waits');
+const share = made && JSON.parse(await cards().first().locator('button', { hasText: /^Share$/ }).getAttribute('data-send'));
+check(share && share.text.includes(`Logo.png: ${base}/made/fedcba9876543210fedcba9876543210/Logo.png`), 'Share includes the links to what was made');
+await shot('mobile-atom-made');
+
+// Joy Share: the PC makes a private link for the made file, and it goes to the share sheet.
+await cards().first().locator('button >> text=Joy Share').click(); await page.waitForTimeout(300);
+check(shared.length === 1 && shared[0].open === '/made/0123456789abcdef0123456789abcdef/Flyer.docx' && shared[0].kind === 'document', 'Joy Share asks the PC to share that file');
+check((await page.textContent('.p-chat')).includes('joyshare-FLYERLINK'), 'the Joy Share link goes to the share sheet (here, the chat)');
+await cards().first().locator('button >> text=Got it').click(); await page.waitForTimeout(250);
+
+// A Joy Share link someone sent: the PC gets it, then a Done card opens it.
+const link = 'joyshare-' + Buffer.from(JSON.stringify({ i: 'a'.repeat(64), n: 'Tulips.docx', s: 8000, k: 'b'.repeat(64), p: [] })).toString('base64url');
+await send({ type: 'ask', text: `Dana shared this with you: ${link}` });
+check(gets[0] === link, 'a pasted Joy Share link goes to the PC to get');
+check((await page.textContent('.p-chat')).includes('Your PC is getting Tulips.docx with Joy Share'), 'Joy says what is coming, by name');
+let got = false;
+for (let i = 0; i < 30 && !got; i++) { await page.waitForTimeout(700); await send({ type: 'refresh' }); got = await cards().count() === 1; }
+const gbtns = got ? await cards().first().locator('button').allTextContents() : [];
+check(got && (await cards().first().locator('b').textContent()) === 'Done: get Tulips.docx with Joy Share', 'a Done card says the share arrived');
+check(got && (await cards().first().textContent()).includes('Got: Tulips.docx (document)'), 'it says what was got, not made');
+check(JSON.stringify(gbtns) === JSON.stringify(['Open', 'Share', 'Got it']), 'it opens like anything made, with no Joy Share button of its own');
+const gopen = got && JSON.parse(await cards().first().locator('button >> text=Open').getAttribute('data-send'));
+check(gopen && gopen.args && gopen.args.url === `${base}/made/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Tulips.docx`, 'Open goes to the downloaded file on the PC');
+await shot('mobile-joyshare-got');
+// Open: no Office app, no sign-in: it opens in Writer, saved in Documents.
+await cards().first().locator('button >> text=Open').click();
+await page.waitForSelector('.w-page', { timeout: 10000 }).catch(() => {});
+check(await page.isVisible('.w-page:has-text("Tulips for spring")') && !(await page.isVisible('.p-chat')), 'Open shows the document in Writer, in front of Joy');
+await shot('mobile-done-writer');
+
+// A short Joy Share link (tap-to-get) goes to the PC the same way.
+await send({ type: 'ask', text: 'Grab this: joy.joymarketplace.io/s/k7Pq2xA9' });
+check(gets.includes('https://joy.joymarketplace.io/s/k7Pq2xA9'), 'a short Joy Share link goes to the PC to get, as an https link');
+
+rmSync(join(dir, 'joy.json'), { force: true });
+gateway.close();
+await browser.close();
+proc.kill();

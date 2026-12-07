@@ -1,0 +1,23 @@
+[package]
+name = "joy-chat-sync"
+version = "0.2.10"
+edition = "2021"
+license = "Apache-2.0"
+description = "One chat address on all of a person's devices: link a new device over p2p, and keep chats the same on every device with Hypercore. Shared by PineOS and JoyCreate."
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+hex = "0.4"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+joy-chat = { path = "../joy-chat" }
+joy-p2p = { path = "../joy-p2p" }
+joy-hyper = { path = "../joy-hyper" }
+
+[dev-dependencies]
+tempfile = "3"

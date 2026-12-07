@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["crates/pine-core", "crates/pine-hal", "crates/pine-agent", "crates/pineos", "crates/pine-shell", "crates/pine-mobile", "crates/joy-wireless", "crates/pine-apps", "crates/pine-chat", "vendor/joy-p2p", "vendor/joy-chat", "vendor/joy-hyper", "vendor/joy-chat-sync"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+pine-core = { path = "crates/pine-core" }
+pine-hal = { path = "crates/pine-hal" }
+pine-agent = { path = "crates/pine-agent" }
+joy-wireless = { path = "crates/joy-wireless" }
+pine-apps = { path = "crates/pine-apps" }
+pine-chat = { path = "crates/pine-chat" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

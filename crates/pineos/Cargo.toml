@@ -1,0 +1,20 @@
+[package]
+name = "pineos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+remote = ["pine-agent/remote", "pine-apps/net"]
+# https endpoints (Tailscale Funnel, Cloudflare tunnels). Needs a C compiler for the target.
+remote-tls = ["remote", "pine-agent/remote-tls", "pine-apps/net-tls"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+pine-core.workspace = true
+pine-hal.workspace = true
+pine-agent.workspace = true
+joy-wireless.workspace = true
+pine-apps.workspace = true
+pine-chat.workspace = true

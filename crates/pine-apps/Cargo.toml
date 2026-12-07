@@ -1,0 +1,21 @@
+[package]
+name = "pine-apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PineOS built-in apps: calculator, notes, clock, calendar, contacts, files, weather, Writer (Word files). Bus services the shell and Joy both use."
+
+[features]
+default = []
+# Weather over plain http (pure Rust).
+net = ["dep:ureq"]
+# Weather over https (needs the target's C compiler for the TLS stack).
+net-tls = ["net", "ureq/tls"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+pine-core.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+ureq = { version = "2", default-features = false, features = ["json"], optional = true }

@@ -1,0 +1,22 @@
+[package]
+name = "joy-p2p"
+version = "0.2.10"
+edition = "2021"
+license = "Apache-2.0"
+description = "Copy of JoyCreate's joy-p2p (joycreate-rust bd8a400): libp2p links, additions: nearby() lists peers mDNS found; public DNS on Android (no resolv.conf)"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+futures = "0.3"
+hex = "0.4"
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+libp2p = { version = "0.57", features = ["tokio", "tcp", "quic", "noise", "yamux", "identify", "kad", "relay", "dcutr", "ping", "mdns", "macros", "dns", "ed25519", "rsa"] }
+libp2p-stream = "0.5.0-alpha"
+
+[target.'cfg(target_os = "android")'.dependencies]
+hickory-resolver = "0.26"

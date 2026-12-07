@@ -1,0 +1,36 @@
+# XcodeGen spec: `brew install xcodegen && xcodegen` creates PineOS.xcodeproj.
+name: PineOS
+options:
+  bundleIdPrefix: io.joymarketplace
+  deploymentTarget: { iOS: "16.0" }
+targets:
+  PineOS:
+    type: application
+    platform: iOS
+    sources: [PineOS]
+    preBuildScripts:
+      - name: Build Rust (pine-mobile)
+        script: "\"$SRCROOT/build-rust.sh\""
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - framework: Rust/PineMobile.xcframework
+        embed: false
+      - sdk: MessageUI.framework
+      - sdk: CallKit.framework
+      - sdk: NetworkExtension.framework
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: PineOS/PineOS-Bridging-Header.h
+        HEADER_SEARCH_PATHS: $(SRCROOT)/../crates/pine-mobile/include
+        INFOPLIST_FILE: PineOS/Info.plist
+        CODE_SIGN_ENTITLEMENTS: PineOS/PineOS.entitlements
+        TARGETED_DEVICE_FAMILY: "1"
+        # The app is "Joy" on the iPhone. CI overrides the bundle ID and team
+        # from the repository's settings (see docs/IOS-TESTFLIGHT.md).
+        PRODUCT_NAME: Joy
+        PRODUCT_BUNDLE_IDENTIFIER: io.joymarketplace.joy
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        CODE_SIGN_STYLE: Automatic

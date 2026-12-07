@@ -1,0 +1,489 @@
+//! Remote backends.
+//!
+//! **Joy / World AI** through JoyCreate's API Gateway on your PC (default
+//! port 33110). Turn the gateway on in JoyCreate, open it to the local
+//! network, make a key, then set JOY_GATEWAY_URL
+//! (e.g. http://192.168.1.20:33110/v1) and JOY_GATEWAY_KEY on the phone.
+//! `JOY_MODEL` picks what answers: `joy-ai` (Joy AI's pick for the job, the
+//! default), `joycreate` (your main model), or, for keys allowed to use
+//! agents, `assistant` / `agent:<id>`.
+//!
+//! The gateway answers in plain text only: it has no tool calling. So Joy
+//! gets the phone's tools described in the system prompt and asks for one by
+//! answering with a single JSON line, `{"tool":"sms.send","args":{...}}`,
+//! which is parsed here. Sensitive tools still go through the user's
+//! confirmation in `Agent`.
+//!
+//! **Any OpenAI-compatible endpoint** with native tool calling:
+//! PINEOS_AI_URL, PINEOS_AI_KEY, PINEOS_AI_MODEL.
+//!
+//! Feature `remote` is plain http (pure Rust, enough for the gateway on your
+//! own network); `remote-tls` adds https.
+use crate::{tools::ToolSpec, AiBackend, Msg, Step, ToolCall};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+pub const JOY_DEFAULT_PORT: u16 = 33110;
+
+/// How every "the PC can't be reached" error starts, so the offline
+/// fallback can tell it apart from a wrong key or a model error.
+const UNREACHABLE: &str = "Can't reach JoyCreate.";
+
+pub(crate) fn is_unreachable(err: &str) -> bool { err.starts_with(UNREACHABLE) }
+
+pub struct RemoteBackend { url: String, key: String, model: String, label: String, text_tools: bool }
+
+impl RemoteBackend {
+    /// JoyCreate's gateway first (World AI), then any generic endpoint.
+    pub fn from_env() -> Option<Self> {
+        Self::joy_from_env().or_else(Self::generic_from_env)
+    }
+
+    pub fn joy(url: &str, key: &str, model: &str) -> Self {
+        RemoteBackend { url: url.into(), key: key.into(), model: model.into(), label: "joy-ai".into(), text_tools: true }
+    }
+
+    pub fn joy_from_env() -> Option<Self> {
+        let url = std::env::var("JOY_GATEWAY_URL").ok().filter(|u| !u.is_empty())?;
+        let model = std::env::var("JOY_MODEL").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "joy-ai".into());
+        Some(Self::joy(&url, &std::env::var("JOY_GATEWAY_KEY").unwrap_or_default(), &model))
+    }
+
+    pub fn generic_from_env() -> Option<Self> {
+        Some(RemoteBackend {
+            label: "remote".into(),
+            url: std::env::var("PINEOS_AI_URL").ok().filter(|u| !u.is_empty())?,
+            key: std::env::var("PINEOS_AI_KEY").unwrap_or_default(),
+            model: std::env::var("PINEOS_AI_MODEL").unwrap_or_else(|_| "default".into()),
+            text_tools: false,
+        })
+    }
+
+    fn base(&self) -> &str { self.url.trim_end_matches('/') }
+
+    /// What this key may use (`GET /models`). Also the connection test.
+    pub fn models(&self) -> Result<Vec<String>, String> {
+        let v: Value = agent(8).get(&format!("{}/models", self.base()))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .call().map_err(explain)?
+            .into_json().map_err(|e| e.to_string())?;
+        Ok(v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect())
+    }
+
+    /// Apps made in JoyCreate's App Builder that this PC offers (`GET /apps`).
+    pub fn apps(&self) -> Result<Value, String> {
+        let v: Value = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build()
+            .get(&format!("{}/apps", self.base()))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .call().map_err(explain)?
+            .into_json().map_err(|e| e.to_string())?;
+        Ok(v.get("apps").cloned().unwrap_or(v))
+    }
+
+    /// Hand a job to ATOM, the autonomous worker in JoyCreate on the PC (`POST /atom/tasks`).
+    /// Returns the task's id. ATOM asks the owner before anything goes out.
+    pub fn atom_start(&self, request: &str) -> Result<String, String> {
+        let v: Value = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build()
+            .post(&format!("{}/atom/tasks", self.base()))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .send_json(serde_json::json!({ "request": request })).map_err(explain)?
+            .into_json().map_err(|e| e.to_string())?;
+        v["id"].as_str().map(String::from).ok_or_else(|| "JoyCreate didn't say which task it started.".to_string())
+    }
+
+    /// How a task handed to ATOM is going: `{status, summary, waiting_on}`.
+    pub fn atom_status(&self, id: &str) -> Result<Value, String> {
+        let r = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build()
+            .get(&format!("{}/atom/tasks/{}", self.base(), id))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .call();
+        match r {
+            // JoyCreate forgets its list of jobs when it restarts.
+            Err(ureq::Error::Status(404, _)) => Ok(serde_json::json!({ "status": "unknown" })),
+            Err(e) => Err(explain(e)),
+            Ok(resp) => resp.into_json().map_err(|e| e.to_string()),
+        }
+    }
+
+    fn post(&self, path: &str, body: Value, secs: u64) -> Result<Value, String> {
+        ureq::AgentBuilder::new().timeout(Duration::from_secs(secs)).build()
+            .post(&format!("{}{}", self.base(), path))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .send_json(body).map_err(explain)?
+            .into_json().map_err(|e| e.to_string())
+    }
+
+    /// Joy Share: share a file a phone job made (`open` = its `/made/...` path), privately. Answers `{id, name, link}`.
+    pub fn share_make(&self, open: &str, kind: &str) -> Result<Value, String> {
+        self.post("/share", json!({ "open": open, "kind": kind }), 45)
+    }
+
+    /// Joy Share: have the owner's PC get a share from its link. Answers `{id, status}`.
+    pub fn share_get(&self, link: &str) -> Result<String, String> {
+        let v = self.post("/share/get", json!({ "link": link }), 20)?;
+        v["id"].as_str().filter(|s| !s.is_empty()).map(String::from).ok_or_else(|| "JoyCreate didn't say which share it is getting.".to_string())
+    }
+
+    /// Joy Share: how a download the PC is doing is going, shaped like an ATOM job (`status`, `summary`, `made`).
+    pub fn share_status(&self, id: &str) -> Result<Value, String> {
+        let r = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build()
+            .get(&format!("{}/share/{}", self.base(), id))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .call();
+        match r {
+            Err(ureq::Error::Status(404, _)) => Ok(json!({ "status": "unknown", "summary": "Your PC doesn't know this download any more (JoyCreate restarted). Send the link to Joy again." })),
+            Err(e) => Err(explain(e)),
+            Ok(resp) => resp.into_json().map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Ask the owner's PC to get one email ready to send from the owner's own account.
+    /// Nothing is sent: the answer says who it would go from and to, with a short-lived `confirm`.
+    pub fn mail_prepare(&self, to: &str, subject: &str, body: &str) -> Result<Value, String> {
+        self.post("/mail/send", json!({ "to": to, "subject": subject, "body": body }), 8)
+    }
+
+    /// Send the email a `mail_prepare` got ready. Only called after the owner approved it on the phone.
+    pub fn mail_confirm(&self, confirm: &str) -> Result<Value, String> {
+        self.post("/mail/send", json!({ "confirm": confirm }), 75)
+    }
+
+    /// Steps ATOM is waiting on the owner for, in jobs this phone started: `[{id, run, request, detail}]`.
+    pub fn atom_approvals(&self) -> Result<Value, String> {
+        ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build()
+            .get(&format!("{}/atom/approvals", self.base()))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .call().map_err(explain)?
+            .into_json().map_err(|e| e.to_string())
+    }
+
+    /// The owner's answer to one of ATOM's questions: allow that step, or not.
+    pub fn atom_answer(&self, id: u64, allow: bool) -> Result<Value, String> {
+        self.post(&format!("/atom/approvals/{id}"), json!({ "answer": if allow { "allow" } else { "deny" } }), 8)
+    }
+
+    /// One plain answer with no tools, for a short piece of writing (a reply for the owner to approve).
+    pub fn say(&self, system: &str, user: &str) -> Result<String, String> {
+        let resp = self.chat(json!({ "model": self.model, "messages": [
+            { "role": "system", "content": system }, { "role": "user", "content": user } ] }))?;
+        let text = resp["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+        if text.is_empty() { Err("Joy AI sent an empty answer.".into()) } else { Ok(text) }
+    }
+
+    fn chat(&self, body: Value) -> Result<Value, String> {
+        agent(180).post(&format!("{}/chat/completions", self.base()))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .send_json(body).map_err(explain)?
+            .into_json().map_err(|e| e.to_string())
+    }
+}
+
+fn agent(read_secs: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        // The first secure connection over mobile data or a hotspot can take
+        // several seconds (radio wake-up, DNS, TLS), so give it room.
+        .timeout_connect(Duration::from_secs(12))
+        .timeout_read(Duration::from_secs(read_secs))
+        .build()
+}
+
+/// Errors in words a phone user can act on. The gateway's own messages
+/// (`{"error":{"message":...}}`) are already written that way.
+pub(crate) fn explain(e: ureq::Error) -> String {
+    match e {
+        // The away-from-home link (Cloudflare) answers by itself when the PC
+        // or JoyCreate is off: 502 from the tunnel, 530 when it is down.
+        ureq::Error::Status(code @ (502 | 503 | 504 | 520..=530), _) => format!("{UNREACHABLE} Is your PC on, with JoyCreate open? (error {code})"),
+        ureq::Error::Status(code, resp) => {
+            let body: Value = resp.into_json().unwrap_or(Value::Null);
+            match body["error"]["message"].as_str() {
+                Some(m) => m.to_string(),
+                None => format!("The AI service answered with error {code}."),
+            }
+        }
+        ureq::Error::Transport(t) => {
+            let s = t.to_string();
+            // Only a build without TLS rejects the https scheme itself. Other
+            // errors carry the https:// address too, so don't look at the text.
+            if t.kind() == ureq::ErrorKind::UnknownScheme {
+                "This build of PineOS can't open secure (https) links yet. Use your PC's address on Wi-Fi or Tailscale instead.".into()
+            } else {
+                format!("{UNREACHABLE} Is your PC on, with API Gateway turned on? Away from home, the phone needs your away-from-home link. ({s})")
+            }
+        }
+    }
+}
+
+/// Make what the user typed into a gateway base URL.
+///
+/// * On your own network or Tailscale: "192.168.1.20", "100.101.102.103",
+///   "my-pc" or "my-pc.tailnet.ts.net" become `http://…:33110/v1`.
+/// * A tunnel link ("https://my-pc.tailnet.ts.net",
+///   "https://words.trycloudflare.com", or a public name typed without
+///   `https://`) stays https on its own port.
+pub fn normalize_joy_url(input: &str) -> String {
+    let s = input.trim().trim_end_matches('/');
+    if s.is_empty() { return String::new() }
+    let (scheme, rest) = match s.split_once("://") { Some((a, b)) => (Some(a), b), None => (None, s) };
+    let (host, path) = match rest.split_once('/') { Some((h, p)) => (h, format!("/{p}")), None => (rest, String::new()) };
+    let private = host.parse::<std::net::IpAddr>().is_ok() || !host.contains('.')
+        || [".local", ".lan", ".home", ".internal", ".ts.net"].iter().any(|t| host.ends_with(t));
+    let scheme = scheme.unwrap_or(if host.contains(':') || private { "http" } else { "https" });
+    let host = if host.contains(':') || scheme == "https" { host.to_string() } else { format!("{host}:{JOY_DEFAULT_PORT}") };
+    let path = if path.is_empty() { "/v1".to_string() } else { path };
+    format!("{scheme}://{host}{path}")
+}
+
+/// Is a JoyCreate gateway answering at this base URL? No key needed: the
+/// gateway serves its price list to anyone.
+pub fn is_joy_gateway(base: &str, timeout: Duration) -> bool {
+    let a = ureq::AgentBuilder::new().timeout_connect(timeout).timeout_read(timeout * 4).build();
+    match a.get(&format!("{}/x402", base.trim_end_matches('/'))).call() {
+        Ok(r) => r.status() == 200,
+        Err(_) => false,
+    }
+}
+
+/// Look for JoyCreate gateways on the phone's own network (the /24 around
+/// its address, default port). Takes about two seconds.
+pub fn discover_joy() -> Vec<String> {
+    // The local address the OS would use to reach the internet; no packet is sent.
+    let Some(std::net::IpAddr::V4(me)) = std::net::UdpSocket::bind("0.0.0.0:0").ok()
+        .and_then(|s| { s.connect("192.0.2.1:9").ok()?; s.local_addr().ok() }).map(|a| a.ip()) else { return vec![] };
+    if !me.is_private() { return vec![] }
+    let [a, b, c, _] = me.octets();
+    let handles: Vec<_> = (1..255u8).map(|d| std::thread::spawn(move || {
+        let ip = std::net::Ipv4Addr::new(a, b, c, d);
+        let addr = std::net::SocketAddr::from((ip, JOY_DEFAULT_PORT));
+        std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(700)).ok()?;
+        let base = format!("http://{ip}:{JOY_DEFAULT_PORT}/v1");
+        is_joy_gateway(&base, Duration::from_millis(1500)).then_some(base)
+    })).collect();
+    handles.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+}
+
+/// Tool names use dots; most APIs only allow [a-zA-Z0-9_-].
+fn wire(name: &str) -> String { name.replace('.', "__") }
+fn unwire(name: &str) -> String { name.replace("__", ".") }
+
+const PERSONA: &str = "You are Joy, the assistant built into this phone (PineOS). Be brief and friendly.";
+
+fn text_tool_prompt(tools: &[ToolSpec]) -> String {
+    let mut p = format!(
+        "{PERSONA}\n\nYou can act on the phone with tools. To use one, reply with ONLY a single JSON object on one line and nothing else, like:\n\
+         {{\"tool\":\"sms.send\",\"args\":{{\"to\":\"+15551234\",\"body\":\"On my way\"}}}}\n\
+         You then get the tool's result and can use another tool or answer the user. The phone asks the user to confirm calls and texts, so don't ask for permission yourself. \
+         When no tool is needed, just answer in plain words: short, no Markdown, no asterisks or headings (the phone shows your text as is). Never invent a tool result.\n\nTools:\n");
+    for t in tools {
+        let args: Vec<String> = t.parameters["properties"].as_object().into_iter().flatten().map(|(k, _)| {
+            let required = t.parameters["required"].as_array().is_some_and(|r| r.iter().any(|x| x == k));
+            if required { k.clone() } else { format!("{k} (optional)") }
+        }).collect();
+        p.push_str(&format!("- {}: {}. args: {}\n", t.name, t.description, if args.is_empty() { "none".into() } else { args.join(", ") }));
+    }
+    p
+}
+
+/// Find a `{"tool": ...}` request in the model's answer. Models wrap it in
+/// code fences or add a sentence around it often enough to be forgiving.
+fn parse_text_tool(text: &str, tools: &[ToolSpec]) -> Option<ToolCall> {
+    let bytes = text.as_bytes();
+    for (start, _) in text.match_indices('{') {
+        let (mut depth, mut in_str, mut esc) = (0i32, false, false);
+        for (i, &b) in bytes[start..].iter().enumerate() {
+            if in_str {
+                if esc { esc = false } else if b == b'\\' { esc = true } else if b == b'"' { in_str = false }
+                continue;
+            }
+            match b {
+                b'"' => in_str = true,
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Ok(v) = serde_json::from_str::<Value>(&text[start..=start + i]) {
+                            if let Some(name) = v["tool"].as_str().map(unwire) {
+                                if tools.iter().any(|t| t.name == name) {
+                                    let args = if v["args"].is_object() { v["args"].clone() } else { json!({}) };
+                                    return Some(ToolCall { name, args });
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+impl RemoteBackend {
+    fn next_step_text(&mut self, history: &[Msg], tools: &[ToolSpec]) -> Result<Step, String> {
+        let mut messages = vec![json!({ "role": "system", "content": text_tool_prompt(tools) })];
+        for m in history {
+            match m {
+                Msg::User { text } => messages.push(json!({ "role": "user", "content": text })),
+                Msg::Assistant { text } => messages.push(json!({ "role": "assistant", "content": text })),
+                Msg::Tool { call, result } => {
+                    messages.push(json!({ "role": "assistant", "content": json!({ "tool": call.name, "args": call.args }).to_string() }));
+                    messages.push(json!({ "role": "user", "content":
+                        format!("[Result of {}] {result}\nTell the user what happened in plain words, or use another tool if more is needed.", call.name) }));
+                }
+            }
+        }
+        let resp = self.chat(json!({ "model": self.model, "messages": messages }))?;
+        let text = resp["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+        match parse_text_tool(&text, tools) {
+            Some(call) => Ok(Step::Call(call)),
+            None if text.is_empty() => Err("Joy AI sent an empty answer.".into()),
+            None => Ok(Step::Reply(text)),
+        }
+    }
+}
+
+impl AiBackend for RemoteBackend {
+    fn name(&self) -> &str { &self.label }
+
+    fn next_step(&mut self, history: &[Msg], tools: &[ToolSpec]) -> Result<Step, String> {
+        if self.text_tools { return self.next_step_text(history, tools) }
+        let mut messages = vec![json!({ "role": "system", "content": format!("{PERSONA} Use the tools to act on the phone.") })];
+        for (i, m) in history.iter().enumerate() {
+            match m {
+                Msg::User { text } => messages.push(json!({ "role": "user", "content": text })),
+                Msg::Assistant { text } => messages.push(json!({ "role": "assistant", "content": text })),
+                Msg::Tool { call, result } => {
+                    let id = format!("call_{i}");
+                    messages.push(json!({ "role": "assistant", "content": null, "tool_calls": [{
+                        "id": id, "type": "function",
+                        "function": { "name": wire(&call.name), "arguments": call.args.to_string() } }] }));
+                    messages.push(json!({ "role": "tool", "tool_call_id": id, "content": result.to_string() }));
+                }
+            }
+        }
+        let tools: Vec<Value> = tools.iter().map(|t| json!({ "type": "function", "function": {
+            "name": wire(t.name), "description": t.description, "parameters": t.parameters } })).collect();
+        let resp = self.chat(json!({ "model": self.model, "messages": messages, "tools": tools }))?;
+        let msg = &resp["choices"][0]["message"];
+        if let Some(tc) = msg["tool_calls"].as_array().and_then(|a| a.first()) {
+            let args = tc["function"]["arguments"].as_str()
+                .and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+            return Ok(Step::Call(ToolCall { name: unwire(tc["function"]["name"].as_str().unwrap_or("")), args }));
+        }
+        Ok(Step::Reply(msg["content"].as_str().unwrap_or("").to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{tools, Agent, Outcome, ToolHost};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn urls() {
+        assert_eq!(normalize_joy_url("192.168.1.20"), "http://192.168.1.20:33110/v1");
+        assert_eq!(normalize_joy_url(" 192.168.1.20:4000/ "), "http://192.168.1.20:4000/v1");
+        assert_eq!(normalize_joy_url("http://pc.local:33110/v1/"), "http://pc.local:33110/v1");
+        assert_eq!(normalize_joy_url(""), "");
+        // Tailscale on the phone: private address or name, plain http.
+        assert_eq!(normalize_joy_url("100.101.102.103"), "http://100.101.102.103:33110/v1");
+        assert_eq!(normalize_joy_url("my-pc.tail1234.ts.net"), "http://my-pc.tail1234.ts.net:33110/v1");
+        // Tunnel links are https on their own port.
+        assert_eq!(normalize_joy_url("https://my-pc.tail1234.ts.net/"), "https://my-pc.tail1234.ts.net/v1");
+        assert_eq!(normalize_joy_url("gentle-words-here.trycloudflare.com"), "https://gentle-words-here.trycloudflare.com/v1");
+        assert_eq!(normalize_joy_url("https://joy.example.com/v1"), "https://joy.example.com/v1");
+    }
+
+    #[test]
+    fn finds_tool_requests_in_text() {
+        let t = tools::catalog();
+        let c = parse_text_tool("Sure!\n```json\n{\"tool\":\"sms.send\",\"args\":{\"to\":\"+1555\",\"body\":\"a {brace} \\\"q\\\"\"}}\n```", &t).unwrap();
+        assert_eq!(c.name, "sms.send");
+        assert_eq!(c.args["body"], "a {brace} \"q\"");
+        assert_eq!(parse_text_tool("{\"tool\":\"power__battery\"}", &t).unwrap().name, "power.battery");
+        assert!(parse_text_tool("Your battery is at {76}%.", &t).is_none());
+        assert!(parse_text_tool("{\"tool\":\"rm.rf\",\"args\":{}}", &t).is_none(), "unknown tools are just text");
+    }
+
+    /// A stand-in for JoyCreate's gateway: plain-text answers only, key
+    /// checked, and it records what the phone sent.
+    fn fake_gateway(answers: Vec<&'static str>) -> (String, Arc<Mutex<Vec<Value>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            let mut answers = answers.into_iter();
+            for mut s in listener.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut first, mut len, mut auth) = (String::new(), 0usize, false);
+                r.read_line(&mut first).unwrap();
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    let l = h.to_ascii_lowercase();
+                    if let Some(v) = l.strip_prefix("content-length:") { len = v.trim().parse().unwrap() }
+                    if l.trim() == "authorization: bearer jc_test" { auth = true }
+                    if h.trim().is_empty() { break }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                let (status, out) = if first.starts_with("GET /v1/x402") {
+                    ("200 OK", json!({ "x402": [] }))
+                } else if !auth {
+                    ("401 Unauthorized", json!({ "error": { "message": "A valid API key is needed. Make one on the API Gateway page in JoyCreate." } }))
+                } else if first.starts_with("GET /v1/models") {
+                    ("200 OK", json!({ "data": [{ "id": "joycreate" }, { "id": "joy-ai" }] }))
+                } else {
+                    log.lock().unwrap().push(serde_json::from_slice(&body).unwrap());
+                    ("200 OK", json!({ "choices": [{ "message": { "role": "assistant", "content": answers.next().unwrap_or("done") } }] }))
+                };
+                let out = out.to_string();
+                write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    struct Phone(Vec<String>);
+    impl ToolHost for Phone {
+        fn execute(&mut self, c: &ToolCall) -> Result<Value, String> {
+            self.0.push(format!("{} {}", c.name, c.args));
+            Ok(match c.name.as_str() { "power.battery" => json!({ "percent": 81, "charging": false }), _ => json!({ "sent": true }) })
+        }
+    }
+
+    #[test]
+    fn joy_acts_on_the_phone_through_a_text_only_gateway() {
+        let (url, seen) = fake_gateway(vec![
+            r#"{"tool":"power.battery","args":{}}"#,
+            "You're at 81%, not charging.",
+            "```json\n{\"tool\":\"sms.send\",\"args\":{\"to\":\"+15551234\",\"body\":\"On my way\"}}\n```",
+            "Sent!",
+        ]);
+        assert!(is_joy_gateway(&url, Duration::from_secs(2)));
+        assert!(RemoteBackend::joy(&url, "wrong", "joy-ai").models().unwrap_err().contains("API Gateway page"));
+        let b = RemoteBackend::joy(&url, "jc_test", "joy-ai");
+        assert_eq!(b.models().unwrap(), ["joycreate", "joy-ai"]);
+
+        let mut agent = Agent::new(Box::new(b));
+        let mut phone = Phone(vec![]);
+        match agent.ask("how's my battery?", &mut phone).unwrap() {
+            Outcome::Reply { text, actions } => { assert!(text.contains("81%")); assert_eq!(actions[0].name, "power.battery") }
+            o => panic!("{o:?}"),
+        }
+        // Texts still need the user's yes, whatever the remote model says.
+        assert!(matches!(agent.ask("tell +15551234 I'm on my way", &mut phone).unwrap(), Outcome::NeedsConfirmation { .. }));
+        assert_eq!(phone.0.len(), 1);
+        assert!(matches!(agent.confirm(true, &mut phone).unwrap(), Outcome::Reply { .. }));
+        assert_eq!(phone.0[1], r#"sms.send {"body":"On my way","to":"+15551234"}"#);
+
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].get("tools").is_none(), "no native tool calling for the gateway");
+        assert!(seen[0]["messages"][0]["content"].as_str().unwrap().contains("- sms.send: Send a text message. args: body, to"));
+        assert!(seen[1]["messages"].as_array().unwrap().iter().any(|m| m["content"].as_str().is_some_and(|c| c.starts_with("[Result of power.battery]"))));
+    }
+}

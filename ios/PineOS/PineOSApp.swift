@@ -1,0 +1,40 @@
+import SwiftUI
+
+/// PineOS on iPhone: a regular app (iOS doesn't allow replacement home
+/// screens) running the same Rust system service, Joy agent and Aurora shell
+/// as the PinePhone. Hardware actions go through `IOSPlatform`.
+@main
+struct PineOSApp: App {
+    init() { Pine.start() }
+
+    var body: some Scene {
+        WindowGroup {
+            ShellView()
+                .ignoresSafeArea()
+                .background(Color(red: 6 / 255, green: 7 / 255, blue: 26 / 255))
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+/// Thin Swift wrapper over crates/pine-mobile/include/pineos.h.
+enum Pine {
+    /// One serial queue: PineOS calls stay in order and off the main thread.
+    static let worker = DispatchQueue(label: "org.pineos.worker")
+
+    static func start() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("pineos")
+        var platform = IOSPlatform.cPlatform()
+        _ = dir.path.withCString { pineos_start($0, &platform) }
+    }
+
+    static func take(_ p: UnsafeMutablePointer<CChar>?) -> String {
+        guard let p else { return "" }
+        defer { pineos_free(p) }
+        return String(cString: p)
+    }
+
+    static func page() -> String { take(pineos_ui_page()) }
+    static func action(_ json: String) -> String { take(json.withCString { pineos_ui_action($0) }) }
+}

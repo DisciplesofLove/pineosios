@@ -1,0 +1,188 @@
+//! The PineOS agent: turns a user request into tool calls against the phone.
+//!
+//! * `AiBackend` decides the next step (call a tool, or reply). Backends:
+//!   `LocalBackend` (offline rules, always available) and `RemoteBackend`
+//!   (feature `remote`, any OpenAI-compatible chat API; the Joy/World AI
+//!   adapter will slot in here once its API is known).
+//! * `ToolHost` executes tools; the system daemon implements it.
+//! * Tools that act on the outside world (calls, SMS) require the user's
+//!   confirmation unless the policy allows them.
+
+pub mod apps;
+mod local;
+#[cfg(feature = "remote")]
+mod fallback;
+#[cfg(feature = "remote")]
+pub mod link;
+#[cfg(feature = "remote")]
+mod remote;
+pub mod tools;
+
+pub use local::LocalBackend;
+#[cfg(feature = "remote")]
+pub use fallback::Fallback;
+#[cfg(feature = "remote")]
+pub use remote::{discover_joy, is_joy_gateway, normalize_joy_url, RemoteBackend, JOY_DEFAULT_PORT};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolCall { pub name: String, #[serde(default)] pub args: Value }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "role", rename_all = "lowercase")]
+pub enum Msg {
+    User { text: String },
+    Assistant { text: String },
+    /// A tool the agent called, and what came back.
+    Tool { call: ToolCall, result: Value },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step { Call(ToolCall), Reply(String) }
+
+pub trait AiBackend: Send {
+    fn name(&self) -> &str;
+    fn next_step(&mut self, history: &[Msg], tools: &[tools::ToolSpec]) -> Result<Step, String>;
+}
+
+pub trait ToolHost {
+    fn execute(&mut self, call: &ToolCall) -> Result<Value, String>;
+    /// The host's own wording for a confirmation ("call Mom (+1 555 0100)").
+    fn describe(&self, _call: &ToolCall) -> Option<String> { None }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Outcome {
+    Reply { text: String, actions: Vec<ToolCall> },
+    /// The agent wants to do something sensitive; ask the user, then call
+    /// `Agent::confirm`.
+    NeedsConfirmation { call: ToolCall, prompt: String },
+}
+
+pub struct Agent {
+    backend: Box<dyn AiBackend>,
+    history: Vec<Msg>,
+    pending: Option<ToolCall>,
+    pub auto_approve: bool,
+    pub max_steps: usize,
+}
+
+impl Agent {
+    pub fn new(backend: Box<dyn AiBackend>) -> Self {
+        Agent { backend, history: Vec::new(), pending: None, auto_approve: false, max_steps: 6 }
+    }
+
+    pub fn backend_name(&self) -> &str { self.backend.name() }
+
+    pub fn ask(&mut self, text: &str, host: &mut dyn ToolHost) -> Result<Outcome, String> {
+        self.pending = None;
+        self.history.push(Msg::User { text: text.into() });
+        self.run(host)
+    }
+
+    /// Answer a `NeedsConfirmation`. `approve == false` cancels the action.
+    pub fn confirm(&mut self, approve: bool, host: &mut dyn ToolHost) -> Result<Outcome, String> {
+        let call = self.pending.take().ok_or("nothing waiting for confirmation")?;
+        if !approve {
+            let text = format!("OK, I won't {}.", tools::describe(&call));
+            self.history.push(Msg::Assistant { text: text.clone() });
+            return Ok(Outcome::Reply { text, actions: vec![] });
+        }
+        let result = host.execute(&call).unwrap_or_else(|e| serde_json::json!({ "error": e }));
+        self.history.push(Msg::Tool { call, result });
+        self.run(host)
+    }
+
+    fn run(&mut self, host: &mut dyn ToolHost) -> Result<Outcome, String> {
+        let specs = tools::catalog();
+        let mut actions = Vec::new();
+        for _ in 0..self.max_steps {
+            match self.backend.next_step(&self.history, &specs)? {
+                Step::Reply(text) => {
+                    self.history.push(Msg::Assistant { text: text.clone() });
+                    return Ok(Outcome::Reply { text, actions });
+                }
+                Step::Call(call) => {
+                    let spec = specs.iter().find(|s| s.name == call.name)
+                        .ok_or_else(|| format!("unknown tool '{}'", call.name))?;
+                    if spec.sensitive && !self.auto_approve {
+                        let prompt = format!("Should I {}?", host.describe(&call).unwrap_or_else(|| tools::describe(&call)));
+                        self.pending = Some(call.clone());
+                        return Ok(Outcome::NeedsConfirmation { call, prompt });
+                    }
+                    let result = host.execute(&call).unwrap_or_else(|e| serde_json::json!({ "error": e }));
+                    actions.push(call.clone());
+                    self.history.push(Msg::Tool { call, result });
+                }
+            }
+        }
+        Err("agent gave up after too many steps".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct FakeHost(Vec<ToolCall>);
+    impl ToolHost for FakeHost {
+        fn execute(&mut self, call: &ToolCall) -> Result<Value, String> {
+            self.0.push(call.clone());
+            Ok(match call.name.as_str() {
+                "power.battery" => json!({ "percent": 50, "charging": true }),
+                _ => json!({ "ok": true }),
+            })
+        }
+    }
+
+    #[test]
+    fn reads_battery_without_confirmation() {
+        let mut a = Agent::new(Box::new(LocalBackend));
+        let mut h = FakeHost(vec![]);
+        match a.ask("how is my battery?", &mut h).unwrap() {
+            Outcome::Reply { text, .. } => assert!(text.contains("50%"), "{text}"),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(h.0.len(), 1);
+    }
+
+    #[test]
+    fn sms_requires_confirmation() {
+        let mut a = Agent::new(Box::new(LocalBackend));
+        let mut h = FakeHost(vec![]);
+        let o = a.ask("text +15551234 running late", &mut h).unwrap();
+        assert!(matches!(o, Outcome::NeedsConfirmation { .. }));
+        assert!(h.0.is_empty(), "nothing sent before approval");
+        a.confirm(true, &mut h).unwrap();
+        assert_eq!(h.0[0].name, "sms.send");
+        assert_eq!(h.0[0].args["body"], "running late");
+    }
+
+    #[test]
+    fn several_things_in_one_request() {
+        let mut a = Agent::new(Box::new(LocalBackend));
+        let mut h = FakeHost(vec![]);
+        // The text needs a yes; the battery check before it just happens.
+        let o = a.ask("how's my battery and text +15551234 on my way", &mut h).unwrap();
+        assert!(matches!(o, Outcome::NeedsConfirmation { .. }), "{o:?}");
+        assert_eq!(h.0.len(), 1);
+        match a.confirm(true, &mut h).unwrap() {
+            Outcome::Reply { text, .. } => assert!(text.contains("50%") && text.contains("text +15551234"), "{text}"),
+            o => panic!("{o:?}"),
+        }
+        assert_eq!(h.0.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["power.battery", "sms.send"]);
+    }
+
+    #[test]
+    fn declined_action_is_not_run() {
+        let mut a = Agent::new(Box::new(LocalBackend));
+        let mut h = FakeHost(vec![]);
+        a.ask("call 911", &mut h).unwrap();
+        a.confirm(false, &mut h).unwrap();
+        assert!(h.0.is_empty());
+    }
+}

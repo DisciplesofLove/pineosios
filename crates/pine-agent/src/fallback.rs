@@ -1,0 +1,218 @@
+//! Joy when the PC can't be reached.
+//!
+//! `Fallback` asks JoyCreate on the owner's PC first. When the PC can't be
+//! reached (no signal, PC off, JoyCreate closed, the away-from-home link
+//! down), it answers with the phone's offline assistant instead of failing,
+//! says so once, and says plainly when a request needs the PC. Its `name()`
+//! is "local" while offline, so the status bar shows "Offline AI".
+//!
+//! While offline it tries the PC again on a request at most every
+//! `RETRY` so each message doesn't wait for a connection timeout.
+use crate::local::{LocalBackend, HELP};
+use crate::remote::{is_unreachable, RemoteBackend};
+use crate::{tools::ToolSpec, AiBackend, Msg, Step};
+use std::time::{Duration, Instant};
+
+const RETRY: Duration = Duration::from_secs(20);
+
+pub const OFFLINE_NOTE: &str = "I can't reach your PC right now, so I'm using the phone's offline helper.";
+pub const NEEDS_PC: &str = "I can't reach your PC right now, and that needs it. Offline I can call and text, set timers and alarms, take notes, keep your calendar, open apps and web pages, and check the battery and Wi-Fi. Ask me again when you're back online.";
+
+pub struct Fallback {
+    remote: Box<dyn AiBackend>,
+    local: LocalBackend,
+    /// When the PC last failed to answer; `None` while online.
+    offline_since: Option<Instant>,
+    /// The offline note was already said this offline spell.
+    told: bool,
+    /// The current request is being answered offline.
+    local_turn: bool,
+}
+
+impl Fallback {
+    pub fn new(remote: RemoteBackend) -> Self { Self::with(Box::new(remote)) }
+
+    pub(crate) fn with(remote: Box<dyn AiBackend>) -> Self {
+        Fallback { remote, local: LocalBackend, offline_since: None, told: false, local_turn: false }
+    }
+
+    pub fn offline(&self) -> bool { self.offline_since.is_some() }
+
+    fn answer_offline(&mut self, history: &[Msg], tools: &[ToolSpec], first_step: bool) -> Result<Step, String> {
+        let at = history.iter().rposition(|m| matches!(m, Msg::User { .. }));
+        // The PC already did part of this request: don't let the offline
+        // helper start it over.
+        let started = at.is_some_and(|i| history[i + 1..].iter().any(|m| matches!(m, Msg::Tool { .. })));
+        if first_step && started { return Ok(Step::Reply(NEEDS_PC.into())) }
+        self.local_turn = true;
+        Ok(match self.local.next_step(history, tools)? {
+            Step::Reply(t) if t == HELP => Step::Reply(NEEDS_PC.into()),
+            Step::Reply(t) if !self.told => { self.told = true; Step::Reply(format!("{OFFLINE_NOTE} {t}")) }
+            step => step,
+        })
+    }
+}
+
+impl AiBackend for Fallback {
+    fn name(&self) -> &str { if self.offline() { "local" } else { self.remote.name() } }
+
+    fn next_step(&mut self, history: &[Msg], tools: &[ToolSpec]) -> Result<Step, String> {
+        // A new request starts after the user's message, with no tool results yet.
+        let fresh = matches!(history.last(), Some(Msg::User { .. }));
+        if fresh { self.local_turn = false }
+        if self.local_turn { return self.answer_offline(history, tools, false) }
+        if self.offline_since.is_some_and(|t| t.elapsed() < RETRY) { return self.answer_offline(history, tools, !fresh) }
+        // One more try before going offline: the first connection after the
+        // app starts or the network changes often fails once.
+        let mut r = self.remote.next_step(history, tools);
+        if matches!(&r, Err(e) if is_unreachable(e)) && self.offline_since.is_none() {
+            r = self.remote.next_step(history, tools);
+        }
+        match r {
+            Ok(step) => { self.offline_since = None; self.told = false; Ok(step) }
+            Err(e) if is_unreachable(&e) => {
+                self.offline_since = Some(Instant::now());
+                self.answer_offline(history, tools, !fresh)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Agent, Outcome, ToolCall, ToolHost};
+    use serde_json::{json, Value};
+    use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+
+    /// A PC that can be switched off.
+    struct Pc(Arc<AtomicBool>);
+    impl AiBackend for Pc {
+        fn name(&self) -> &str { "joy-ai" }
+        fn next_step(&mut self, _h: &[Msg], _t: &[ToolSpec]) -> Result<Step, String> {
+            if self.0.load(Ordering::SeqCst) { Ok(Step::Reply("Hi from your PC.".into())) }
+            else { Err("Can't reach JoyCreate. Is your PC on? (connection refused)".into()) }
+        }
+    }
+
+    struct Phone(Vec<ToolCall>);
+    impl ToolHost for Phone {
+        fn execute(&mut self, c: &ToolCall) -> Result<Value, String> { self.0.push(c.clone()); Ok(json!({ "ok": true })) }
+    }
+
+    fn reply(o: Outcome) -> String { match o { Outcome::Reply { text, .. } => text, o => panic!("{o:?}") } }
+
+    fn agent(on: bool) -> (Agent, Arc<AtomicBool>) {
+        let flag = Arc::new(AtomicBool::new(on));
+        (Agent::new(Box::new(Fallback::with(Box::new(Pc(flag.clone()))))), flag)
+    }
+
+    #[test]
+    fn online_uses_the_pc() {
+        let (mut a, _) = agent(true);
+        assert_eq!(reply(a.ask("hello", &mut Phone(vec![])).unwrap()), "Hi from your PC.");
+        assert_eq!(a.backend_name(), "joy-ai");
+    }
+
+    #[test]
+    fn offline_does_simple_jobs_and_says_so_once() {
+        let (mut a, _) = agent(false);
+        let mut p = Phone(vec![]);
+        let t = reply(a.ask("set a timer for 10 minutes", &mut p).unwrap());
+        assert!(t.starts_with(OFFLINE_NOTE), "{t}");
+        assert_eq!(p.0[0].name, "clock.timer");
+        assert_eq!(a.backend_name(), "local", "status bar shows Offline AI");
+        let t = reply(a.ask("take a note buy milk", &mut p).unwrap());
+        assert!(!t.contains(OFFLINE_NOTE), "said once: {t}");
+    }
+
+    #[test]
+    fn offline_says_plainly_what_needs_the_pc() {
+        let (mut a, _) = agent(false);
+        let t = reply(a.ask("write an email to the supplier about the flower order", &mut Phone(vec![])).unwrap());
+        assert_eq!(t, NEEDS_PC);
+    }
+
+    #[test]
+    fn texts_still_ask_first_when_offline() {
+        let (mut a, _) = agent(false);
+        let mut p = Phone(vec![]);
+        assert!(matches!(a.ask("text +15551234 running late", &mut p).unwrap(), Outcome::NeedsConfirmation { .. }));
+        assert!(p.0.is_empty());
+    }
+
+    #[test]
+    fn other_errors_are_not_hidden() {
+        struct BadKey;
+        impl AiBackend for BadKey {
+            fn name(&self) -> &str { "joy-ai" }
+            fn next_step(&mut self, _h: &[Msg], _t: &[ToolSpec]) -> Result<Step, String> { Err("That key was switched off in JoyCreate.".into()) }
+        }
+        let mut a = Agent::new(Box::new(Fallback::with(Box::new(BadKey))));
+        assert_eq!(a.ask("hello", &mut Phone(vec![])).unwrap_err(), "That key was switched off in JoyCreate.");
+    }
+
+    #[test]
+    fn back_online_after_the_retry_wait() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut f = Fallback::with(Box::new(Pc(flag.clone())));
+        let h = [Msg::User { text: "hello".into() }];
+        f.next_step(&h, &[]).unwrap();
+        assert!(f.offline());
+        flag.store(true, Ordering::SeqCst);
+        // Within the wait the PC isn't asked again...
+        f.next_step(&h, &[]).unwrap();
+        assert!(f.offline());
+        // ...after it, it is.
+        f.offline_since = Some(Instant::now() - RETRY);
+        assert_eq!(f.next_step(&h, &[]).unwrap(), Step::Reply("Hi from your PC.".into()));
+        assert!(!f.offline());
+    }
+
+    /// The real gateway client, against a PC that is off and a tunnel with nothing behind it.
+    #[test]
+    fn real_client_falls_back() {
+        use std::io::{Read, Write};
+        // Nothing listening: connection refused.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut a = Agent::new(Box::new(Fallback::new(RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai"))));
+        assert!(reply(a.ask("set a timer for 5 minutes", &mut Phone(vec![])).unwrap()).starts_with(OFFLINE_NOTE));
+        // The away-from-home link is up but JoyCreate is closed: 502.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || for s in l.incoming().flatten() {
+            let mut s = s; let mut b = [0u8; 4096]; let _ = s.read(&mut b);
+            let _ = s.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+        let mut a = Agent::new(Box::new(Fallback::new(RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai"))));
+        assert_eq!(reply(a.ask("what's the meaning of life", &mut Phone(vec![])).unwrap()), NEEDS_PC);
+    }
+
+    #[test]
+    fn a_first_failed_connection_is_tried_again() {
+        struct Flaky(u32);
+        impl AiBackend for Flaky {
+            fn name(&self) -> &str { "joy-ai" }
+            fn next_step(&mut self, _h: &[Msg], _t: &[ToolSpec]) -> Result<Step, String> {
+                self.0 += 1;
+                if self.0 == 1 { Err("Can't reach JoyCreate. (timed out)".into()) } else { Ok(Step::Reply("Hi from your PC.".into())) }
+            }
+        }
+        let mut a = Agent::new(Box::new(Fallback::with(Box::new(Flaky(0)))));
+        assert_eq!(reply(a.ask("hello", &mut Phone(vec![])).unwrap()), "Hi from your PC.");
+    }
+}
+
+#[cfg(all(test, not(feature = "remote-tls")))]
+mod no_tls {
+    use super::*;
+    /// A build without https says so instead of pretending the PC is off.
+    #[test]
+    fn https_without_tls_is_explained() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let e = RemoteBackend::joy(&format!("https://{}/v1", l.local_addr().unwrap()), "k", "joy-ai").models().unwrap_err();
+        assert!(e.contains("can't open secure (https) links"), "{e}");
+        assert!(!is_unreachable(&e));
+    }
+}

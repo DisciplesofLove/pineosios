@@ -1,0 +1,5 @@
+target/
+ios/PineOS.xcodeproj/
+ios/Rust/
+ios/DerivedData/
+.DS_Store

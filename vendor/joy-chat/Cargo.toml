@@ -1,0 +1,28 @@
+[package]
+name = "joy-chat"
+version = "0.2.10"
+edition = "2021"
+license = "Apache-2.0"
+description = "Copy of JoyCreate's joy-chat (joycreate-rust bd8a400): end-to-end encrypted chats over libp2p. Only change: reqwest without TLS (it only talks to 127.0.0.1), so it builds for Android; find() also tries devices on the same Wi-Fi."
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+sha3 = "0.11"
+k256 = { version = "0.13", features = ["ecdsa"] }
+rand = "0.8"
+hex = "0.4"
+base64 = "0.22"
+joy-p2p = { path = "../joy-p2p" }
+
+[dev-dependencies]
+tempfile = "3"

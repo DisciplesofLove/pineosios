@@ -1,0 +1,28 @@
+[package]
+name = "joy-hyper"
+version = "0.2.10"
+edition = "2021"
+license = "Apache-2.0"
+description = "Part of JoyCreate's joy-hyper (joycreate-rust bd8a400): signed append-only Hypercore logs and their replication round, without the PC cluster, public network, emergency and chain parts. Same wire protocol."
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+futures = "0.3"
+hex = "0.4"
+rand = "0.8"
+sha2 = "0.10"
+blake2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+hypercore = "0.16"
+hypercore-protocol = "0.7"
+hypercore_handshake = "0.6"
+hypercore_schema = "0.2"
+uint24le_framing = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
