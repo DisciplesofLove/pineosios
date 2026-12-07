@@ -91,13 +91,16 @@ jobs:
           xcrun simctl io "$DEV" screenshot ../shots/1-joy-space.png
           sleep 12
           xcrun simctl io "$DEV" screenshot ../shots/2-a-bit-later.png
-          # What Siri, widgets and Control Center do, through joy:// links.
-          xcrun simctl openurl "$DEV" "joy://morning"; sleep 9
-          xcrun simctl io "$DEV" screenshot ../shots/3-morning-show.png
-          xcrun simctl openurl "$DEV" "joy://ask?q=What%20can%20you%20do%3F"; sleep 10
-          xcrun simctl io "$DEV" screenshot ../shots/4-ask-joy.png
-          xcrun simctl openurl "$DEV" "joy://talk"; sleep 5
-          xcrun simctl io "$DEV" screenshot ../shots/5-talk.png
+          # What Siri, widgets and Control Center do (joy:// links), started
+          # the way a widget tap would start them.
+          act() { xcrun simctl terminate "$DEV" "$BUNDLE_ID_SIM" || true; sleep 1
+                  xcrun simctl launch "$DEV" "$BUNDLE_ID_SIM" -joyURL "$1"; sleep "$2"
+                  xcrun simctl io "$DEV" screenshot "../shots/$3.png"; }
+          act "joy://morning" 9 3-morning-show
+          act "joy://morning" 16 4-morning-show-later
+          act "joy://ask?q=What%20can%20you%20do%3F" 12 5-ask-joy
+          act "joy://focus?minutes=25" 9 6-focus-bubble
+          act "joy://talk" 6 7-talk
           xcrun simctl spawn "$DEV" launchctl list | grep -i joy > ../shots/running.txt || echo "Joy is NOT running (crashed?)" > ../shots/running.txt
           cat ../shots/running.txt
           xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'process == "Joy"' 2>/dev/null | tail -300 > ../shots/joy-log.txt || true

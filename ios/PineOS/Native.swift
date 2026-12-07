@@ -10,6 +10,14 @@ import WebKit
 enum Native {
     /// Runs before the page's own scripts.
     static let script = """
+    // iPhone: iOS draws its own status bar (time, signal, battery) over the
+    // top of the screen, so the shell's copy is hidden and its room kept.
+    document.documentElement.classList.add('pm-ios');
+    (function () {
+      const st = document.createElement('style');
+      st.textContent = 'html.pm-ios .p-status{visibility:hidden;min-height:0!important;height:max(env(safe-area-inset-top),20px)!important;padding:0!important}';
+      document.documentElement.appendChild(st);
+    })();
     window.PineIOS = {
       sharePicture: (url, name, text) => webkit.messageHandlers.native.postMessage(JSON.stringify({ do: 'share', url, name, text: text || '' })),
       savePicture: (url, saved) => webkit.messageHandlers.native.postMessage(JSON.stringify({ do: 'save', url, name: saved || '' })),

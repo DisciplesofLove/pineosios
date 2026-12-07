@@ -9,6 +9,12 @@ struct PineOSApp: App {
     init() {
         Pine.start()
         UNUserNotificationCenter.current().delegate = JoyNotifications.shared
+        // Testing: `simctl launch … -joyURL joy://morning` acts like a widget tap.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-joyURL"), i + 1 < args.count,
+           let u = URL(string: args[i + 1]), let a = JoyShared.Action(url: u) {
+            JoyShared.request(a)
+        }
     }
 
     var body: some Scene {
