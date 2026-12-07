@@ -156,6 +156,11 @@ enum Atom {
             was[j.id] = st
         }
         seen = was.filter { k, _ in jobs.contains { $0.id == k } }
+        // Ask about notifications the first time ATOM has a job, not at first launch.
+        if jobs.contains(where: { $0.active }), !UserDefaults.standard.bool(forKey: "atom.asked") {
+            UserDefaults.standard.set(true, forKey: "atom.asked")
+            askToNotify()
+        }
 
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let running = Activity<AtomActivityAttributes>.activities

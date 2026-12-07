@@ -15,6 +15,9 @@ on:
         type: boolean
         default: true
 
+permissions:
+  contents: write
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -82,11 +85,19 @@ jobs:
           xcrun simctl status_bar "$DEV" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
           xcrun simctl install "$DEV" "$APP"
           mkdir -p ../shots
+          xcrun simctl privacy "$DEV" grant all "$BUNDLE_ID_SIM" || true
           xcrun simctl launch "$DEV" "$BUNDLE_ID_SIM"
           sleep 25
           xcrun simctl io "$DEV" screenshot ../shots/1-joy-space.png
-          sleep 15
+          sleep 12
           xcrun simctl io "$DEV" screenshot ../shots/2-a-bit-later.png
+          # What Siri, widgets and Control Center do, through joy:// links.
+          xcrun simctl openurl "$DEV" "joy://morning"; sleep 9
+          xcrun simctl io "$DEV" screenshot ../shots/3-morning-show.png
+          xcrun simctl openurl "$DEV" "joy://ask?q=What%20can%20you%20do%3F"; sleep 10
+          xcrun simctl io "$DEV" screenshot ../shots/4-ask-joy.png
+          xcrun simctl openurl "$DEV" "joy://talk"; sleep 5
+          xcrun simctl io "$DEV" screenshot ../shots/5-talk.png
           xcrun simctl spawn "$DEV" launchctl list | grep -i joy > ../shots/running.txt || echo "Joy is NOT running (crashed?)" > ../shots/running.txt
           cat ../shots/running.txt
           xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'process == "Joy"' 2>/dev/null | tail -300 > ../shots/joy-log.txt || true
@@ -100,6 +111,19 @@ jobs:
           name: iphone-screenshots
           path: shots
           if-no-files-found: ignore
+
+      # Also on the "screenshots" branch, so anyone can look at them on GitHub.
+      - name: Put the screenshots on the screenshots branch
+        if: github.ref_name == 'main'
+        run: |
+          [ -d shots ] || exit 0
+          cd shots
+          { echo "# Joy in the iPhone simulator"; echo; echo "Build ${{ github.run_number }}, commit ${GITHUB_SHA::7}."; echo;
+            for f in *.png; do echo "![$f]($f)"; echo; done; } > README.md
+          git init -q -b screenshots
+          git -c user.name="github-actions" -c user.email="actions@github.com" add -A
+          git -c user.name="github-actions" -c user.email="actions@github.com" commit -qm "Screenshots from build ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screenshots
 
       - name: Is TestFlight set up?
         id: tf

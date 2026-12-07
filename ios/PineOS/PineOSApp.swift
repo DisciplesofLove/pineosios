@@ -9,7 +9,6 @@ struct PineOSApp: App {
     init() {
         Pine.start()
         UNUserNotificationCenter.current().delegate = JoyNotifications.shared
-        Atom.askToNotify()
     }
 
     var body: some Scene {
