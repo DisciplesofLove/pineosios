@@ -29,7 +29,7 @@ You don't need a Mac.
 5. **Find your Team ID** under
    [Membership details](https://developer.apple.com/account#MembershipDetailsCard).
 6. **Put the four values into GitHub** at
-   [joy-ios > Settings > Secrets and variables > Actions](https://github.com/DisciplesofLove/joy-ios/settings/secrets/actions),
+   [pineosios > Settings > Secrets and variables > Actions](https://github.com/DisciplesofLove/pineosios/settings/secrets/actions),
    with **New repository secret** for each one:
 
    | Name | Value |
