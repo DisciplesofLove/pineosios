@@ -151,12 +151,35 @@ jobs:
           printf '%s\n' "$KEY_P8" > "$KEY"
           AUTH="-allowProvisioningUpdates -authenticationKeyPath $KEY -authenticationKeyID $KEY_ID -authenticationKeyIssuerID $ISSUER"
           # Build numbers must go up each upload: use the workflow run number.
+          # The team has no registered iPhones, so Xcode can't make the
+          # development profiles an automatic-signing archive needs. Instead:
+          # archive unsigned, stamp each bundle with its entitlements
+          # (ad hoc), then let -exportArchive sign for the App Store with a
+          # cloud-managed distribution certificate (no devices needed).
           xcodebuild -project PineOS.xcodeproj -scheme PineOS -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Joy.xcarchive" \
             SKIP_RUST_BUILD=1 DEVELOPMENT_TEAM="$TEAM" APP_BUNDLE_ID="$BUNDLE_ID" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
-            $AUTH archive
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive | tee ../archive.log | grep -E "error:|ARCHIVE" || true
+          test -d "$RUNNER_TEMP/Joy.xcarchive/Products/Applications" || { grep -B2 -A10 "error:" ../archive.log | head -80; exit 1; }
+          APP=$(ls -d "$RUNNER_TEMP"/Joy.xcarchive/Products/Applications/*.app)
+          stamp() { # bundle, entitlements file, bundle id
+            ent="$RUNNER_TEMP/$(basename "$1").entitlements"
+            cp "$2" "$ent"
+            /usr/libexec/PlistBuddy -c "Add :application-identifier string $TEAM.$3" "$ent"
+            /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM" "$ent"
+            codesign --force --sign - --entitlements "$ent" --generate-entitlement-der "$1"
+          }
+          for ex in "$APP"/PlugIns/*.appex; do
+            case "$(basename "$ex")" in
+              JoyWidgets*) stamp "$ex" JoyWidgets/JoyWidgets.entitlements "$BUNDLE_ID.widgets" ;;
+              JoyShare*) stamp "$ex" JoyShare/JoyShare.entitlements "$BUNDLE_ID.share" ;;
+            esac
+          done
+          stamp "$APP" PineOS/PineOS.entitlements "$BUNDLE_ID"
+          codesign -d --entitlements - "$APP" 2>/dev/null | head -40
           sed "s/TEAM_ID/$TEAM/" ExportOptions.plist > "$RUNNER_TEMP/ExportOptions.plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Joy.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
