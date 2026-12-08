@@ -18,6 +18,7 @@
 //! `app:hyper_*` actions.
 
 pub mod drive;
+pub mod public;
 pub mod replicate;
 pub mod topic;
 

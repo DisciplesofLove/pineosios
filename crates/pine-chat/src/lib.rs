@@ -24,6 +24,8 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub mod team;
+
 type R<T> = std::result::Result<T, String>;
 
 #[derive(Default)]
@@ -44,6 +46,8 @@ pub struct Messenger {
     told: Mutex<std::collections::HashMap<String, u64>>,
     /// `<data>/chat`, where `net-error.txt` says why the network is down.
     dir: std::path::PathBuf,
+    /// Team Channels spaces this phone joined (None if their store can't open).
+    team: Option<Arc<team::Team>>,
 }
 
 struct Net {
@@ -127,7 +131,7 @@ impl Messenger {
         }
         // Note to self is always there, even before the first note.
         let _ = chat.note_to_self();
-        Ok(Messenger { chat, ui: Mutex::new(Ui::default()), net: OnceLock::new(), started: Default::default(), told: Mutex::new(Default::default()), dir: data_dir.join("chat") })
+        Ok(Messenger { chat, ui: Mutex::new(Ui::default()), net: OnceLock::new(), started: Default::default(), told: Mutex::new(Default::default()), dir: data_dir.join("chat"), team: team::Team::open(data_dir).ok().map(Arc::new) })
     }
 
     pub fn chat(&self) -> &Arc<Chat> {
@@ -155,6 +159,11 @@ impl Messenger {
         let note = self.dir.join("net-error.txt");
         let devices: Arc<Mutex<Option<Arc<joy_chat_sync::Devices>>>> = Arc::new(Mutex::new(None));
         let (devs, data, tdir) = (devices.clone(), self.dir.parent().map(Path::to_path_buf).unwrap_or_default(), self.dir.clone());
+        let team = self.team.clone();
+        if let Some(t) = team.clone() {
+            // What's already on the phone shows before the network is up.
+            rt.spawn(async move { t.reload().await });
+        }
         rt.spawn(async move {
             // The network can be missing when the app starts: keep trying.
             loop {
@@ -164,6 +173,12 @@ impl Messenger {
                         err.lock().unwrap().clear();
                         let _ = std::fs::remove_file(&note);
                         *s.lock().unwrap() = Some(node.clone());
+                        // Team Channels spaces sync over the same node.
+                        if let Some(t) = team.clone() {
+                            static ONCE: std::sync::Once = std::sync::Once::new();
+                            let p2p = node.p2p.clone();
+                            ONCE.call_once(move || { tokio::spawn(t.run(p2p)); });
+                        }
                         // Keeps this phone's chats the same as the person's other devices'.
                         match joy_chat_sync::Devices::start(chat.clone(), node.clone(), &data, "phone").await {
                             Ok(d) => {
@@ -202,6 +217,27 @@ impl Messenger {
         });
         let _ = self.net.set(Net { rt, node: slot, error, devices, linking: Arc::new(Mutex::new(String::new())) });
         trace(&self.dir, "go_online: runtime running");
+    }
+
+    /// The name others see in a space.
+    fn my_name(&self) -> String {
+        let n = self.chat.identity().map(|i| i.name).unwrap_or_default();
+        if n.trim().is_empty() { "Joy phone".into() } else { n }
+    }
+
+    fn team_read(&self, id: &str) {
+        if let (Some(t), Some((topic, channel))) = (&self.team, id.strip_prefix("team:").and_then(team::split_id)) {
+            t.mark_read(topic, channel);
+        }
+    }
+
+    /// Runs a short piece of async work from a bus call: on the network's
+    /// threads when they're up, else on a small runtime of its own.
+    fn wait<T: Send + 'static>(&self, f: impl std::future::Future<Output = T> + Send + 'static) -> R<T> {
+        match self.net.get() {
+            Some(net) => Ok(net.rt.block_on(f)),
+            None => Ok(tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(e)?.block_on(f)),
+        }
     }
 
     fn node(&self) -> Option<Arc<joy_chat::net::Node>> {
@@ -281,6 +317,9 @@ impl Messenger {
             r.hue = pine_apps::contacts::hue(&r.title);
             rows.push(r);
         }
+        if let Some(t) = &self.team {
+            rows.extend(t.rows());
+        }
         rows.sort_by(|a, b| b.at.cmp(&a.at));
         // Note to self stays at the top, where it's easy to find.
         if let Some(i) = rows.iter().position(|r| r.id.strip_prefix("chat:").is_some_and(|c| self.chat.is_note_to_self(c))) {
@@ -294,6 +333,9 @@ impl Messenger {
     }
 
     fn thread(&self, id: &str, sms: &[Entry]) -> Option<Thread> {
+        if id.starts_with("team:") {
+            return self.team.as_ref()?.thread(id);
+        }
         if let Some(conv) = id.strip_prefix("chat:") {
             let c = self.chat.conversation(conv)?;
             let me = self.address();
@@ -404,9 +446,11 @@ impl Messenger {
                     ui.showing_me = false;
                 }
                 // Opening a conversation reads it.
-                if let Some(conv) = self.ui.lock().unwrap().open.as_deref().and_then(|id| id.strip_prefix("chat:")) {
+                let open = self.ui.lock().unwrap().open.clone().unwrap_or_default();
+                if let Some(conv) = open.strip_prefix("chat:") {
                     self.chat.mark_read(conv);
                 }
+                self.team_read(&open);
                 Ok(json!(pine_apps::View::Messages(self.view(sms))))
             }
             "open" => {
@@ -414,6 +458,7 @@ impl Messenger {
                 if let Some(conv) = id.strip_prefix("chat:") {
                     self.chat.mark_read(conv);
                 }
+                self.team_read(&id);
                 let mut ui = self.ui.lock().unwrap();
                 ui.open = Some(id);
                 ui.adding = false;
@@ -448,6 +493,20 @@ impl Messenger {
                 if let Some(n) = self.node() { n.announce() }
                 Ok(json!({ "name": name }))
             }
+            // A Team Channels invite (`joyspace-…`) joins that space.
+            "new" | "join_space" if team::Invite::find(a.get("to").or(a.get("invite")).and_then(Value::as_str).unwrap_or("")).is_some() => {
+                let inv = team::Invite::find(a.get("to").or(a.get("invite")).and_then(Value::as_str).unwrap_or("")).ok_or("That invite is cut off or mistyped.")?;
+                let t = self.team.clone().ok_or("Team Channels couldn't open its storage on this phone.")?;
+                self.go_online();
+                let me = self.my_name();
+                let row = self.wait(async move { t.join(&inv, &me).await })??;
+                let mut ui = self.ui.lock().unwrap();
+                ui.open = Some(row.clone());
+                ui.adding = false;
+                ui.showing_me = false;
+                Ok(json!({ "space": row, "name": self.thread(&row, &[]).map(|t| t.title).unwrap_or_default() }))
+            }
+            "join_space" => Err("That isn't a space invite (they start with joyspace-).".into()),
             "new" => {
                 let conv = self.start(arg(a, "to")?, a.get("title").and_then(Value::as_str).unwrap_or(""))?;
                 let mut ui = self.ui.lock().unwrap();
@@ -461,6 +520,13 @@ impl Messenger {
                 let open = a.get("id").and_then(Value::as_str).map(String::from).or_else(|| self.ui.lock().unwrap().open.clone()).ok_or("Open a conversation first.")?;
                 match open.split_once(':') {
                     Some(("chat", conv)) => self.send(conv, body),
+                    Some(("team", rest)) => {
+                        let (topic, channel) = team::split_id(rest).ok_or("Open a conversation first.")?;
+                        let t = self.team.clone().ok_or("Team Channels couldn't open its storage on this phone.")?;
+                        self.go_online();
+                        let (topic, channel, body, me) = (topic.to_string(), channel.to_string(), body.to_string(), self.my_name());
+                        self.wait(async move { t.send(&topic, &channel, &body, &me).await })?
+                    }
                     // The system service sends texts through the modem.
                     Some(("sms", number)) => Ok(json!({ "sms": { "to": number, "body": body } })),
                     _ => Err("Open a conversation first.".into()),
@@ -484,6 +550,10 @@ impl Messenger {
                 let open = self.ui.lock().unwrap().open.take().ok_or("Open a conversation first.")?;
                 if let Some(conv) = open.strip_prefix("chat:") {
                     self.chat.delete_conversation(conv).map_err(e)?;
+                }
+                // Deleting a channel's row leaves its whole space.
+                if let (Some(t), Some((topic, _))) = (&self.team, open.strip_prefix("team:").and_then(team::split_id)) {
+                    t.leave(topic);
                 }
                 Ok(json!({}))
             }

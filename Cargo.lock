@@ -5155,6 +5155,7 @@ dependencies = [
  "base64 0.22.1",
  "joy-chat",
  "joy-chat-sync",
+ "joy-hyper",
  "joy-p2p",
  "pine-apps",
  "serde",

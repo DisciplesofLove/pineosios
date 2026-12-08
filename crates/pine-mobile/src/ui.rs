@@ -1317,6 +1317,19 @@ impl MobileShell {
             self.chat_mut().push(Line::Joy(said));
             return;
         }
+        // A Team Channels invite from JoyCreate: its channels join Messages.
+        if pine_chat::team::Invite::find(&text).is_some() {
+            match ok(rt.call("messages", "new", json!({ "to": text }))) {
+                Ok(v) => {
+                    let name = v["name"].as_str().unwrap_or("the team").to_string();
+                    self.chat_mut().push(Line::Joy(format!("You're in {name}. It's in Messages, and it fills in as the team's devices come online.")));
+                    self.chat_close();
+                    self.app_page(rt, "messages", false);
+                }
+                Err(e) => self.chat_mut().push(Line::Joy(e)),
+            }
+            return;
+        }
         // A friend's Joy Space invite: go visit.
         if let Some(link) = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')).find(|w| w.starts_with("joyspace-") && w.len() > 20) {
             self.visit = Some(link.chars().take(6000).collect());

@@ -1246,10 +1246,10 @@ fn Messages(v: MessagesView) -> Element {
     if v.adding {
         return rsx! {
             div { class: "a-form p-glass col", "data-form": "1",
-                label { "Their chat address"
-                    input { id: "msg-to", name: "to", placeholder: "jc… or 0x…", "data-keep": "1", autocomplete: "off", autocapitalize: "off" }
+                label { "Their chat address, or a team invite"
+                    input { id: "msg-to", name: "to", placeholder: "jc…, 0x… or joyspace-…", "data-keep": "1", autocomplete: "off", autocapitalize: "off" }
                 }
-                small { class: "m-hint", "For a group, paste several addresses with commas between them." }
+                small { class: "m-hint", "For a group, paste several addresses with commas between them. A Team Channels invite from JoyCreate (joyspace-…) adds that team's channels here." }
                 label { "Group name (for a group)"
                     input { id: "msg-title", name: "title", placeholder: "Family", "data-keep": "1", autocapitalize: "words" }
                 }
