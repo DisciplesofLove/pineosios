@@ -247,6 +247,8 @@ impl ToolHost for Devices {
                 if n == "apps.today" { r["battery"] = h.power.battery().ok().map(|b| json!(b)).unwrap_or(Value::Null) }
                 r
             }
+            // The phone app starts the job on the PC once Joy has answered (pine-mobile ui.rs agent()).
+            "pc.do" => json!({ "handed_to_pc": arg(a, "job")?, "note": "The PC has the job and will report back. Tell the owner briefly that you're doing it on their PC." }),
             "pc.look" => pc_look(arg(a, "action")?, a.get("args").cloned().unwrap_or(json!({})))?,
             "notify.list" => serde_json::to_value(self.notes.list()).unwrap(),
             "notify.dismiss" => json!({ "dismissed": self.notes.dismiss(a["id"].as_u64().ok_or("missing 'id'")?) }),

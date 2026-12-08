@@ -1381,16 +1381,8 @@ impl MobileShell {
         }
         // A job for ATOM goes to the PC as a task, not to the chat model.
         if let Some(job) = for_atom(&text) {
-            let line = match joy::atom_start(&job) {
-                Ok(id) => {
-                    let mut tasks = self.atom.take().unwrap_or_else(load_atom);
-                    tasks.insert(0, AtomTask { id, request: job, status: "running".into(), summary: String::new(), waiting_on: None, told: false, ask: None, made: Vec::new() });
-                    tasks.truncate(12);
-                    save_atom(&tasks);
-                    self.atom = Some(tasks);
-                    self.atom_checked = None;
-                    "I've handed that to ATOM on your PC. It asks you before anything is sent or anyone is called. I'll tell you here when it's done, and you can follow it on your rundown.".to_string()
-                }
+            let line = match self.hand_to_pc(&job) {
+                Ok(()) => "I've handed that to ATOM on your PC. It asks you before anything is sent or anyone is called. I'll tell you here when it's done, and you can follow it on your rundown.".to_string(),
                 Err(e) => format!("I couldn't hand that to ATOM. {e}"),
             };
             self.chat_mut().push(Line::Joy(line));
@@ -1482,10 +1474,32 @@ impl MobileShell {
         self.agent(rt, "ask", json!({ "text": text }));
     }
 
+    /// Start a job on the PC (ATOM) and follow it on the rundown and in Joy Space.
+    fn hand_to_pc(&mut self, job: &str) -> Result<(), String> {
+        let id = joy::atom_start(job)?;
+        let mut tasks = self.atom.take().unwrap_or_else(load_atom);
+        tasks.insert(0, AtomTask { id, request: job.to_string(), status: "running".into(), summary: String::new(), waiting_on: None, told: false, ask: None, made: Vec::new() });
+        tasks.truncate(12);
+        save_atom(&tasks);
+        self.atom = Some(tasks);
+        self.atom_checked = None;
+        Ok(())
+    }
+
     fn agent(&mut self, rt: &Runtime, method: &str, params: Value) {
         let line = match ok(rt.call("agent", method, params)) {
             Ok(o) if o["kind"] == "needs_confirmation" => Line::Confirm(o["prompt"].as_str().unwrap_or("").into()),
             Ok(o) => {
+                // Joy decided this needs the PC (tool pc.do): ATOM does it there. The owner
+                // only ever asks Joy.
+                let jobs: Vec<String> = o["actions"].as_array().into_iter().flatten()
+                    .filter(|a| a["name"] == "pc.do").filter_map(|a| a["args"]["job"].as_str().map(str::trim).filter(|j| j.len() > 2).map(String::from)).take(2).collect();
+                let mut failed = None;
+                for job in &jobs { if let Err(e) = self.hand_to_pc(job) { failed = Some(e) } }
+                if let Some(e) = failed {
+                    self.chat_mut().push(Line::Joy(format!("I couldn't start that on your PC. {e}")));
+                    return;
+                }
                 // The apps Joy used: ATOM walks over to them in Joy Space.
                 let walk: Vec<Value> = o["actions"].as_array().into_iter().flatten().filter_map(|a| used_app(a["name"].as_str()?)).take(3)
                     .map(|(key, say)| json!({ "key": key, "say": say })).collect();

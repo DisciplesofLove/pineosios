@@ -139,7 +139,7 @@
   // In December, with no hat picked, everyone wears a Santa hat.
   const dressed = o => { o = o || {}; const h = 'hat' in o ? o.hat : (new Date().getMonth() === 11 ? 'santa' : ''); return { hat: h, glasses: o.glasses || '', cape: o.cape || '' }; };
 
-  const LIST = [['atom', 'ATOM'], ['pip', 'Pip the cat'], ['kit', 'Kit the fox'], ['astro', 'Astro'], ['bloop', 'Bloop'], ['nova', 'Nova']];
+  const LIST = [['atom', 'Joy'], ['pip', 'Pip the cat'], ['kit', 'Kit the fox'], ['astro', 'Astro'], ['bloop', 'Bloop'], ['nova', 'Nova']];
   let n = 0;
   window.pineAvatars = {
     list: LIST,

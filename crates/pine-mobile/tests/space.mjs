@@ -45,7 +45,7 @@ check(await page.isVisible('.pm-sbot'), 'ATOM is in the middle');
 const tiles = await page.locator('.pm-spacepage .p-app').count();
 check(tiles >= 10, `the apps float in the space (${tiles})`);
 check(await page.isVisible('.pm-shead >> text=Joy Space'), 'the bar says Joy Space');
-check((await page.textContent('.p-ask span')).includes('A.T.O.M.'), 'ask bar asks Joy or A.T.O.M.');
+check((await page.textContent('.p-ask span')).trim() === 'Ask Joy anything', 'ask bar just asks Joy');
 await shot('space-home');
 
 // Drag to look: tiles move, nothing opens.

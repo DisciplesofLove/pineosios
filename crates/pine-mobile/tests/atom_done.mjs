@@ -42,6 +42,17 @@ const gateway = http.createServer((req, res) => {
   req.on('data', c => body += c);
   req.on('end', () => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
+    // Joy's model: a job that needs the PC comes back as a pc.do tool call, then a short reply.
+    if (req.method === 'POST' && req.url.endsWith('/chat/completions')) {
+      const m = JSON.parse(body).messages || [];
+      const asked = [...m].reverse().find(x => x.role === 'user');
+      // Joy's gateway speaks tools as text: {"tool": ..., "args": ...}, then "[Result of ...]".
+      const toolDone = asked && /^\[Result of pc\.do\]/.test(asked.content);
+      const wants = m.some(x => x.role === 'user' && /slides for the bakery/.test(x.content));
+      if (wants && !toolDone)
+        return res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ tool: 'pc.do', args: { job: 'make five slides for the bakery opening' } }) } }] }));
+      return res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: toolDone ? "I'm making those on your PC now." : 'Okay!' } }] }));
+    }
     if (req.method === 'POST' && req.url.endsWith('/atom/tasks')) { started.push(JSON.parse(body).request); return res.end(JSON.stringify({ id: `run-${started.length}`, status: 'running' })); }
     if (req.method === 'POST' && req.url.endsWith('/v1/share')) { shared.push(JSON.parse(body)); return res.end(JSON.stringify({ id: 'abc', name: 'Flyer.docx', link: 'joyshare-FLYERLINK' })); }
     if (req.method === 'POST' && req.url.endsWith('/v1/share/get')) { gets.push(JSON.parse(body).link); return res.end(JSON.stringify({ id: 's1', status: 'running' })); }
@@ -63,7 +74,7 @@ const gateway = http.createServer((req, res) => {
 await new Promise(r => gateway.listen(0, '127.0.0.1', r));
 const dir = join(tmpdir(), 'pine-webview-host'); mkdirSync(dir, { recursive: true });
 writeFileSync(join(dir, 'joy.json'), JSON.stringify({ url: `http://127.0.0.1:${gateway.address().port}/v1`, key: 'jc_test', model: 'joy-ai' }));
-const proc = spawn(host, [], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, PINEOS_TEST_KEEP_JOY: '1', PINEOS_FILES: join(dir, 'Files') } });
+const proc = spawn(host, [], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, PINEOS_TEST_KEEP_JOY: '1', PINEOS_FILES: join(dir, 'Files'), JOY_GATEWAY_URL: `http://127.0.0.1:${gateway.address().port}/v1`, JOY_GATEWAY_KEY: 'jc_test' } });
 const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
 const next = async () => JSON.parse((await lines.next()).value);
 
@@ -190,6 +201,15 @@ await shot('mobile-done-writer');
 // A short Joy Share link (tap-to-get) goes to the PC the same way.
 await send({ type: 'ask', text: 'Grab this: joy.joymarketplace.io/s/k7Pq2xA9' });
 check(gets.includes('https://joy.joymarketplace.io/s/k7Pq2xA9'), 'a short Joy Share link goes to the PC to get, as an https link');
+
+// Just ask Joy: a job that needs the PC goes there without saying "ATOM".
+{ const before = started.length;
+  await send({ type: 'open_joy' });
+  await send({ type: 'ask', text: 'Can you put together slides for the bakery opening?' });
+  await page.waitForTimeout(500);
+  check(started.length === before + 1 && started[started.length - 1] === 'make five slides for the bakery opening', `Joy hands a PC job to the PC by herself (${JSON.stringify(started.slice(before))})`);
+  check(atomFile().some(t => t.request === 'make five slides for the bakery opening'), 'and it shows on the rundown like any PC job');
+  check(/making those on your PC/.test(await page.locator('.p-sheet').textContent()), 'Joy says she is doing it on the PC'); }
 
 rmSync(join(dir, 'joy.json'), { force: true });
 gateway.close();

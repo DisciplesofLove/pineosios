@@ -342,7 +342,7 @@
     if (!botEl) return;
     playOn('pm-cheer', 2200); happy();
     sprinkle(['🎉', '✨', '⭐', '🎊', '✨'], 8, 'pm-confetti');
-    say('ATOM finished it! 🎉', 2400);
+    say('All done! 🎉', 2400);
   }
   function spin() { if (!botEl) return; playOn('pm-spin', 1000); sprinkle(['✨', '✨', '✨'], 3); }
   // A new outfit: swap the picture, keep the character where it is (mid-walk too).
@@ -577,7 +577,7 @@
     if (list.length) await walk(list);
     const apps = Object.keys(seenNews || {}).length, total = Object.values(seenNews || {}).reduce((a, b) => a + (+b || 0), 0);
     if (total) { say(total === 1 ? 'You have 1 notification waiting.' : `You have ${total} notifications from ${apps} app${apps === 1 ? '' : 's'}.`, 2400); await wait(2500); }
-    if (atomBusy) { say('ATOM is already working on your PC.', 2200); await wait(2300); }
+    if (atomBusy) { say("I'm already working on your PC.", 2200); await wait(2300); }
     playOn('pm-cheer', 2200); sprinkle(['☀️', '✨', '🌼'], 5, 'pm-confetti');
     say('Have a wonderful day!', 2400);
   }
@@ -891,12 +891,12 @@
       pc = document.createElement('button'); pc.className = 'pm-pc'; pc.setAttribute('aria-label', 'Your PC');
       pc.innerHTML = '<i><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="url(#pm-pcg)"/><defs><radialGradient id="pm-pcg" cx="35%" cy="30%"><stop offset="0" stop-color="#9ff7e8"/><stop offset=".6" stop-color="#2e8fd8"/><stop offset="1" stop-color="#17306b"/></radialGradient></defs>' +
         '<rect x="11" y="13" width="18" height="12" rx="2" fill="#0d1838" stroke="#bff8ef" stroke-width="1.6"/><path d="M16 29h8M20 25v4" stroke="#bff8ef" stroke-width="1.6" stroke-linecap="round"/><path d="M14 19h3l1.5-3 2.5 6 1.5-3H26" stroke="#2ee3c7" stroke-width="1.4" fill="none"/></svg></i>' +
-        `<span>ATOM is working${atomBusy > 1 ? ' · ' + atomBusy + ' jobs' : ''}</span>`;
-      pc.addEventListener('click', e => { e.stopPropagation(); say(atomBusy > 1 ? `ATOM is busy on ${atomBusy} jobs on your PC.` : 'ATOM is working on it on your PC!', 2200); });
+        `<span>Working on your PC${atomBusy > 1 ? ' · ' + atomBusy + ' jobs' : ''}</span>`;
+      pc.addEventListener('click', e => { e.stopPropagation(); say(atomBusy > 1 ? `I'm busy on ${atomBusy} jobs on your PC.` : "I'm working on it on your PC!", 2200); });
       pcLine = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); pcLine.setAttribute('class', 'pm-pcline');
       pcLine.innerHTML = '<path class="pm-pcl1"/><path class="pm-pcl2"/>';
       page.appendChild(pcLine); page.appendChild(pc);
-      if (!atomWas) setTimeout(() => { if (!walking) say('Sending that to ATOM on your PC!', 2000); }, 600);
+      if (!atomWas) setTimeout(() => { if (!walking) say('Doing that on your PC!', 2000); }, 600);
     }
     // A focus bubble: the space goes calm, news waits.
     const focusing = Date.now() < focusUntil;
@@ -1510,7 +1510,7 @@
   function askBar(root) {
     const ask = root.querySelector('.p-ask');
     if (!ask || ask.querySelector('.pm-talk')) return;
-    const s = ask.querySelector('span'); if (s) s.textContent = 'Ask Joy or A.T.O.M.';
+    const s = ask.querySelector('span'); if (s) s.textContent = 'Ask Joy anything';
     const svg = ask.querySelector('svg');
     if (!svg) return;
     const talk = document.createElement('em'); talk.className = 'pm-talk';
