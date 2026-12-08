@@ -1356,6 +1356,35 @@ impl MobileShell {
                 return;
             }
         }
+        // iPhone: "FaceTime Mom", "video call Sam", "FaceTime audio Dad". The name comes
+        // from Contacts (number first, then email); FaceTime's own screen places the call.
+        if on_ios() {
+            let t = text.trim().trim_end_matches(['.', '!', '?']).to_string();
+            let l = t.to_lowercase();
+            let hit = ["facetime audio with ", "facetime audio ", "facetime with ", "facetime ", "video call with ", "video call ", "video chat with ", "video chat "]
+                .iter().find(|p| l.starts_with(**p)).map(|p| (p.contains("audio"), t[p.len()..].trim().to_string()));
+            if let Some((audio, who)) = hit.filter(|(_, w)| !w.is_empty()) {
+                let found = ok(rt.call("contacts", "lookup", json!({ "query": who }))).ok()
+                    .and_then(|v| v.as_array().and_then(|a| a.first().cloned()));
+                let (name, to) = match &found {
+                    Some(c) => {
+                        let s = |k: &str| c[k].as_str().unwrap_or("").to_string();
+                        (s("name"), if s("phone").is_empty() { s("email") } else { s("phone") })
+                    }
+                    None => (who.clone(), if who.chars().any(|c| c.is_ascii_digit()) || who.contains('@') { who.clone() } else { String::new() }),
+                };
+                let said = if to.is_empty() { format!("I don't have a number or email for {who}. Add them in Contacts and I'll FaceTime them.") }
+                    else {
+                        match pine_hal::host::installed().map(|p| p.call("intent.facetime", json!({ "to": to, "audio": audio }))) {
+                            Some(Ok(_)) => format!("Calling {name} on FaceTime."),
+                            Some(Err(e)) => e,
+                            None => "FaceTime works on the iPhone.".into(),
+                        }
+                    };
+                self.chat_mut().push(Line::Joy(said));
+                return;
+            }
+        }
         // An email: Joy writes it (with the PC) or takes the words as they are (offline),
         // and the phone's mail app opens with it ready. Sending stays the owner's tap.
         if let (Some((who, about)), Some(phone)) = (email_request(&text), pine_hal::host::installed()) {

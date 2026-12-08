@@ -30,6 +30,7 @@ extension IOSPlatform {
         ("News", "applenews://", "", true),
         ("Shortcuts", "shortcuts://", "", true),
         ("Find My", "findmy://", "", true),
+        ("DuckDuckGo", "ddgQuickLink://", "com.duckduckgo.mobile.android", false),
         ("WhatsApp", "whatsapp://", "com.whatsapp", false),
         ("Telegram", "tg://", "org.telegram.messenger", false),
         ("Instagram", "instagram://", "com.instagram.android", false),
@@ -113,7 +114,7 @@ extension IOSPlatform {
     static func openPage(_ url: String, package: String?) throws -> Any? {
         var s = url.trimmingCharacters(in: .whitespaces)
         if !s.contains("://") {
-            s = s.contains(".") && !s.contains(" ") ? "https://" + s : "https://www.google.com/search?q=" + q(s)
+            s = s.contains(".") && !s.contains(" ") ? "https://" + s : "https://duckduckgo.com/?q=" + q(s)
         }
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased() else { throw Refusal(message: "That isn't a web address.") }
         if scheme != "http" && scheme != "https" {
@@ -128,6 +129,14 @@ extension IOSPlatform {
             vc.preferredControlTintColor = UIColor(red: 0.55, green: 0.49, blue: 1, alpha: 1)
             top.present(vc, animated: true)
         }
+        return ["opened": true]
+    }
+
+    /// FaceTime video or audio with a number or email. iOS shows its own call screen.
+    static func facetime(_ to: String, audio: Bool) throws -> Any? {
+        let who = to.contains("@") ? to : to.filter { "0123456789+".contains($0) }
+        guard !who.isEmpty else { throw Refusal(message: "I need a number or email to FaceTime.") }
+        guard openLink((audio ? "facetime-audio://" : "facetime://") + q(who)) else { throw Refusal(message: "FaceTime isn't available on this device.") }
         return ["opened": true]
     }
 
