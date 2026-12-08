@@ -100,6 +100,13 @@ enum JoyOutside {
             runPending()
             return
         }
+        // joy://messages : a message alert was tapped.
+        if url.scheme == "joy", url.host == "messages" {
+            if pageReady, let web {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { web.evaluateJavaScript("pine.send({ type: 'open', app: 'messages' })") }
+            }
+            return
+        }
         guard let a = JoyShared.Action(url: url) else { return }
         JoyShared.request(a)
         runPending()

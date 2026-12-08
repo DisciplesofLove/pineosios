@@ -22,6 +22,11 @@ enum Native {
       sharePicture: (url, name, text) => webkit.messageHandlers.native.postMessage(JSON.stringify({ do: 'share', url, name, text: text || '' })),
       savePicture: (url, saved) => webkit.messageHandlers.native.postMessage(JSON.stringify({ do: 'save', url, name: saved || '' })),
     };
+    // A light tap feel on anything that can be pressed.
+    addEventListener('click', e => {
+      const t = e.target && e.target.closest && e.target.closest('button,a,[data-call],[data-act],[data-open],[role="button"],.pm-tile,.pm-bot');
+      if (t && !t.disabled) webkit.messageHandlers.native.postMessage('{"do":"haptic","kind":"tap"}');
+    }, { capture: true, passive: true });
     window.__pmMotion = (a, b, g, x, y, z) => {
       try {
         dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: a, beta: b, gamma: g }));
@@ -31,12 +36,25 @@ enum Native {
     """
 
     static func command(_ json: String) {
-        guard let c = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
-              let url = c["url"] as? String, let image = picture(url) else { return }
+        guard let c = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return }
+        if c["do"] as? String == "haptic" { return haptic(c["kind"] as? String ?? "tap") }
+        guard let url = c["url"] as? String, let image = picture(url) else { return }
         switch c["do"] as? String {
         case "share": share(image, text: c["text"] as? String ?? "")
         case "save": UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
         default: break
+        }
+    }
+
+    private static let tap = UIImpactFeedbackGenerator(style: .light)
+    private static let note = UINotificationFeedbackGenerator()
+
+    /// "tap" for a press, "done" / "oops" for how something went.
+    static func haptic(_ kind: String) {
+        switch kind {
+        case "done": note.notificationOccurred(.success)
+        case "oops": note.notificationOccurred(.warning)
+        default: tap.impactOccurred(intensity: 0.7); tap.prepare()
         }
     }
 

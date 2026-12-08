@@ -61,6 +61,7 @@ enum IOSPlatform {
         case "intent.share": return try share(a["text"] as? String ?? "")
         case "intent.email": return try email(to: a["to"] as? String ?? "", subject: a["subject"] as? String ?? "", body: a["body"] as? String ?? "")
         case "location.get": return try location()
+        case "ai.ask": return try OnDeviceAI.ask(a["prompt"] as? String ?? "", history: a["history"] as? [[String: Any]] ?? [])
         case "notifications.list", "notifications.reply", "notifications.dismiss", "notifications.access":
             throw Refusal(message: "iPhone keeps other apps' notifications private. Joy shows its own.")
         case "sim.info", "network.info", "carrier.profile":

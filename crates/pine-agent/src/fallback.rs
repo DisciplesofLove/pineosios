@@ -18,6 +18,23 @@ const RETRY: Duration = Duration::from_secs(20);
 pub const OFFLINE_NOTE: &str = "I can't reach your PC right now, so I'm using the phone's offline helper.";
 pub const NEEDS_PC: &str = "I can't reach your PC right now, and that needs it. Offline I can call and text, set timers and alarms, take notes, keep your calendar, open apps and web pages, and check the battery and Wi-Fi. Ask me again when you're back online.";
 
+pub const PHONE_AI_NOTE: &str = "I can't reach your PC right now, so this is from the phone's own AI.";
+
+/// The phone's on-device language model, when it has one (platform call
+/// `ai.ask`). Only words: it can't use the phone's tools.
+fn phone_ai(history: &[Msg]) -> Option<String> {
+    let host = pine_hal::host::installed()?;
+    let at = history.iter().rposition(|m| matches!(m, Msg::User { .. }))?;
+    let Msg::User { text } = &history[at] else { return None };
+    let before: Vec<serde_json::Value> = history[..at].iter().rev().take(6).rev().filter_map(|m| match m {
+        Msg::User { text } => Some(serde_json::json!({ "who": "owner", "text": text })),
+        Msg::Assistant { text } => Some(serde_json::json!({ "who": "joy", "text": text })),
+        Msg::Tool { .. } => None,
+    }).collect();
+    let v = host.call("ai.ask", serde_json::json!({ "prompt": text, "history": before })).ok()?;
+    v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from)
+}
+
 pub struct Fallback {
     remote: Box<dyn AiBackend>,
     local: LocalBackend,
@@ -46,7 +63,13 @@ impl Fallback {
         if first_step && started { return Ok(Step::Reply(NEEDS_PC.into())) }
         self.local_turn = true;
         Ok(match self.local.next_step(history, tools)? {
-            Step::Reply(t) if t == HELP => Step::Reply(NEEDS_PC.into()),
+            // Not one of the offline helper's jobs: the phone's own AI
+            // (Apple Intelligence on iPhone) answers if it has one.
+            Step::Reply(t) if t == HELP => match phone_ai(history) {
+                Some(a) if !self.told => { self.told = true; Step::Reply(format!("{PHONE_AI_NOTE} {a}")) }
+                Some(a) => Step::Reply(a),
+                None => Step::Reply(NEEDS_PC.into()),
+            },
             Step::Reply(t) if !self.told => { self.told = true; Step::Reply(format!("{OFFLINE_NOTE} {t}")) }
             step => step,
         })

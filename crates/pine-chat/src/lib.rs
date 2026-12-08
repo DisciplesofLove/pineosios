@@ -626,6 +626,9 @@ impl Messenger {
                 "addresses": self.node().map(|n| n.p2p.addresses()).unwrap_or_default(),
                 "waiting": self.chat.outbox().len(),
                 "unread": self.chat.unread(),
+                // Conversations with something new (Joy chats and team
+                // channels), for the phone's alerts and its icon badge.
+                "news": self.rows(&[]).into_iter().filter(|r| r.unread > 0).map(|r| json!({ "id": r.id, "title": r.title, "last": r.last, "at": r.at, "unread": r.unread })).collect::<Vec<_>>(),
                 "devices": self.devices().map(|d| d.status().devices).unwrap_or(0),
                 "synced": self.devices().map(|d| d.status().last_sync).unwrap_or(0),
                 "sync_error": self.devices().map(|d| d.status().error).unwrap_or_default(),

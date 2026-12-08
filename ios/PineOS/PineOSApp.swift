@@ -9,6 +9,7 @@ struct PineOSApp: App {
     init() {
         Pine.start()
         PhoneSync.start()
+        JoyAlerts.start()
         JoyShared.answer = { text in
             await withCheckedContinuation { done in
                 Pine.worker.async {
