@@ -52,6 +52,7 @@ enum IOSPlatform {
         case "browser.open": return try openPage(a["url"] as? String ?? "", package: a["package"] as? String)
         case "apps.list": return installedApps()
         case "apps.open": return try openApp(a["package"] as? String ?? "")
+        case "meet.open": return try openMeet(a["url"] as? String ?? "", title: a["title"] as? String ?? "Joy Meet")
         case "intent.facetime": return try facetime(a["to"] as? String ?? "", audio: a["audio"] as? Bool ?? false)
         case "intent.navigate": return try navigate(a["to"] as? String ?? "")
         case "intent.play": return try play(a["query"] as? String ?? "")

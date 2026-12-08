@@ -71,6 +71,9 @@ fn trace(dir: &Path, line: &str) {
     }
 }
 
+/// Joy Meet's hub on a PC (joycreate-rust `joy_meet::PROTOCOL`).
+const MEET_PROTOCOL: &str = "/joycreate/meet/1";
+
 static ONE: OnceLock<Messenger> = OnceLock::new();
 
 /// The phone's messenger, kept under `<data>/chat`. The same one for the
@@ -512,6 +515,30 @@ impl Messenger {
                     };
                 });
                 Ok(json!({ "linking": true, "toast": "Linking with your other device. This can take up to a minute." }))
+            }
+            // A Joy Meet invite (`joymeet-…`): reach the host's PC over the
+            // peer-to-peer network and answer the meeting's page, on a port of
+            // this phone. The phone's web view joins with camera and mic; the
+            // video and sound then go straight between the people in the call.
+            "meet" => {
+                use base64::Engine;
+                let text = arg(a, "invite")?;
+                let word = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_'))
+                    .find(|w| w.starts_with("joymeet-")).ok_or("That isn't a Joy Meet invite (they start with joymeet-).")?;
+                let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&word["joymeet-".len()..]).map_err(|_| "That invite is cut off or mistyped.".to_string())?;
+                let inv: Value = serde_json::from_slice(&raw).map_err(|_| "That invite is cut off or mistyped.".to_string())?;
+                let s = |k: &str| inv[k].as_str().unwrap_or("").to_string();
+                let (peer, room, key, title) = (s("p"), s("r"), s("k"), s("t"));
+                let ok_part = |x: &str| !x.is_empty() && x.len() < 200 && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                if peer.is_empty() || !ok_part(&room) || !ok_part(&key) { return Err("That invite is cut off or mistyped.".into()) }
+                let addrs: Vec<String> = inv["a"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+                self.go_online();
+                let (Some(net), Some(node)) = (self.net.get(), self.node()) else { return Err("Joy is still getting on the peer-to-peer network. Try again in a moment.".into()) };
+                let port = net.rt.block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(40), node.p2p.port_for_protocol(&peer, &addrs, MEET_PROTOCOL)).await
+                }).map_err(|_| "I couldn't reach the meeting's host in time. Check their JoyCreate is open.".to_string())?
+                    .map_err(|e| format!("I couldn't reach the meeting's host. {e:#}"))?;
+                Ok(json!({ "url": format!("http://127.0.0.1:{port}/meet/g/{room}/{key}"), "title": if title.is_empty() { "Joy Meet".to_string() } else { title } }))
             }
             // A link for this person's next device (opens the share sheet).
             "offer" => {

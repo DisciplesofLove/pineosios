@@ -151,11 +151,11 @@ impl P2p {
             .with_tokio()
             .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)?
             .with_quic();
-        // PineOS addition: Android has no /etc/resolv.conf, so `with_dns()`
+        // PineOS addition: Android and iOS have no /etc/resolv.conf, so `with_dns()`
         // (which reads the system's DNS settings) fails there. Use public DNS.
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         let swarm = swarm.with_dns_config(libp2p::dns::ResolverConfig::udp_and_tcp(&hickory_resolver::config::CLOUDFLARE), libp2p::dns::ResolverOpts::default());
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let swarm = swarm.with_dns()?;
         let mut swarm: Swarm<Behaviour> = swarm
             .with_relay_client(noise::Config::new, yamux::Config::default)?

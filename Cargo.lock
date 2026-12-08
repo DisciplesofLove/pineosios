@@ -5152,6 +5152,7 @@ dependencies = [
 name = "pine-chat"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "joy-chat",
  "joy-chat-sync",
  "joy-p2p",

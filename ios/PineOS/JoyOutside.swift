@@ -93,6 +93,13 @@ enum JoyOutside {
             runConnect()
             return
         }
+        // joy://meet?i=joymeet-… : join that meeting.
+        if url.scheme == "joy", url.host == "meet",
+           let inv = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "i" })?.value {
+            JoyShared.request(.ask(inv))
+            runPending()
+            return
+        }
         guard let a = JoyShared.Action(url: url) else { return }
         JoyShared.request(a)
         runPending()

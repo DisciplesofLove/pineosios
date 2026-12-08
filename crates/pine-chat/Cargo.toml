@@ -17,6 +17,7 @@ pine-apps.workspace = true
 joy-chat = { path = "../../vendor/joy-chat" }
 joy-p2p = { path = "../../vendor/joy-p2p" }
 joy-chat-sync = { path = "../../vendor/joy-chat-sync" }
+base64 = "0.22"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [dev-dependencies]

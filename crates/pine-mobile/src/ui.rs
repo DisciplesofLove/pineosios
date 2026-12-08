@@ -1301,6 +1301,22 @@ impl MobileShell {
                 return;
             }
         }
+        // A Joy Meet invite: join the meeting, peer to peer with the host's PC.
+        if text.contains("joymeet-") {
+            let said = match ok(rt.call("messages", "meet", json!({ "invite": text }))) {
+                Ok(v) => {
+                    let title = v["title"].as_str().unwrap_or("Joy Meet").to_string();
+                    match pine_hal::host::installed().map(|p| p.call("meet.open", json!({ "url": v["url"], "title": title }))) {
+                        Some(Ok(_)) => format!("Joining {title}."),
+                        Some(Err(e)) => e,
+                        None => "Joy Meet opens on the phone.".into(),
+                    }
+                }
+                Err(e) => e,
+            };
+            self.chat_mut().push(Line::Joy(said));
+            return;
+        }
         // A friend's Joy Space invite: go visit.
         if let Some(link) = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')).find(|w| w.starts_with("joyspace-") && w.len() > 20) {
             self.visit = Some(link.chars().take(6000).collect());
