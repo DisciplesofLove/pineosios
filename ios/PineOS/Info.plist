@@ -19,7 +19,7 @@
     <key>NSCameraUsageDescription</key><string>Joy uses the camera for Joy Meet video calls, and when you tap Camera or ask for a photo.</string>
     <key>NSMicrophoneUsageDescription</key><string>Joy listens when you tap the mic so you can talk instead of typing, and uses the microphone in Joy Meet calls.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Your words are turned into text so Joy can answer what you said.</string>
-    <key>NSPhotoLibraryAddUsageDescription</key><string>Joy saves your Joy Space postcards to your photos.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>Joy saves the photos and videos you take with it, and your Joy Space postcards, to your Photos.</string>
     <key>NSMotionUsageDescription</key><string>Joy Space leans when you tilt your iPhone, and tidies up when you shake it.</string>
     <key>NSContactsUsageDescription</key><string>Joy keeps its Contacts in step with your iPhone's, so "call Mom" and "text Sam" just work, and people you add in Joy show up everywhere.</string>
     <key>NSCalendarsFullAccessUsageDescription</key><string>Joy keeps its Calendar in step with your iPhone's, so it can tell you what's next and add events you ask for.</string>

@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreLocation
 import MessageUI
 import SafariServices
@@ -163,24 +164,57 @@ extension IOSPlatform {
 
     final class CameraDelegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         func imagePickerController(_ p: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let img = info[.originalImage] as? UIImage { UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil) }
+            if let img = info[.originalImage] as? UIImage {
+                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                JoyOutside.say("Saved to your Photos. 📸")
+            } else if let url = info[.mediaURL] as? URL, UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(url.path) {
+                UISaveVideoAtPathToSavedPhotosAlbum(url.path, nil, nil, nil)
+                JoyOutside.say("Video saved to your Photos. 🎬")
+            }
             p.dismiss(animated: true)
         }
         func imagePickerControllerDidCancel(_ p: UIImagePickerController) { p.dismiss(animated: true) }
     }
     static let cameraDelegate = CameraDelegate()
 
+    /// Opens the iPhone's camera to take a photo or a video (saved to Photos).
+    /// Says plainly why when it can't: no camera, or the camera turned off
+    /// for Joy in Settings (then Settings opens on Joy's page).
     static func camera() throws -> Any? {
+        guard main({ UIImagePickerController.isSourceTypeAvailable(.camera) }) else { throw Refusal(message: "This device has no camera.") }
+        guard allowCapture(.video) else {
+            main { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+            throw Refusal(message: "The camera is turned off for Joy. I opened Settings: turn on Camera there, then tap Camera again.")
+        }
         try main {
-            guard UIImagePickerController.isSourceTypeAvailable(.camera) else { throw Refusal(message: "This device has no camera.") }
             guard let top = topController() else { throw Refusal(message: "Joy isn't on screen.") }
             let vc = UIImagePickerController()
             vc.sourceType = .camera
+            // Photo and video, when the phone offers both.
+            vc.mediaTypes = UIImagePickerController.availableMediaTypes(for: .camera) ?? ["public.image"]
             vc.delegate = cameraDelegate
+            vc.modalPresentationStyle = .fullScreen
             top.present(vc, animated: true)
         }
         return ["opened": true]
     }
+
+    /// Whether Joy may use the camera or microphone, asking the first time.
+    /// Call off the main thread (it waits for the person's answer).
+    static func allowCapture(_ kind: AVMediaType) -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: kind) {
+        case .authorized: return true
+        case .notDetermined:
+            if Thread.isMainThread { return true }  // the system asks when the camera opens
+            let done = DispatchSemaphore(value: 0)
+            let box = Answer()
+            AVCaptureDevice.requestAccess(for: kind) { ok in box.ok = ok; done.signal() }
+            done.wait()
+            return box.ok
+        default: return false
+        }
+    }
+    private final class Answer: @unchecked Sendable { var ok = false }
 
     // MARK: Share and email
 
