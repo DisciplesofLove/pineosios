@@ -97,10 +97,10 @@ extension IOSPlatform {
         guard let u = URL(string: url), u.host == "127.0.0.1" else { throw Refusal(message: "That isn't a Joy Meet link.") }
         // Ask for the camera and microphone before the call page loads, so the
         // page never starts with them silently refused.
-        let cam = IOSApps.allowCapture(.video)
-        let mic = IOSApps.allowCapture(.audio)
+        let cam = allowCapture(.video)
+        let mic = allowCapture(.audio)
         if !cam && !mic {
-            IOSApps.main { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+            main { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
             throw Refusal(message: "The camera and microphone are turned off for Joy. I opened Settings: turn them on there, then join again.")
         }
         try main {
