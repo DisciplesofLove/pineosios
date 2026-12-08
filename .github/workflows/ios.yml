@@ -101,6 +101,8 @@ jobs:
           act "joy://ask?q=What%20can%20you%20do%3F" 12 5-ask-joy
           act "joy://focus?minutes=25" 9 6-focus-bubble
           act "joy://talk" 6 7-talk
+          act "joy://ask?q=go%20to%20wikipedia.org" 10 8-open-web
+          act "joy://ask?q=open%20calendar" 8 9-open-calendar
           xcrun simctl spawn "$DEV" launchctl list | grep -i joy > ../shots/running.txt || echo "Joy is NOT running (crashed?)" > ../shots/running.txt
           cat ../shots/running.txt
           xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'process == "Joy"' 2>/dev/null | tail -300 > ../shots/joy-log.txt || true

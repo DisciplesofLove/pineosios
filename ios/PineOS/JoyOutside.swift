@@ -187,7 +187,7 @@ enum Atom {
         let running = Activity<AtomActivityAttributes>.activities
         for j in jobs {
             let st = j.status ?? ""
-            let detail = st == "waiting" ? (j.waiting_on.map { "Waiting on: \($0)" } ?? "ATOM needs you in Joy")
+            let detail = st == "waiting" ? (j.waiting_on.map { "Waiting on: \($0)" } ?? "Joy needs your OK")
                 : (st == "done" || st == "failed") ? JoyOutside.short(j.summary ?? "", 70) : ""
             let mine = running.first { $0.attributes.job == JoyOutside.short(j.request) }
             if j.active {
@@ -207,7 +207,7 @@ enum Atom {
 
     static func notifyDone(_ j: Job) {
         let c = UNMutableNotificationContent()
-        c.title = j.status == "failed" ? "ATOM stopped" : "ATOM finished"
+        c.title = j.status == "failed" ? "Joy couldn't finish" : "Joy finished"
         c.body = JoyOutside.short(j.summary?.isEmpty == false ? j.summary! : j.request, 140)
         c.sound = .default
         c.userInfo = ["url": JoyShared.Action.open.url.absoluteString]

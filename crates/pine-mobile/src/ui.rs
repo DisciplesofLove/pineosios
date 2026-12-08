@@ -574,7 +574,8 @@ fn share_name(link: &str) -> Option<String> {
 fn for_atom(text: &str) -> Option<String> {
     let t = text.trim();
     let l = t.to_lowercase();
-    ["ask atom to ", "ask atom ", "have atom ", "tell atom to ", "tell atom ", "get atom to ", "atom, ", "atom: ", "atom please ", "hand to atom: ", "hand this to atom: "].iter()
+    ["ask atom to ", "ask atom ", "have atom ", "tell atom to ", "tell atom ", "get atom to ", "atom, ", "atom: ", "atom please ", "hand to atom: ", "hand this to atom: ",
+     "on my pc, ", "on my pc: ", "on my pc ", "on my computer, ", "on my computer ", "use my pc to ", "ask my pc to ", "have my pc "].iter()
         .find_map(|p| l.strip_prefix(p).and_then(|_| t.get(p.len()..)))
         .map(|r| r.trim().to_string()).filter(|r| r.len() > 2)
 }
@@ -637,7 +638,7 @@ fn handoff(text: &str) -> Option<(&'static str, Value, String)> {
     // "Install Telegram": Google Play opens on it. Installing stays the owner's tap.
     if let Some(app) = after(&["install ", "download ", "get the app ", "find the app "]) {
         let app = app.trim_start_matches("the ").trim_end_matches(" from the play store").trim_end_matches(" from google play").trim_end_matches(" from play store").trim_end_matches(" app").trim().to_string();
-        if !app.is_empty() { return Some(("intent.store", json!({ "query": app }), format!("Here's {app} in Google Play. Tap Install there and it will show up in your apps."))) }
+        if !app.is_empty() { return Some(("intent.store", json!({ "query": app }), format!("Here's {app} in {}. Tap Install there and it will show up in your apps.", store_name()))) }
     }
     if let Some(q) = after(&["play "]) {
         let q = q.trim_end_matches(" on spotify").trim_end_matches(" on youtube music").trim_end_matches(" on youtube").trim().to_string();
@@ -1439,6 +1440,16 @@ impl MobileShell {
         }
     }
 
+    /// Ask Joy without the screen (Siri, a Shortcut): the answer in words, and
+    /// whether Joy has to be opened to finish (a Yes / Not now, a Done card).
+    pub fn ask_aloud(&mut self, rt: &Runtime, text: &str) -> (String, bool) {
+        let was_open = self.chat.is_some();
+        self.act(rt, UiAction::Ask { text: text.into(), here: None, quiet: true });
+        if !was_open { if let Some(t) = self.toast.take() { return (t, false) } }
+        let said = self.chat.as_ref().and_then(|c| c.iter().rev().find_map(|l| match l { Line::Joy(t) | Line::Confirm(t) => Some(t.clone()), _ => None })).unwrap_or_default();
+        (said, true)
+    }
+
     pub fn act(&mut self, rt: &Runtime, a: UiAction) {
         let a_kind = match &a { UiAction::MailSend { .. } => MailKind::Send, UiAction::MailOpen { .. } => MailKind::Open, _ => MailKind::Drop };
         // A toast stays for one background refresh (about three seconds).
@@ -1991,7 +2002,7 @@ impl MobileShell {
             if apps.is_empty() { d.push_str("<p class=\"pm-none\">No other apps on this phone yet.</p>") }
             else { d.push_str("<p class=\"pm-dtip\">Press and hold an app to put it on your home screen.</p>") }
             d.push_str("</div><p class=\"pm-none pm-nomatch\" hidden>That app isn't on this phone yet.</p>\
-                <button class=\"pm-getapp p-glass\">Get more apps from Google Play</button></div>");
+                <button class=\"pm-getapp p-glass\">Get more apps from the store</button></div>");
             html.push_str(&d);
         }
         if grid {
@@ -2094,6 +2105,45 @@ impl MobileShell {
 
 /// JoyCreate on the owner's PC, reached from anywhere through its Cloudflare tunnel.
 pub const JOY_CLOUD: &str = "joy.joymarketplace.io";
+
+/// True on iPhone (the Swift app installs a platform named "ios").
+pub fn on_ios() -> bool { pine_hal::host::installed().is_some_and(|p| p.name() == "ios") }
+
+fn store_name() -> &'static str { if on_ios() { "the App Store" } else { "Google Play" } }
+
+/// iPhone shows one assistant, Joy. The worker on the PC is "Joy on your
+/// PC" there, not a second name. Display only: ids, classes and the
+/// lower-case avatar key "atom" are untouched.
+pub fn one_name(html: String) -> String {
+    if !on_ios() || !(html.contains("ATOM") || html.contains("A.T.O.M")) { return html }
+    const SWAPS: &[(&str, &str)] = &[
+        ("Ask Joy or A.T.O.M.", "Ask Joy anything"),
+        ("Ask A.T.O.M.", "Ask Joy"),
+        ("A.T.O.M.", "Joy"),
+        ("Ask ATOM to ", "On my PC, "),
+        ("Hand to ATOM", "Do it on my PC"),
+        ("I've handed that to ATOM on your PC.", "I'm doing that on your PC."),
+        ("I couldn't hand that to ATOM.", "I couldn't start that on your PC."),
+        ("Sending that to ATOM on your PC!", "Doing that on your PC!"),
+        ("ATOM works on your PC.", "That one needs your PC."),
+        ("take jobs for ATOM", "take jobs from your phone"),
+        ("ATOM on your PC", "Joy on your PC"),
+        ("ATOM is already working on your PC", "I'm already working on your PC"),
+        ("ATOM is working on it on your PC", "I'm working on it on your PC"),
+        ("ATOM is working", "Working on your PC"),
+        ("ATOM is busy on", "I'm busy on"),
+        ("ATOM finished it", "All done"),
+        ("ATOM finished:", "Done:"),
+        ("ATOM couldn't finish", "I couldn't finish"),
+        ("ATOM lost track of", "I lost track of"),
+        ("ATOM needs your OK", "I need your OK"),
+        ("ATOM wants to", "I'd like to"),
+        ("ATOM is carrying on", "Carrying on"),
+        ("ATOM won't do that", "I won't do that"),
+        ("ATOM", "Joy"),
+    ];
+    SWAPS.iter().fold(html, |h, (a, b)| if h.contains(a) { h.replace(a, b) } else { h })
+}
 
 /// A whole page: the screen plus the bridge script.
 /// The clock is left empty here; bridge.js fills in the device's local time.

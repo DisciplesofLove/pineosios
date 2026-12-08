@@ -142,7 +142,13 @@ impl Runtime {
     /// Full HTML page for the app's web view.
     pub fn ui_page(&self) -> String {
         let mut ui = self.ui.lock().unwrap();
-        ui::page(&ui.render(self))
+        ui::one_name(ui::page(&ui.render(self)))
+    }
+
+    /// Ask Joy from outside the screen (Siri): `{"said": "...", "open": bool}`.
+    pub fn ask_aloud(&self, text: &str) -> String {
+        let (said, open) = self.ui.lock().unwrap().ask_aloud(self, text);
+        serde_json::json!({ "said": ui::one_name(said), "open": open }).to_string()
     }
 
     /// Apply one UI action (JSON from the web view) and return the new screen.
@@ -156,7 +162,7 @@ impl Runtime {
             Ok(a) => ui.act(self, a),
             Err(e) => ui.toast = Some(format!("bad action: {e}")),
         }
-        ui.render(self)
+        ui::one_name(ui.render(self))
     }
 
     /// Also serve the bus on `$PINEOS_RUNTIME/bus.sock`, so tools built for

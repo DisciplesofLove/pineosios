@@ -64,7 +64,7 @@ struct ShareSheet: View {
                         .textFieldStyle(.roundedBorder).lineLimit(1...3)
                     HStack(spacing: 10) {
                         button("Ask Joy", filled: true) { send(ask) }
-                        button("Give to ATOM on PC", filled: false) { send("Ask ATOM on my PC to: " + ask) }
+                        button("Do it on my PC", filled: false) { send("On my PC, " + ask) }
                     }
                     HStack(spacing: 8) {
                         ForEach(["Summarize this for me", "Remind me about this tonight", "Save this to my notes"], id: \.self) { s in

@@ -14,21 +14,30 @@ struct TalkToJoyIntent: AppIntent {
     }
 }
 
-/// "Ask Joy …": opens Joy and asks it. Joy answers out loud.
+/// "Ask Joy …": Joy answers right there in Siri, out loud, without opening
+/// the app. Things that need your tap (a Yes / Not now) wait in Joy.
 struct AskJoyIntent: AppIntent {
     static var title: LocalizedStringResource = "Ask Joy"
-    static var description = IntentDescription("Asks Joy something, like “move my 3 o’clock to 4”. Joy still asks before it sends anything.")
-    static var openAppWhenRun = true
+    static var description = IntentDescription("Asks Joy something, like “what's on my calendar tomorrow” or “on my PC, move my 3 o’clock to 4”. Joy still asks before it sends anything.")
+    static var openAppWhenRun = false
 
-    @Parameter(title: "Question", requestValueDialog: "What should I ask Joy?")
+    @Parameter(title: "Question", requestValueDialog: "What would you like to ask?")
     var question: String
 
     static var parameterSummary: some ParameterSummary { Summary("Ask Joy \(\.$question)") }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        JoyShared.request(.ask(question))
-        return .result()
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let answer = JoyShared.answer else {
+            // Not in the app (a widget process): hand it over for when Joy opens.
+            JoyShared.request(.ask(question))
+            return .result(dialog: "Open Joy and I'll answer.")
+        }
+        let (said, open) = await answer(question)
+        if open {
+            let line = said.isEmpty ? "I need you for that one." : said
+            return .result(dialog: IntentDialog(stringLiteral: line + " Open Joy to finish."))
+        }
+        return .result(dialog: IntentDialog(stringLiteral: said.isEmpty ? "Done." : said))
     }
 }
 

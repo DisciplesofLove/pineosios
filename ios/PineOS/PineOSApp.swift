@@ -9,6 +9,15 @@ struct PineOSApp: App {
     init() {
         Pine.start()
         PhoneSync.start()
+        JoyShared.answer = { text in
+            await withCheckedContinuation { done in
+                Pine.worker.async {
+                    let out = Pine.take(text.withCString { pineos_ask($0) })
+                    let j = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any] ?? [:]
+                    done.resume(returning: (j["said"] as? String ?? "", j["open"] as? Bool ?? false))
+                }
+            }
+        }
         UNUserNotificationCenter.current().delegate = JoyNotifications.shared
         // Testing: `simctl launch … -joyURL joy://morning` acts like a widget tap.
         let args = ProcessInfo.processInfo.arguments

@@ -33,6 +33,9 @@ char *pineos_ui_page(void);
 // Apply an action posted by the page; returns HTML for pine.render(...).
 char *pineos_ui_action(const char *action_json);
 
+// Ask Joy without the screen (Siri). Returns {"said": "...", "open": bool}.
+char *pineos_ask(const char *text);
+
 void pineos_free(char *s);
 
 #ifdef __cplusplus

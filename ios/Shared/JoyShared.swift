@@ -64,6 +64,10 @@ enum JoyShared {
         }
     }
 
+    /// Set by the app at launch: ask Joy without the screen (Siri).
+    /// Answers what Joy said, and whether the app must be opened to finish.
+    static var answer: ((String) async -> (String, Bool))?
+
     /// Hand an action to the app (it picks it up when it comes to the screen).
     static func request(_ a: Action) {
         defaults.set(a.url.absoluteString, forKey: "pending")

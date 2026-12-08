@@ -94,6 +94,13 @@ pub unsafe extern "C" fn pineos_ui_action(action_json: *const c_char) -> *mut c_
     out(rt().ui_action(str_arg(action_json).unwrap_or("{}")))
 }
 
+/// Ask Joy without the screen (Siri). Returns `{"said": "...", "open": bool}`:
+/// what Joy answers, and whether the app must be opened to finish.
+#[no_mangle]
+pub unsafe extern "C" fn pineos_ask(text: *const c_char) -> *mut c_char {
+    out(rt().ask_aloud(str_arg(text).unwrap_or("")))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn pineos_free(s: *mut c_char) {
     if !s.is_null() { drop(CString::from_raw(s)) }

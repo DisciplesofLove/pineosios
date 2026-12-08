@@ -90,7 +90,7 @@ struct JoyProvider: TimelineProvider {
 
 func moodLine(_ s: JoyShared.Snapshot) -> String {
     var parts: [String] = []
-    if s.atomBusy > 0 { parts.append(s.atomBusy == 1 ? "ATOM is on a job" : "ATOM is on \(s.atomBusy) jobs") }
+    if s.atomBusy > 0 { parts.append(s.atomBusy == 1 ? "Joy is on a job" : "Joy is on \(s.atomBusy) jobs") }
     if s.news > 0 { parts.append(s.news == 1 ? "1 thing waiting" : "\(s.news) things waiting") }
     if parts.isEmpty {
         switch s.mood {
@@ -207,7 +207,7 @@ struct MyDayView: View {
                 Text(entry.snap.weather).font(.caption).foregroundStyle(Color.joyInk2).lineLimit(1)
             }
             if family == .systemMedium, entry.snap.atomBusy > 0 {
-                Label(entry.snap.atomTitle.isEmpty ? "ATOM is working on your PC" : "ATOM: " + entry.snap.atomTitle, systemImage: "desktopcomputer")
+                Label(entry.snap.atomTitle.isEmpty ? "Joy is working on your PC" : "On your PC: " + entry.snap.atomTitle, systemImage: "desktopcomputer")
                     .font(.caption).foregroundStyle(Color.joyTeal).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -289,7 +289,7 @@ struct AtomLockView: View {
             AvatarPicture().frame(width: 46, height: 46)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("ATOM on your PC").font(.subheadline.weight(.semibold)).foregroundStyle(Color.joyInk)
+                    Text("Joy on your PC").font(.subheadline.weight(.semibold)).foregroundStyle(Color.joyInk)
                     Spacer()
                     Text(statusWord(state.status)).font(.caption.bold()).foregroundStyle(statusColor(state.status))
                 }

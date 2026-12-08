@@ -47,7 +47,24 @@ enum IOSPlatform {
         case "wifi.connect": return try join(ssid: a["ssid"] as? String ?? "", psk: a["psk"] as? String)
         case "wifi.current": return ["connected": currentSSID().map { $0 as Any } ?? NSNull()]
         case "power.battery": return battery()
-        default: throw Refusal(message: "PineOS on iPhone can't do \(method) yet.")
+        case "phone.answer": throw Refusal(message: "Answer on the iPhone's call screen.")
+        case "phone.calls", "calllog.recent": return [Any]()
+        case "browser.open": return try openPage(a["url"] as? String ?? "", package: a["package"] as? String)
+        case "apps.list": return installedApps()
+        case "apps.open": return try openApp(a["package"] as? String ?? "")
+        case "intent.navigate": return try navigate(a["to"] as? String ?? "")
+        case "intent.play": return try play(a["query"] as? String ?? "")
+        case "intent.store": return try store(a["query"] as? String ?? "")
+        case "intent.camera": return try camera()
+        case "intent.share": return try share(a["text"] as? String ?? "")
+        case "intent.email": return try email(to: a["to"] as? String ?? "", subject: a["subject"] as? String ?? "", body: a["body"] as? String ?? "")
+        case "location.get": return try location()
+        case "notifications.list", "notifications.reply", "notifications.dismiss", "notifications.access":
+            throw Refusal(message: "iPhone keeps other apps' notifications private. Joy shows its own.")
+        case "sim.info", "network.info", "carrier.profile":
+            throw Refusal(message: "iPhone keeps SIM and carrier settings in Settings > Cellular.")
+        case "recorder.start", "recorder.stop": throw Refusal(message: "iPhone doesn't let apps record phone calls.")
+        default: throw Refusal(message: "Joy can't do that on iPhone yet (\(method)).")
         }
     }
 
@@ -82,7 +99,7 @@ enum IOSPlatform {
     static func compose(to: String, body: String) throws -> Any? {
         try DispatchQueue.main.sync {
             guard MFMessageComposeViewController.canSendText() else { throw Refusal(message: "This device can't send texts.") }
-            guard let top = topController() else { throw Refusal(message: "PineOS isn't on screen.") }
+            guard let top = topController() else { throw Refusal(message: "Joy isn't on screen.") }
             let vc = MFMessageComposeViewController()
             vc.recipients = [to]
             vc.body = body

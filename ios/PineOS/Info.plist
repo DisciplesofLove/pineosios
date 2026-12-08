@@ -15,7 +15,8 @@
     <key>UILaunchScreen</key><dict><key>UIColorName</key><string></string></dict>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
     <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
-    <key>NSLocationWhenInUseUsageDescription</key><string>iOS shares the name of your Wi-Fi network only with apps that have location access.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Joy uses where you are for the weather, directions and "what's near me". It also lets Joy see the name of your Wi-Fi.</string>
+    <key>NSCameraUsageDescription</key><string>Joy opens the camera when you tap Camera or ask for a photo.</string>
     <key>NSMicrophoneUsageDescription</key><string>Joy listens when you tap ATOM or the mic, so you can talk instead of typing.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Your words are turned into text so Joy can answer what you said.</string>
     <key>NSPhotoLibraryAddUsageDescription</key><string>Joy saves your Joy Space postcards to your photos.</string>
@@ -25,11 +26,15 @@
     <key>NSCalendarsUsageDescription</key><string>Joy keeps its Calendar in step with your iPhone's, so it can tell you what's next and add events you ask for.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Joy reaches World AI through JoyCreate on your PC.</string>
     <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+    <key>INAlternativeAppNames</key><array><dict>
+        <key>INAlternativeAppName</key><string>ATOM</string>
+        <key>INAlternativeAppNamePronunciationHint</key><string>atom</string>
+    </dict></array>
     <key>NSSupportsLiveActivities</key><true/>
     <key>CFBundleURLTypes</key><array><dict>
         <key>CFBundleURLName</key><string>io.joymarketplace.joy</string>
         <key>CFBundleURLSchemes</key><array><string>joy</string></array>
     </dict></array>
-    <key>LSApplicationQueriesSchemes</key><array><string>tel</string></array>
+    <key>LSApplicationQueriesSchemes</key><array><string>tel</string><string>maps</string><string>music</string><string>photos-redirect</string><string>calshow</string><string>mobilenotes</string><string>x-apple-reminderkit</string><string>facetime</string><string>itms-apps</string><string>podcasts</string><string>shoebox</string><string>shareddocuments</string><string>x-apple-health</string><string>ibooks</string><string>applenews</string><string>shortcuts</string><string>findmy</string><string>whatsapp</string><string>tg</string><string>instagram</string><string>fb</string><string>fb-messenger</string><string>youtube</string><string>spotify</string><string>twitter</string><string>snssdk1233</string><string>snapchat</string><string>comgooglemaps</string><string>googlegmail</string><string>googlechrome</string><string>nflx</string><string>uber</string><string>lyft</string><string>zoomus</string><string>slack</string><string>discord</string><string>cashme</string><string>venmo</string><string>com.amazon.mobile.shopping</string><string>waze</string><string>msteams</string><string>ms-outlook</string><string>sgnl</string><string>linkedin</string><string>pinterest</string><string>reddit</string><string>paypal</string><string>mailto</string></array>
 </dict>
 </plist>
