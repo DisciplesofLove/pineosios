@@ -18,5 +18,5 @@ tokio-util = { version = "0.7", features = ["compat"] }
 libp2p = { version = "0.57", features = ["tokio", "tcp", "quic", "noise", "yamux", "identify", "kad", "relay", "dcutr", "ping", "mdns", "macros", "dns", "ed25519", "rsa"] }
 libp2p-stream = "0.5.0-alpha"
 
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 hickory-resolver = "0.26"
