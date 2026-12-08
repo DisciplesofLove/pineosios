@@ -43,6 +43,9 @@ pub struct Home {
     /// `<runtime>/garden/<id>.jpg`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub garden: Vec<String>,
+    /// The owner chose the regular screens (rows of apps) over Joy Space.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub classic: bool,
 }
 
 /// Where the Memory Garden's photos are kept.

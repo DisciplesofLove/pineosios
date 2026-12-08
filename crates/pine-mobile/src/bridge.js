@@ -117,7 +117,8 @@
     while (pages.length > offset + 1 && !pages[pages.length - 1].children.length) pages.pop();
     // Joy Space (space.js): every screen's tiles float in one space around ATOM.
     let space = null;
-    if (window.pineSpace) try {
+    classicNow = !!layout.classic;
+    if (window.pineSpace && !classicNow) try {
       const glance = {};
       root.querySelectorAll('.p-glance .p-chip[data-open]').forEach(c => { glance[c.dataset.open] = c.textContent.trim(); });
       // Hold and drag in the space: the app's menu, a move to another screen, or new places.
@@ -180,6 +181,8 @@
 
   // "+" beside the screen dots: add a screen or make a group by tapping an app.
   let editing = false, picking = null;
+  // The owner chose the regular screens over Joy Space (home.json `classic`).
+  let classicNow = false;
   function editUi() {
     root.querySelectorAll('.pm-edit, .pm-pick').forEach(el => el.remove());
     root.classList.toggle('pm-picking', !!picking);
@@ -188,7 +191,8 @@
       const m = document.createElement('div'); m.className = 'pm-menu pm-edit';
       m.innerHTML = '<button class="pm-mscrim pm-editx" aria-label="Close"></button><div class="pm-msheet p-glass"><b>Your home screen</b>' +
         '<button class="pm-all pm-edit-add primary">Add an app</button><button class="pm-edit-screen">Add a screen</button><button class="pm-edit-group">Make a group</button>' +
-        (window.pineSpace ? '<button class="pm-edit-studio">Avatar, world and name</button>' : '') +
+        (window.pineSpace && !classicNow ? '<button class="pm-edit-studio">Avatar, world and name</button>' : '') +
+        (window.pineSpace ? (classicNow ? '<button class="pm-edit-style" data-classic="0">✨ Use Joy Space</button>' : '<button class="pm-edit-style" data-classic="1">Use the regular screen</button>') : '') +
         '<p class="pm-etip">Any time: press and hold an app, then drag it where you want it (onto a door for another screen). Let go without moving for more: groups, or take it off.</p>' +
         '<button class="pm-editx">Close</button></div>';
       root.appendChild(m);
@@ -527,6 +531,7 @@
     }
     if (b.matches('.pm-notif-btn')) return send({ type: 'notif_access' });
     if (b.matches('.pm-edit-add')) { editing = false; editUi(); return send({ type: 'all_apps' }); }
+    if (b.matches('.pm-edit-style')) { editing = false; editUi(); return send({ type: 'home_style', classic: b.dataset.classic === '1' }); }
     if (b.matches('.pm-edit-studio')) { editing = false; editUi(); return pineSpace.studio(); }
     if (b.matches('.pm-all')) return send({ type: 'all_apps' });
     if (b.matches('.pm-dclose')) return send({ type: 'back' });

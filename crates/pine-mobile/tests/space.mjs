@@ -446,4 +446,15 @@ await page.mouse.move(180, 400); for (let n = 0; n < 5; n++) await page.mouse.wh
 check(await size() > small * 1.1, 'zooming in brings the apps closer');
 await shot('space-zoom');
 
+// Joy Space is the default; the + menu switches to the regular screens and back.
+check(await page.locator('.pm-spacepage').count() === 1, 'Joy Space is the home screen by default');
+await page.locator('.pm-dotadd').first().click(); await page.waitForTimeout(300);
+await page.locator('.pm-edit-style').click(); await page.waitForTimeout(900);
+check(await page.locator('.pm-spacepage').count() === 0 && await page.locator('.pm-page .p-app').count() > 3, 'the + menu switches to the regular screen');
+await shot('regular-screen');
+await page.locator('.pm-dotadd').first().click(); await page.waitForTimeout(300);
+check(/Use Joy Space/.test(await page.locator('.pm-edit-style').textContent()), 'the regular screen offers Joy Space back');
+await page.locator('.pm-edit-style').click(); await page.waitForTimeout(900);
+check(await page.locator('.pm-spacepage').count() === 1, 'and Joy Space comes back');
+
 await browser.close(); proc.kill();

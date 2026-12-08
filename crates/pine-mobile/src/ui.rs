@@ -243,6 +243,8 @@ pub enum UiAction {
     SetOutfit { slot: String, #[serde(default)] item: String },
     /// Shake the phone: this screen's apps float back onto their rings.
     HomeTidy { page: usize },
+    /// Joy Space or the regular screens (rows of apps), from the + menu.
+    HomeStyle { classic: bool },
     /// Press and hold on a built-in or Joy Store app in All apps: Open, and Add to / Remove from home.
     KeyMenu { key: String, #[serde(default)] name: String },
     GroupRename { name: String, to: String },
@@ -1603,6 +1605,12 @@ impl MobileShell {
                 let home = self.home.get_or_insert_with(crate::home::Home::load);
                 if home.wear(&slot, &item) { home.save(); }
             }
+            UiAction::HomeStyle { classic } => {
+                let home = self.home.get_or_insert_with(crate::home::Home::load);
+                home.classic = classic;
+                home.save();
+                self.toast = Some(if classic { "Regular screen. Tap + to go back to Joy Space.".into() } else { "Welcome back to Joy Space!".into() });
+            }
             UiAction::HomeTidy { page } => {
                 let home = self.home.get_or_insert_with(crate::home::Home::load);
                 home.tidy_screen(page);
@@ -2194,6 +2202,10 @@ fn store_name() -> &'static str { if on_ios() { "the App Store" } else { "Google
 /// lower-case avatar key "atom" are untouched.
 pub fn one_name(html: String) -> String {
     if !on_ios() || !(html.contains("ATOM") || html.contains("A.T.O.M")) { return html }
+    swap_names(html)
+}
+
+fn swap_names(html: String) -> String {
     const SWAPS: &[(&str, &str)] = &[
         ("Ask Joy or A.T.O.M.", "Ask Joy anything"),
         ("Ask A.T.O.M.", "Ask Joy"),
@@ -2220,7 +2232,21 @@ pub fn one_name(html: String) -> String {
         ("ATOM won't do that", "I won't do that"),
         ("ATOM", "Joy"),
     ];
-    SWAPS.iter().fold(html, |h, (a, b)| if h.contains(a) { h.replace(a, b) } else { h })
+    let swap = |t: &str| SWAPS.iter().fold(t.to_string(), |h, (a, b)| if h.contains(a) { h.replace(a, b) } else { h });
+    // Only the words on screen: the page's scripts and styles stay exactly as written
+    // (a swap inside a script string, like 'ATOM is ...' -> 'I'm ...', breaks the script).
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html.as_str();
+    loop {
+        let next = ["<script", "<style"].iter().filter_map(|t| rest.find(t).map(|i| (i, *t))).min();
+        let Some((at, tag)) = next else { out.push_str(&swap(rest)); break };
+        out.push_str(&swap(&rest[..at]));
+        let close = if tag == "<script" { "</script>" } else { "</style>" };
+        let end = rest[at..].find(close).map(|e| at + e + close.len()).unwrap_or(rest.len());
+        out.push_str(&rest[at..end]);
+        rest = &rest[end..];
+    }
+    out
 }
 
 /// A whole page: the screen plus the bridge script.
@@ -2232,6 +2258,16 @@ pub fn page(screen: &str) -> String {
          <style>html,body{{margin:0;height:100%;background:#06071a;overflow:hidden}}#pine-root,#pine-root>.p-screen{{height:100%}}{PM_CSS}{SPACE_CSS}</style>\
          </head><body><div id=pine-root>{screen}</div><script>{APPS_JS}</script><script>{AVATARS_JS}</script><script>{SPACE_JS}</script><script>{BRIDGE_JS}</script></body></html>"
     )
+}
+
+#[cfg(test)]
+mod one_name_tests {
+    #[test]
+    fn words_change_scripts_do_not() {
+        let page = "<b>ATOM is working</b><script>say('ATOM is already working on your PC.')</script><style>/* ATOM */</style><i>Ask A.T.O.M.</i>".to_string();
+        let out = super::swap_names(page);
+        assert_eq!(out, "<b>Working on your PC</b><script>say('ATOM is already working on your PC.')</script><style>/* ATOM */</style><i>Ask Joy</i>");
+    }
 }
 
 #[cfg(test)]
