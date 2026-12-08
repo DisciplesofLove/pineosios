@@ -100,6 +100,14 @@ enum JoyOutside {
             runPending()
             return
         }
+        // joy://join?c=joyspace-… : a Team Channels invite (a QR code in JoyCreate).
+        if url.scheme == "joy", url.host == "join",
+           let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "c" })?.value {
+            JoyShared.request(.ask(code))
+            runPending()
+            return
+        }
+        if url.scheme == "joy", url.host == "scan" { _ = try? JoyScanner.open(); return }
         // joy://messages : a message alert was tapped.
         if url.scheme == "joy", url.host == "messages" {
             if pageReady, let web {
@@ -110,6 +118,27 @@ enum JoyOutside {
         guard let a = JoyShared.Action(url: url) else { return }
         JoyShared.request(a)
         runPending()
+    }
+
+    /// Whether scanned text is something Joy opens: a joy:// link or an invite.
+    static func understands(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("joy://") || ["joymeet-", "joyspace-", "joylink-"].contains { t.hasPrefix($0) }
+    }
+
+    /// Acts on scanned text (see `understands`).
+    static func take(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("joy://"), let u = URL(string: t) { open(u); return }
+        JoyShared.request(.ask(t))
+        runPending()
+    }
+
+    /// Joy says something on screen (a toast), from native code.
+    static func say(_ text: String) {
+        guard pageReady, let web else { return }
+        let quoted = (try? JSONEncoder().encode(text)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        web.evaluateJavaScript("window.pineSpace && pineSpace.say ? pineSpace.say(\(quoted), 5000) : 0")
     }
 
     static func pageLoaded() { pageReady = true; runConnect(); runPending() }

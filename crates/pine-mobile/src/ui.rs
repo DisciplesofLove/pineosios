@@ -1301,6 +1301,26 @@ impl MobileShell {
                 return;
             }
         }
+        // "Scan a code": the camera reads a JoyCreate QR (connect, join a team, join a meeting).
+        if on_ios() && matches!(text.trim().trim_end_matches(['.', '!']).to_lowercase().as_str(), "scan" | "scan a code" | "scan code" | "scan qr" | "scan a qr code" | "scan qr code" | "scan the code" | "open the scanner" | "open scanner") {
+            let said = match pine_hal::host::installed().map(|p| p.call("scan.open", json!({}))) {
+                Some(Ok(_)) => "Point the camera at the code in JoyCreate.".to_string(),
+                Some(Err(e)) => e,
+                None => "Scanning works on the phone.".into(),
+            };
+            self.chat_mut().push(Line::Joy(said));
+            self.chat_close();
+            return;
+        }
+        // A device link from JoyCreate Chat (`joylink-…`): this phone takes the PC's chat address.
+        if let Some(link) = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')).find(|w| w.starts_with("joylink-")) {
+            let said = match ok(rt.call("messages", "link", json!({ "link": link }))) {
+                Ok(v) => v["toast"].as_str().unwrap_or("Linking with your other device.").to_string(),
+                Err(e) => e,
+            };
+            self.chat_mut().push(Line::Joy(said));
+            return;
+        }
         // A Joy Meet invite: join the meeting, peer to peer with the host's PC.
         if text.contains("joymeet-") {
             let said = match ok(rt.call("messages", "meet", json!({ "invite": text }))) {
