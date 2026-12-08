@@ -2074,6 +2074,10 @@ impl MobileShell {
             }
             h.push_str("</select></label>");
         }
+        // JoyCreate reached through the internet (the Cloudflare tunnel to the PC): works on Wi-Fi or cell data.
+        if !cfg.url.contains(JOY_CLOUD) {
+            h.push_str(&format!("<button class=\"pm-pc\" data-url=\"https://{JOY_CLOUD}/v1\">☁️ JoyCreate Cloud · {JOY_CLOUD}</button>"));
+        }
         if self.joy_found.len() > 1 {
             for f in &self.joy_found { h.push_str(&format!("<button class=\"pm-pc\" data-url=\"{0}\">{0}</button>", esc(f))) }
         }
@@ -2082,11 +2086,14 @@ impl MobileShell {
         if cfg.connected() { h.push_str("<button class=\"pm-off\">Turn off</button>") }
         h.push_str(&format!("<button class=\"primary pm-connect\">{}</button></div>", if cfg.connected() { "Update" } else { "Connect" }));
         h.push_str("<small>In JoyCreate on your PC: turn on API Gateway and make a key. At home, open the gateway to the local network and tap Find my PC. \
-                    Away from home, use your PC's Tailscale address or the link from the joy-remote script. \
+                    Anywhere, on Wi-Fi or cell data: tap JoyCreate Cloud, then add the key. \
                     Your PC does the thinking: chats go from this phone to your PC only, and your PC is what takes part in World AI.</small></div>");
         h
     }
 }
+
+/// JoyCreate on the owner's PC, reached from anywhere through its Cloudflare tunnel.
+pub const JOY_CLOUD: &str = "joy.joymarketplace.io";
 
 /// A whole page: the screen plus the bridge script.
 /// The clock is left empty here; bridge.js fills in the device's local time.

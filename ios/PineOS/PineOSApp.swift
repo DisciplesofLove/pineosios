@@ -8,6 +8,7 @@ import UserNotifications
 struct PineOSApp: App {
     init() {
         Pine.start()
+        PhoneSync.start()
         UNUserNotificationCenter.current().delegate = JoyNotifications.shared
         // Testing: `simctl launch … -joyURL joy://morning` acts like a widget tap.
         let args = ProcessInfo.processInfo.arguments

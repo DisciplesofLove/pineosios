@@ -15,12 +15,16 @@ pub struct Event {
     #[serde(default)] pub time: Option<String>,
     #[serde(default)] pub place: String,
     #[serde(default)] pub notified: bool,
+    /// The same event in the phone's own calendar (iPhone Calendar), if linked.
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub ext: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Calendar {
     pub events: Vec<Event>,
     next: u64,
+    /// Linked events deleted here, to delete from the phone's calendar at the next sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] gone: Vec<String>,
     #[serde(skip)] month: Option<(i32, u32)>,
     #[serde(skip)] selected: Option<NaiveDate>,
     #[serde(skip)] adding: bool,
@@ -74,6 +78,47 @@ impl Calendar {
 
     pub fn inner(&self) -> bool { self.adding }
 
+    /// Two-way sync with the phone's own calendar. `events` is everything
+    /// there between `from` and `to` (YYYY-MM-DD): `[{ext, title, date, time, place}]`.
+    /// Answers what the phone still needs: `push` (new here, in the window:
+    /// add them, then `link` each) and `gone` (deleted here).
+    fn sync(&mut self, a: &Value) -> (Value, bool) {
+        let (from, to) = (arg_str(a, "from").unwrap_or("0000").to_string(), arg_str(a, "to").unwrap_or("9999").to_string());
+        let in_window = |d: &str| d >= from.as_str() && d <= to.as_str();
+        let mut changed = false;
+        let mut seen = std::collections::HashSet::new();
+        for it in a.get("events").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let (ext, title, date, place) = (s("ext"), s("title"), s("date"), s("place"));
+            let time = Some(s("time")).filter(|t| !t.is_empty());
+            if ext.is_empty() || date.len() != 10 || self.gone.contains(&ext) { continue }
+            let title = if title.is_empty() { "Event".to_string() } else { title };
+            seen.insert(ext.clone());
+            if let Some(e) = self.events.iter_mut().find(|e| e.ext == ext) {
+                if e.title != title || e.date != date || e.time != time || e.place != place {
+                    if e.date != date || e.time != time { e.notified = false }
+                    e.title = title; e.date = date; e.time = time; e.place = place; changed = true;
+                }
+            } else if let Some(e) = self.events.iter_mut().find(|e| e.ext.is_empty() && e.date == date && e.time == time && e.title.eq_ignore_ascii_case(&title)) {
+                e.ext = ext; changed = true;
+            } else {
+                self.next += 1;
+                // Past ones don't ring.
+                let notified = date < today().format("%Y-%m-%d").to_string();
+                self.events.push(Event { id: self.next, title, date, time, place, notified, ext });
+                changed = true;
+            }
+        }
+        let before = self.events.len();
+        self.events.retain(|e| e.ext.is_empty() || !in_window(&e.date) || seen.contains(&e.ext));
+        changed |= self.events.len() != before;
+        let push: Vec<&Event> = self.events.iter().filter(|e| e.ext.is_empty() && in_window(&e.date)).collect();
+        let out = json!({ "push": push, "gone": self.gone });
+        changed |= !self.gone.is_empty();
+        self.gone.clear();
+        (out, changed)
+    }
+
     pub fn handle(&mut self, method: &str, a: &Value) -> Result<(Value, bool), String> {
         let t0 = today();
         Ok(match method {
@@ -95,7 +140,7 @@ impl Calendar {
                 let date = date.or(self.selected.filter(|_| a.get("ui").is_some())).unwrap_or(t0);
                 self.next += 1;
                 let e = Event { id: self.next, title, date: date.format("%Y-%m-%d").to_string(), time: time.map(|t| t.format("%H:%M").to_string()),
-                    place: arg_str(a, "place").unwrap_or("").trim().to_string(), notified: false };
+                    place: arg_str(a, "place").unwrap_or("").trim().to_string(), ..Default::default() };
                 let r = json!(row(&e));
                 self.events.push(e);
                 self.adding = false;
@@ -110,6 +155,7 @@ impl Calendar {
                 }).ok_or("Which event?")?;
                 let i = self.events.iter().position(|e| e.id == id).ok_or("No such event")?;
                 let e = self.events.remove(i);
+                if !e.ext.is_empty() { self.gone.push(e.ext.clone()) }
                 (json!({ "deleted": e.title }), true)
             }
             "list" | "day" => {
@@ -117,6 +163,14 @@ impl Calendar {
                 let ds = d.format("%Y-%m-%d").to_string();
                 let v: Vec<EventRow> = self.sorted().into_iter().filter(|e| e.date == ds).map(row).collect();
                 (json!({ "date": day_label(d), "events": v }), false)
+            }
+            "sync" => self.sync(a),
+            "link" => {
+                let id = arg_u64(a, "id").ok_or("missing 'id'")?;
+                let ext = arg_str(a, "ext").ok_or("missing 'ext'")?;
+                let e = self.events.iter_mut().find(|e| e.id == id).ok_or("No such event")?;
+                e.ext = ext.to_string();
+                (json!({}), true)
             }
             "all" => (json!(self.sorted().into_iter().map(row).collect::<Vec<_>>()), false),
             "upcoming" => {
@@ -198,5 +252,40 @@ impl Calendar {
             upcoming: self.sorted().into_iter().filter(|e| e.date >= from && e.date != ss).take(5).map(row).collect(),
             adding: self.adding,
         }
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    #[test]
+    fn two_way_with_phone_calendar() {
+        let mut c = Calendar::default();
+        c.handle("add", &json!({ "title": "Dentist", "date": "2030-01-05", "time": "3pm" })).unwrap();
+        c.handle("add", &json!({ "title": "Old thing", "date": "2001-01-01" })).unwrap();
+        let w = json!({ "from": "2029-12-01", "to": "2030-12-31", "events": [
+            { "ext": "E1", "title": "Dentist", "date": "2030-01-05", "time": "15:00" },
+            { "ext": "E2", "title": "Flight", "date": "2030-02-01", "time": "08:30", "place": "PHX" } ] });
+        let (r, ch) = c.handle("sync", &w).unwrap();
+        assert!(ch);
+        assert_eq!(c.events.len(), 3);
+        assert_eq!(r["push"], json!([])); // Dentist linked, Old thing outside the window
+        assert_eq!(c.events[0].ext, "E1");
+        let (_, ch) = c.handle("sync", &w).unwrap();
+        assert!(!ch);
+        c.handle("add", &json!({ "title": "Lunch", "date": "2030-03-01" })).unwrap();
+        c.handle("delete", &json!({ "title": "flight" })).unwrap();
+        let (r, _) = c.handle("sync", &w).unwrap();
+        assert_eq!(r["push"][0]["title"], "Lunch");
+        assert_eq!(r["gone"], json!(["E2"]));
+        // Moved on the phone; then deleted there.
+        let (_, ch) = c.handle("sync", &json!({ "from": "2029-12-01", "to": "2030-12-31", "events": [
+            { "ext": "E1", "title": "Dentist", "date": "2030-01-06", "time": "15:00" } ] })).unwrap();
+        assert!(ch);
+        assert_eq!(c.events.iter().find(|e| e.ext == "E1").unwrap().date, "2030-01-06");
+        c.handle("sync", &json!({ "from": "2029-12-01", "to": "2030-12-31", "events": [] })).unwrap();
+        assert!(c.events.iter().all(|e| e.ext != "E1"));
+        assert!(c.events.iter().any(|e| e.title == "Old thing"));
     }
 }

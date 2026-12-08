@@ -81,13 +81,34 @@ enum JoyOutside {
 
     // MARK: Actions from Siri, widgets, Control Center
 
+    /// joy://connect?url=…&key=… (from a Connect code or link): hook Joy up to
+    /// JoyCreate. Kept in memory only, never in the shared app-group defaults.
+    static var connect: (url: String, key: String)?
+
     static func open(_ url: URL) {
+        if url.scheme == "joy", url.host == "connect" {
+            let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let v = { (n: String) in q.first { $0.name == n }?.value ?? "" }
+            connect = (v("url").isEmpty ? "https://joy.joymarketplace.io/v1" : v("url"), v("key"))
+            runConnect()
+            return
+        }
         guard let a = JoyShared.Action(url: url) else { return }
         JoyShared.request(a)
         runPending()
     }
 
-    static func pageLoaded() { pageReady = true; runPending() }
+    static func pageLoaded() { pageReady = true; runConnect(); runPending() }
+
+    static func runConnect() {
+        guard pageReady, let web, let c = connect else { return }
+        connect = nil
+        let a: [String: Any] = ["type": "joy_connect", "url": c.url, "key": c.key, "model": NSNull()]
+        guard let d = try? JSONSerialization.data(withJSONObject: a), let j = String(data: d, encoding: .utf8) else { return }
+        // Open Settings (where the Joy panel shows the result), then connect.
+        let js = "pine.send({ type: 'open', app: 'settings' }); setTimeout(function(){ pine.send(\(j)); }, 500)"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { web.evaluateJavaScript(js) }
+    }
 
     static func runPending() {
         guard pageReady, let web, let a = JoyShared.takePending() else { return }
