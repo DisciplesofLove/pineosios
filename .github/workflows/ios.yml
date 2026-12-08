@@ -65,8 +65,13 @@ jobs:
             exit 1
           fi
 
+      # A stuck simulator must not hold back the TestFlight build: stop after
+      # 15 minutes and carry on with whatever screenshots there are.
       - name: Run it in the iPhone simulator and take screenshots
+        timeout-minutes: 15
+        continue-on-error: true
         run: |
+          set -x
           cd ios
           xcodebuild -project PineOS.xcodeproj -scheme PineOS -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ../sim \
@@ -119,7 +124,7 @@ jobs:
 
       # Also on the "screenshots" branch, so anyone can look at them on GitHub.
       - name: Put the screenshots on the screenshots branch
-        if: github.ref_name == 'main'
+        if: always() && github.ref_name == 'main'
         run: |
           [ -d shots ] || exit 0
           cd shots
