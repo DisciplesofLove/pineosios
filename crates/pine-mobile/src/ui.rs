@@ -1891,6 +1891,13 @@ impl MobileShell {
                             if let Err(e) = p.call("intent.share", json!({ "text": text })) { self.toast = Some(format!("I couldn't open sharing. {e}")) }
                         } else { self.toast = Some(text.to_string()) }
                     }
+                    if let Some(mail) = v.get("email_out").filter(|m| m.is_object()) {
+                        let to = mail["to"].as_str().unwrap_or("");
+                        match pine_hal::host::installed().map(|p| p.call("intent.email", mail.clone())) {
+                            Some(Ok(_)) => {}
+                            _ => self.toast = Some(format!("I couldn't open email. Please write to {to} and say which chat it is.")),
+                        }
+                    }
                     match (svc, m) {
                         ("phone", "dial") => return self.call_page(Some(v)),
                         ("sms", "send") => self.toast = Some(format!("Text sent to {}.", v["to"].as_str().unwrap_or("them"))),
@@ -1923,6 +1930,7 @@ impl MobileShell {
                     let v = self.call(rt, "wifi", "scan", Value::Null).unwrap_or(Value::Null);
                     self.page = Some(Page::Settings { networks: serde_json::from_value::<Vec<Network>>(v).unwrap_or_default() });
                 }
+                "plan" if on_ios() => { self.toast = Some("Joy Wireless plans aren't on iPhone yet.".into()); }
                 "plan" => self.plan_page(rt),
                 app if pine_apps::is_app(app) => {
                     // The Joy Store lists the apps made on the owner's PC as they are now.
@@ -2217,8 +2225,38 @@ fn store_name() -> &'static str { if on_ios() { "the App Store" } else { "Google
 /// PC" there, not a second name. Display only: ids, classes and the
 /// lower-case avatar key "atom" are untouched.
 pub fn one_name(html: String) -> String {
-    if !on_ios() || !(html.contains("ATOM") || html.contains("A.T.O.M")) { return html }
+    if !on_ios() { return html }
+    let html = ios_only(html);
+    if !(html.contains("ATOM") || html.contains("A.T.O.M")) { return html }
     swap_names(html)
+}
+
+/// What the iPhone app leaves out or words its own way, for Apple's rules:
+/// no app-store-like screen (the Joy Store is "Web apps" there, without the
+/// developer catalog box), and no Joy Wireless plan screen (an iPhone can't
+/// read a Joy SIM, and the plan service there is only a practice one).
+pub fn ios_only(html: String) -> String {
+    if !(html.contains("Joy Store") || html.contains("data-app=\"plan\"") || html.contains("For developers")) { return html }
+    let mut html = html;
+    // Tiles and All apps entries for My plan.
+    while let Some(at) = html.find("data-app=\"plan\"") {
+        let Some(start) = html[..at].rfind("<button") else { break };
+        let Some(end) = html[at..].find("</button>").map(|e| at + e + "</button>".len()) else { break };
+        html.replace_range(start..end, "");
+    }
+    // The developer catalog box on the Web apps screen.
+    if let (Some(a), Some(b)) = (html.find("<h4>For developers</h4>"), html.find("See docs/STORE.md.</p>")) {
+        if a < b { html.replace_range(a..b + "See docs/STORE.md.</p>".len(), ""); }
+    }
+    const WORDS: &[(&str, &str)] = &[
+        ("Apps that work with Joy. Get one and it lands on your home screen; ask Joy to open it or use it.",
+         "Websites that work with Joy. Add one to your home screen, then ask Joy to open it or use it."),
+        (">Get</button>", ">Add</button>"),
+        ("in the Joy Store", "in your web apps"),
+        ("Joy Store", "Web apps"),
+    ];
+    for (a, b) in WORDS { if html.contains(a) { html = html.replace(a, b) } }
+    html
 }
 
 fn swap_names(html: String) -> String {
@@ -2283,6 +2321,20 @@ mod one_name_tests {
         let page = "<b>ATOM is working</b><script>say('ATOM is already working on your PC.')</script><style>/* ATOM */</style><i>Ask A.T.O.M.</i>".to_string();
         let out = super::swap_names(page);
         assert_eq!(out, "<b>Working on your PC</b><script>say('ATOM is already working on your PC.')</script><style>/* ATOM */</style><i>Ask Joy</i>");
+    }
+
+    #[test]
+    fn iphone_leaves_out_plan_and_catalog() {
+        let page = "<div><button class=\"p-app\" data-app=\"notes\"><span>Notes</span></button><button class=\"p-app\" data-app=\"plan\"><i><svg></svg></i><span>My plan</span></button>\
+            <button class=\"pm-sapp pm-home-app\" data-app=\"plan\" data-key=\"app:plan\"><span>My plan</span></button></div>\
+            <b>Joy Store</b><span>Apps that work with Joy. Get one and it lands on your home screen; ask Joy to open it or use it.</span>\
+            <button class=\"a-chip on\">Get</button><h4>Add your own</h4><h4>For developers</h4><div><input></div><p class=\"a-quiet\">An app joins Joy. See docs/STORE.md.</p><b>end</b>".to_string();
+        let out = super::ios_only(page);
+        assert!(!out.contains("plan"), "{out}");
+        assert!(out.contains("data-app=\"notes\""));
+        assert!(out.contains("<b>Web apps</b>") && !out.contains("Joy Store"));
+        assert!(out.contains(">Add</button>") && out.contains("Websites that work with Joy"));
+        assert!(!out.contains("developers") && !out.contains("STORE.md") && out.contains("<h4>Add your own</h4>") && out.ends_with("<b>end</b>"));
     }
 }
 

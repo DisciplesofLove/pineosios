@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use joy_hyper::{Hyper, Kind};
-use pine_apps::messages::{Bubble, Thread, ThreadRow};
+use pine_apps::messages::{Bubble, Person, Thread, ThreadRow};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -97,6 +97,10 @@ struct Space {
     /// When this phone last synced it with anyone (ms).
     #[serde(default)]
     synced: i64,
+    /// People this phone blocked in this space (by the name they post under):
+    /// their messages are not shown.
+    #[serde(default)]
+    blocked: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -325,7 +329,7 @@ impl Team {
         let bubbles = c
             .msgs
             .iter()
-            .filter(|m| m.channel == channel)
+            .filter(|m| m.channel == channel && (m.mine || !s.blocked.contains(&m.author)))
             .map(|m| Bubble { id: m.gid.clone(), mine: m.mine, from: if m.mine || m.system { String::new() } else { m.author.clone() }, text: m.text.clone(), at: m.at, state: if m.mine { if s.synced >= m.at { "sent".into() } else { "queued".into() } } else { "in".into() } })
             .collect();
         let sub = if c.people.is_empty() {
@@ -333,7 +337,25 @@ impl Team {
         } else {
             format!("Team Channels · {}", c.people.join(", "))
         };
-        Some(Thread { id: row_id(topic, channel), title: format!("#{channel} · {}", s.name), group: true, joy: true, sub, members: c.people.clone(), bubbles, history: false })
+        let mut names: Vec<String> = c.msgs.iter().filter(|m| !m.mine && !m.system && !m.author.is_empty()).map(|m| m.author.clone()).collect();
+        names.extend(s.blocked.iter().cloned());
+        names.sort();
+        names.dedup();
+        let people = names.into_iter().map(|n| Person { blocked: s.blocked.contains(&n), key: n.clone(), name: n }).collect();
+        Some(Thread { id: row_id(topic, channel), title: format!("#{channel} · {}", s.name), group: true, joy: true, sub, members: c.people.clone(), bubbles, history: false, people })
+    }
+
+    /// Blocks (or unblocks) someone in a space: their messages stop showing.
+    pub fn block(&self, id: &str, name: &str, blocked: bool) -> R<()> {
+        let (topic, _) = split_id(id).ok_or("That isn't a team channel.")?;
+        {
+            let mut spaces = self.spaces.lock().unwrap();
+            let s = spaces.iter_mut().find(|s| s.topic == topic).ok_or("You're not in that space any more.")?;
+            s.blocked.retain(|n| n != name);
+            if blocked { s.blocked.push(name.to_string()) }
+        }
+        self.save();
+        Ok(())
     }
 
     /// Answers other members' rounds (other phones, PCs that call this one).
@@ -480,6 +502,15 @@ mod tests {
         assert_eq!(phone.rows()[0].unread, 1);
         phone.mark_read(topic, "general");
         assert_eq!(phone.rows()[0].unread, 0);
+
+        // Block the PC's writer: their messages go, mine stay; unblock brings them back.
+        let who = t.people.iter().find(|p| !p.blocked).expect("someone to block").key.clone();
+        phone.block(&row, &who, true).unwrap();
+        let t = phone.thread(&row).unwrap();
+        assert!(t.bubbles.iter().all(|b| b.text != "hello phone") && t.bubbles.iter().any(|b| b.text == "hello PC"));
+        assert!(t.people.iter().any(|p| p.key == who && p.blocked));
+        phone.block(&row, &who, false).unwrap();
+        assert!(phone.thread(&row).unwrap().bubbles.iter().any(|b| b.text == "hello phone"));
 
         let seen: Vec<Value> = pc.records(SCOPE, topic, 100).await.unwrap().into_iter().filter(|r| !r.own).map(|r| r.value).collect();
         assert!(seen.iter().any(|v| v["t"] == "join" && v["a"] == "Eli"), "{seen:?}");

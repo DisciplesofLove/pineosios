@@ -19,7 +19,7 @@
 
 use joy_chat::{chat_address, Chat};
 use pine_apps::log::Entry;
-use pine_apps::messages::{Bubble, MessagesView, Thread, ThreadRow};
+use pine_apps::messages::{Bubble, MessagesView, Person, Thread, ThreadRow};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -77,6 +77,8 @@ fn trace(dir: &Path, line: &str) {
 
 /// Joy Meet's hub on a PC (joycreate-rust `joy_meet::PROTOCOL`).
 const MEET_PROTOCOL: &str = "/joycreate/meet/1";
+/// Where Report sends a chat (also on the support page).
+pub const REPORT_EMAIL: &str = "troston@joymarketplace.io";
 
 static ONE: OnceLock<Messenger> = OnceLock::new();
 
@@ -363,7 +365,10 @@ impl Messenger {
                     Bubble { mine: m.from == me && !joy, from, id: m.id, text: m.text, at: ms(m.at), state: m.state }
                 })
                 .collect();
-            return Some(Thread { id: id.into(), title, group: c.group, joy: true, sub, members: c.members.clone(), bubbles, history });
+            let people = if history { vec![] } else {
+                others.iter().map(|m| Person { key: m.clone(), name: self.chat.label(m), blocked: self.chat.contact(m).is_some_and(|c| c.blocked) }).collect()
+            };
+            return Some(Thread { id: id.into(), title, group: c.group, joy: true, sub, members: c.members.clone(), bubbles, history, people });
         }
         let number = id.strip_prefix("sms:")?;
         let key = number_key(number);
@@ -371,7 +376,7 @@ impl Messenger {
         texts.sort_by_key(|m| m.at);
         let title = texts.iter().rev().find(|m| !m.name.is_empty()).map(|m| m.name.clone()).unwrap_or_else(|| number.to_string());
         let bubbles = texts.iter().map(|m| Bubble { id: m.id.clone(), mine: m.direction == "out", from: String::new(), text: m.body.clone(), at: m.at, state: if m.direction == "out" { "sent".into() } else { "in".into() } }).collect();
-        Some(Thread { id: id.into(), title, group: false, joy: false, sub: number.into(), members: vec![], bubbles, history: false })
+        Some(Thread { id: id.into(), title, group: false, joy: false, sub: number.into(), members: vec![], bubbles, history: false, people: vec![] })
     }
 
     pub fn view(&self, sms: &[Entry]) -> MessagesView {
@@ -557,10 +562,32 @@ impl Messenger {
                 }
                 Ok(json!({}))
             }
+            // Block (or unblock) someone: in a chat by address (their messages
+            // are no longer kept), in a team channel by name (no longer shown).
             "block" => {
-                let id = arg(a, "address")?;
-                self.chat.set_blocked(id, a.get("blocked").and_then(Value::as_bool).unwrap_or(true)).map_err(e)?;
-                Ok(json!({}))
+                let blocked = a.get("blocked").and_then(Value::as_bool).unwrap_or(true);
+                let who = arg(a, "address")?;
+                let name = a.get("name").and_then(Value::as_str).unwrap_or(who).to_string();
+                if let Some(id) = a.get("team").and_then(Value::as_str) {
+                    self.team.as_ref().ok_or("Team Channels aren't on.")?.block(id, who, blocked)?;
+                } else {
+                    // Anyone who has written is on file (their signed card), so the block sticks.
+                    if self.chat.contact(who).is_none() { return Err(format!("{name} hasn't written to you yet, so there's nothing to block.")) }
+                    self.chat.set_blocked(who, blocked).map_err(e)?;
+                }
+                Ok(json!({ "toast": if blocked { format!("{name} is blocked. You won't see their messages.") } else { format!("{name} is unblocked.") } }))
+            }
+            // Report a chat to the Joy team: opens an email with what was said.
+            "report" => {
+                let open = self.ui.lock().unwrap().open.clone().ok_or("Open a conversation first.")?;
+                let t = self.thread(&open, &[]).ok_or("That conversation is gone.")?;
+                let said: Vec<String> = t.bubbles.iter().rev().filter(|b| !b.mine).take(20).collect::<Vec<_>>().into_iter().rev()
+                    .map(|b| format!("{}: {}", if b.from.is_empty() { t.title.clone() } else { b.from.clone() }, b.text)).collect();
+                let who: Vec<String> = t.people.iter().map(|p| if p.key == p.name { p.name.clone() } else { format!("{} ({})", p.name, p.key) }).collect();
+                let body = format!(
+                    "I'm reporting this Joy chat.\n\nWhat's wrong (please tell us):\n\n\nChat: {}\nPeople: {}\nMy address: {}\n\nRecent messages from them:\n{}\n",
+                    t.title, who.join(", "), self.address(), if said.is_empty() { "(none)".to_string() } else { said.join("\n") });
+                Ok(json!({ "email_out": { "to": REPORT_EMAIL, "subject": format!("Report: {}", t.title), "body": body } }))
             }
             // This person's other device hands its address to this one.
             // It runs in the background (it can take a minute to reach the

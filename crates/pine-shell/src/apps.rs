@@ -1294,8 +1294,21 @@ fn Messages(v: MessagesView) -> Element {
                 button { class: "primary", "data-call": "messages.send", "data-args": args(json!({ "id": t.id })), "data-submit": "1", "data-clear": "1", "Send" }
             }
             }
+            if t.joy && !t.people.is_empty() {
+                div { class: "m-safety",
+                    p { class: "a-quiet", "Abuse and objectionable content aren't allowed on Joy. Block anyone here, or report this chat to the Joy team." }
+                    for w in t.people.iter() {
+                        button { key: "{w.key}", class: if w.blocked { "a-chip" } else { "a-chip danger" }, "data-call": "messages.block",
+                            "data-args": args(if t.id.starts_with("team:") { json!({ "address": w.key, "name": w.name, "blocked": !w.blocked, "team": t.id }) } else { json!({ "address": w.key, "name": w.name, "blocked": !w.blocked }) }),
+                            "data-confirm": if w.blocked { "" } else { "Tap again to block them" },
+                            if w.blocked { "Unblock {w.name}" } else { "Block {w.name}" }
+                        }
+                    }
+                    button { class: "a-chip", "data-call": "messages.report", "Report this chat" }
+                }
+            }
             if t.joy {
-                button { class: "a-link danger", "data-call": "messages.delete", "data-confirm": "Tap again to delete this conversation", "Delete conversation" }
+                button { class: "a-link danger", "data-call": "messages.delete", "data-confirm": if t.id.starts_with("team:") { "Tap again to leave this space" } else { "Tap again to delete this conversation" }, if t.id.starts_with("team:") { "Leave this space" } else { "Delete conversation" } }
             }
         };
     }

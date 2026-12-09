@@ -62,6 +62,18 @@ pub struct Thread {
     /// devices): kept as history, nothing can be sent in it.
     #[serde(default)]
     pub history: bool,
+    /// The other people here, each of whom can be blocked (or unblocked).
+    #[serde(default)]
+    pub people: Vec<Person>,
+}
+
+/// Someone in a chat, for Block / Unblock.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    /// Chat address, or the name shown in a team channel.
+    pub key: String,
+    pub name: String,
+    pub blocked: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
