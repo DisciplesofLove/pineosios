@@ -1,0 +1,35 @@
+# Joy Phone for testers outside the team: Test Information, the Public group
+# with its public link, and (with submit) Apple's Beta App Review.
+# Run from the Actions tab or by API (workflow_dispatch). Safe to repeat.
+name: TestFlight public link
+
+on:
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: "Add the newest ready build to the Public group and send it to Beta App Review"
+        type: boolean
+        default: false
+      build:
+        description: "Build number (empty = newest ready build)"
+        type: string
+        default: ""
+
+jobs:
+  public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet "pyjwt[crypto]" requests
+      - name: Set up the public link
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          python3 scripts/testflight_public.py ${{ inputs.submit && '--submit' || '' }} ${{ inputs.build != '' && format('--build {0}', inputs.build) || '' }} | tee out.txt
+          { echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
