@@ -41,7 +41,7 @@ enum Native {
         guard let url = c["url"] as? String, let image = picture(url) else { return }
         switch c["do"] as? String {
         case "share": share(image, text: c["text"] as? String ?? "")
-        case "save": UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+        case "save": JoyPhotos.save(image: image)
         default: break
         }
     }

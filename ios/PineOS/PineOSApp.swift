@@ -53,6 +53,7 @@ enum Pine {
         try? FileManager.default.createDirectory(at: runtimeDir, withIntermediateDirectories: true)
         var platform = IOSPlatform.cPlatform()
         _ = runtimeDir.path.withCString { pineos_start($0, &platform) }
+        JoyPhotos.watch()
     }
 
     static func take(_ p: UnsafeMutablePointer<CChar>?) -> String {

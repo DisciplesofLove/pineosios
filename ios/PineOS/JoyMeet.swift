@@ -100,8 +100,8 @@ extension IOSPlatform {
         let cam = allowCapture(.video)
         let mic = allowCapture(.audio)
         if !cam && !mic {
-            main { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
-            throw Refusal(message: "The camera and microphone are turned off for Joy. I opened Settings: turn them on there, then join again.")
+            JoyPhotos.turnedOff("The camera and microphone are turned off for Joy", "iPhone only asks once, so they have to be turned on in Settings: tap Open Settings, turn on Camera and Microphone, then come back and join again.")
+            throw Refusal(message: "The camera and microphone are turned off for Joy.")
         }
         try main {
             guard let top = topController() else { throw Refusal(message: "Joy isn't on screen.") }

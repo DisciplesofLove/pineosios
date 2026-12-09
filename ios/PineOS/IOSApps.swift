@@ -164,14 +164,12 @@ extension IOSPlatform {
 
     final class CameraDelegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         func imagePickerController(_ p: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let img = info[.originalImage] as? UIImage {
-                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                JoyOutside.say("Saved to your Photos. 📸")
-            } else if let url = info[.mediaURL] as? URL, UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(url.path) {
-                UISaveVideoAtPathToSavedPhotosAlbum(url.path, nil, nil, nil)
-                JoyOutside.say("Video saved to your Photos. 🎬")
+            // After the camera has closed, so a "not saved" message has a screen to show on.
+            let img = info[.originalImage] as? UIImage
+            let url = info[.mediaURL] as? URL
+            p.dismiss(animated: true) {
+                if let img { JoyPhotos.save(image: img) } else if let url { JoyPhotos.save(video: url) }
             }
-            p.dismiss(animated: true)
         }
         func imagePickerControllerDidCancel(_ p: UIImagePickerController) { p.dismiss(animated: true) }
     }
@@ -183,8 +181,8 @@ extension IOSPlatform {
     static func camera() throws -> Any? {
         guard main({ UIImagePickerController.isSourceTypeAvailable(.camera) }) else { throw Refusal(message: "This device has no camera.") }
         guard allowCapture(.video) else {
-            main { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
-            throw Refusal(message: "The camera is turned off for Joy. I opened Settings: turn on Camera there, then tap Camera again.")
+            JoyPhotos.turnedOff("The camera is turned off for Joy", "iPhone only asks once, so it has to be turned on in Settings: tap Open Settings, turn on Camera, then come back and tap Camera again.")
+            throw Refusal(message: "The camera is turned off for Joy.")
         }
         try main {
             guard let top = topController() else { throw Refusal(message: "Joy isn't on screen.") }
