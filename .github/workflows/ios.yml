@@ -68,7 +68,7 @@ jobs:
       # A stuck simulator must not hold back the TestFlight build: stop after
       # 15 minutes and carry on with whatever screenshots there are.
       - name: Run it in the iPhone simulator and take screenshots
-        timeout-minutes: 15
+        timeout-minutes: 25
         continue-on-error: true
         run: |
           set -x
