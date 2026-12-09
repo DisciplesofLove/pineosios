@@ -2236,7 +2236,7 @@ pub fn one_name(html: String) -> String {
 /// developer catalog box), and no Joy Wireless plan screen (an iPhone can't
 /// read a Joy SIM, and the plan service there is only a practice one).
 pub fn ios_only(html: String) -> String {
-    if !(html.contains("Joy Store") || html.contains("data-app=\"plan\"") || html.contains("For developers")) { return html }
+    if !(html.contains("Joy Store") || html.contains("data-app=\"plan\"") || html.contains("For developers") || html.contains("Joy Wireless plan")) { return html }
     let mut html = html;
     // Tiles and All apps entries for My plan.
     while let Some(at) = html.find("data-app=\"plan\"") {
@@ -2253,6 +2253,7 @@ pub fn ios_only(html: String) -> String {
          "Websites that work with Joy. Add one to your home screen, then ask Joy to open it or use it."),
         (">Get</button>", ">Add</button>"),
         ("in the Joy Store", "in your web apps"),
+        (", and answer questions about your Joy Wireless plan and data", ""),
         ("Joy Store", "Web apps"),
     ];
     for (a, b) in WORDS { if html.contains(a) { html = html.replace(a, b) } }

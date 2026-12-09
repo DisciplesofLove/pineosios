@@ -9,7 +9,7 @@ pub struct LocalBackend;
 pub(crate) const HELP: &str = "I can call or text your contacts, set timers and alarms, take notes, keep your calendar, \
      do math, check the weather, open web pages, find files, check Wi-Fi and the battery, \
      and answer questions about your Joy Wireless plan and data. \
-     Connect a remote AI backend for open-ended requests.";
+     For anything bigger, connect me to JoyCreate on your computer in Settings.";
 
 impl AiBackend for LocalBackend {
     fn name(&self) -> &str { "local" }
