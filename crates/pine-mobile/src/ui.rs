@@ -110,6 +110,8 @@ const PM_CSS: &str = "\
 .pm-dots{display:flex;justify-content:center;align-items:center;margin:0 0 2px}\
 .pm-dots .pm-dotadd{margin-left:8px;width:26px;height:26px;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:var(--j-ink);font:600 17px/1 var(--j-font);display:flex;align-items:center;justify-content:center}\
 .pm-on-today .pm-dotadd{display:none}\
+.pm-dots .pm-backspace{margin-left:8px;padding:5px 11px;border-radius:99px;border:1px solid rgba(255,255,255,.25);background:rgba(139,124,255,.3);color:var(--j-ink);font:600 12px/1 var(--j-font)}\
+.pm-on-today .pm-backspace{display:none}\
 .pm-etip{margin:6px 4px;color:var(--j-ink-2);font:400 13px/1.4 var(--j-font)}\
 .pm-pick{position:fixed;left:14px;right:14px;top:44px;z-index:45;display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;color:var(--j-ink);font:600 14px var(--j-font);background:rgba(20,22,60,.96)}\
 .pm-pick span{flex:1}\
@@ -1623,7 +1625,7 @@ impl MobileShell {
                 let home = self.home.get_or_insert_with(crate::home::Home::load);
                 home.classic = classic;
                 home.save();
-                self.toast = Some(if classic { "Regular screen. Tap + to go back to Joy Space.".into() } else { "Welcome back to Joy Space!".into() });
+                self.toast = Some(if classic { "Regular screen. Tap ✨ Joy Space to go back.".into() } else { "Welcome back to Joy Space!".into() });
             }
             UiAction::HomeTidy { page } => {
                 let home = self.home.get_or_insert_with(crate::home::Home::load);

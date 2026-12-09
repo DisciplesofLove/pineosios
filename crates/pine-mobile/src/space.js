@@ -1495,7 +1495,10 @@
       if (!kinds.has(k)) return;
       const i = document.createElement('i'); i.className = 'pm-k-' + k; leg.appendChild(i); leg.appendChild(document.createTextNode(label));
     });
-    t.appendChild(leg); h.appendChild(t);
+    t.appendChild(leg);
+    // The way out to the regular screen, in plain sight (it is also in the + menu).
+    const sw = document.createElement('button'); sw.className = 'pm-edit-style pm-sswitch'; sw.dataset.classic = '1'; sw.textContent = '⇄ Regular screen'; t.appendChild(sw);
+    h.appendChild(t);
     const c = document.createElement('div'); c.className = 'pm-schips';
     const chip = (cls, label, extra) => { const x = document.createElement('button'); x.className = cls; x.textContent = label; Object.assign(x.dataset, extra || {}); c.appendChild(x); return x; };
     chip('pm-stab on', screenName(cur), { tab: 'space' });

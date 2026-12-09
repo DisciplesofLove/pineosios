@@ -26,6 +26,8 @@
 .pm-shead button.on{background:rgba(139,124,255,.38);border-color:rgba(255,255,255,.55);box-shadow:0 0 14px rgba(139,124,255,.45)}
 .pm-shead .pm-dotadd{display:block;width:27px;padding:5px 0;font-size:13px;line-height:1}
 .pm-on-today .pm-shead .pm-schip{display:none}
+.pm-shead .pm-sswitch{display:block;margin-top:6px;padding:4px 9px;font-size:10.5px}
+.pm-on-today .pm-shead .pm-sswitch{display:none}
 
 /* The space. */
 .pm-page.pm-spacepage{position:relative;display:block;padding:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}

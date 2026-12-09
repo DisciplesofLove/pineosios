@@ -159,6 +159,8 @@
     // The way in to more screens and groups, where the owner looks for it.
     const add = document.createElement('button'); add.className = 'pm-dotadd'; add.setAttribute('aria-label', 'Add a screen or a group'); add.textContent = '+';
     dots.appendChild(add);
+    // Back to Joy Space, in plain sight (it is also in the + menu).
+    if (window.pineSpace && classicNow) { const sw = document.createElement('button'); sw.className = 'pm-edit-style pm-backspace'; sw.dataset.classic = '0'; sw.textContent = '✨ Joy Space'; dots.appendChild(sw); }
     apps.insertAdjacentElement('afterend', dots);
     // Screens move by transform, driven from the touch handlers below (the web view's own
     // sideways scrolling never started on the phone).
