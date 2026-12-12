@@ -2031,7 +2031,7 @@ impl MobileShell {
                         Some(r) => r,
                         None => { let (u, k) = cands.into_iter().next().unwrap_or_default(); (u, k, Vec::new()) }
                     };
-                    if !models.contains(&cfg.model) { cfg.model = "joy-ai".into() }
+                    cfg.model = joy::pick_model(&cfg.model, &models);
                     cfg.url = url;
                     cfg.key = key;
                     cfg.models = models;

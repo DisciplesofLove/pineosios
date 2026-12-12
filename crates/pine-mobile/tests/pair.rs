@@ -102,9 +102,12 @@ fn scan_pc_then_cloud_then_forget() {
     // The current place's model list is refreshed when it was empty.
     let mut c = pine_mobile::joy::JoyConfig::load();
     c.models.clear();
+    c.model = "gone-model".into();
     c.save().unwrap();
     rt.joy_follow();
-    assert!(!pine_mobile::joy::JoyConfig::load().models.is_empty(), "models come back on the next check");
+    let c = pine_mobile::joy::JoyConfig::load();
+    assert!(!c.models.is_empty(), "models come back on the next check");
+    assert!(c.models.contains(&c.model), "a model the key no longer offers is swapped for one it does: {}", c.model);
 
     // Forget the PC: Joy moves to the cloud.
     let html = act(json!({ "type": "joy_forget", "kind": "pc" }));

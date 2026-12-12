@@ -94,6 +94,16 @@ fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The model Joy should use from what a key may use: the one asked for when
+/// it is there, else joy-ai, else the first offered. An empty list means the
+/// place couldn't be asked, so the one asked for (or joy-ai) stays.
+pub fn pick_model(wanted: &str, models: &[String]) -> String {
+    let wanted = if wanted.is_empty() { "joy-ai" } else { wanted };
+    if models.is_empty() || models.iter().any(|m| m == wanted) { return wanted.to_string() }
+    if models.iter().any(|m| m == "joy-ai") { return "joy-ai".to_string() }
+    models[0].clone()
+}
+
 fn path() -> PathBuf { pine_core::runtime_dir().join("joy.json") }
 
 impl JoyConfig {
@@ -295,6 +305,16 @@ pub fn normalize(url: &str) -> String { url.trim().to_string() }
 
 #[cfg(test)]
 mod pair_tests {
+    #[test]
+    fn pick_model_uses_what_the_key_offers() {
+        let m = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::pick_model("fast", &m(&["joy-ai", "fast"])), "fast");
+        assert_eq!(super::pick_model("gone", &m(&["joy-ai", "fast"])), "joy-ai");
+        assert_eq!(super::pick_model("gone", &m(&["fast", "deep"])), "fast");
+        assert_eq!(super::pick_model("", &m(&["fast"])), "fast");
+        assert_eq!(super::pick_model("fast", &m(&[])), "fast");
+        assert_eq!(super::pick_model("", &m(&[])), "joy-ai");
+    }
     use super::*;
 
     #[test]

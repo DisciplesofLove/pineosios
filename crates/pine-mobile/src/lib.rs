@@ -143,7 +143,7 @@ impl Runtime {
         let key = if typed.is_empty() { old.key.clone() } else { typed.clone() };
         let models = joy::check(&url, &key)?;
         let wanted = model.map(String::from).unwrap_or(old.model.clone());
-        let model = if models.contains(&wanted) { wanted } else { "joy-ai".into() };
+        let model = joy::pick_model(&wanted, &models);
         // Typing an address by hand picks it: pairings stay only when it is one of theirs.
         let mut places = if old.candidates().iter().any(|(u, _)| *u == url) { old.places.clone() } else { Vec::new() };
         // A key typed for one of the paired addresses replaces that place's key.
@@ -185,8 +185,7 @@ impl Runtime {
             cfg.places.push(joy::Place { kind: "pc".into(), name: String::new(), urls: vec![cfg.url.clone()], key: cfg.key.clone() });
         }
         cfg.remember(place.clone());
-        let wanted = if cfg.model.is_empty() { "joy-ai".to_string() } else { cfg.model.clone() };
-        cfg.model = if models.contains(&wanted) { wanted } else { "joy-ai".into() };
+        cfg.model = joy::pick_model(&cfg.model, &models);
         cfg.url = url;
         cfg.key = place.key.clone();
         cfg.models = models;
@@ -229,8 +228,9 @@ impl Runtime {
                         let _g = joy_lock();
                         let mut cfg = joy::JoyConfig::load();
                         if !unchanged(&cfg) { return }
-                        let fix = !models.contains(&cfg.model);
-                        if fix { cfg.model = "joy-ai".into() }
+                        let model = joy::pick_model(&cfg.model, &models);
+                        let fix = model != cfg.model;
+                        cfg.model = model;
                         cfg.models = models;
                         if cfg.save().is_ok() && fix { self.restart_agent(&cfg) }
                     }
@@ -246,7 +246,7 @@ impl Runtime {
                 if !unchanged(&cfg) { return }
                 cfg.url = url;
                 cfg.key = key;
-                if !models.contains(&cfg.model) { cfg.model = "joy-ai".into() }
+                cfg.model = joy::pick_model(&cfg.model, &models);
                 cfg.models = models;
                 if cfg.save().is_ok() { self.restart_agent(&cfg) }
                 return;
