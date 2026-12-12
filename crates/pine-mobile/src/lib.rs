@@ -68,7 +68,7 @@ static JOY_SAVE: Mutex<()> = Mutex::new(());
 /// before any change (even one that later changed back) never commits.
 static JOY_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-pub(crate) fn joy_lock() -> std::sync::MutexGuard<'static, ()> {
+pub fn joy_lock() -> std::sync::MutexGuard<'static, ()> {
     let g = JOY_SAVE.lock().unwrap_or_else(|e| e.into_inner());
     JOY_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     g
