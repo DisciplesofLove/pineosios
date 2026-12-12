@@ -1,0 +1,300 @@
+    <GCKeyboard 0x600000246ac0 'Generic Keyboard'>
+)}
+2026-12-12 14:21:55.923 A  Joy[22322:1068c] (GameControllerFoundation) [HID Event System Client] Activate
+2026-12-12 14:21:55.925 Df Joy[22322:1068c] [com.apple.KeyboardArbiter:Client] startConnection
+2026-12-12 14:21:55.928 Df Joy[22322:1068c] [com.apple.xpc:connection] [0x100718700] activating connection: mach=true listener=false peer=false name=com.apple.UIKit.KeyboardManagement.hosted
+2026-12-12 14:21:55.943 Df Joy[22322:1068c] [com.apple.KeyboardArbiter:Client] handleKeyboardChange: set currentKeyboard:N (wasKeyboard:N)
+2026-12-12 14:21:55.946 Df Joy[22322:1068c] [com.apple.UIKit:KeyboardArbiterClientLog] isWritingToolsHandlingKeyboardTracking:Y (WT ready:Y, Arbiter ready:Y)
+2026-12-12 14:21:55.958 Df Joy[22322:10dd4] [com.apple.xpc:connection] [0x10081aa90] activating connection: mach=true listener=false peer=false name=com.apple.nehelper
+2026-12-12 14:21:55.958 Df Joy[22322:10dd4] [com.apple.xpc:connection] [0x10081aa90] failed to do a bootstrap look-up: xpc_error=[3: No such process]
+2026-12-12 14:21:55.958 Df Joy[22322:10dd4] [com.apple.xpc:connection] [0x10081aa90] invalidated after a failed init
+2026-12-12 14:21:55.958 Df Joy[22322:10dcb] [com.apple.networkextension:] nehelper connection for delegate class 10 received XPC_ERROR_CONNECTION_INVALID
+2026-12-12 14:21:55.959 E  Joy[22322:1068c] [com.apple.networkextension:] NEHotspotNetwork failed to communicate to helper server for Wi-Fi information request
+2026-12-12 14:21:55.959 E  Joy[22322:1068c] [com.apple.networkextension:] NEHotspotNetwork nehelper sent invalid result code [5] for Wi-Fi information request
+2026-12-12 14:21:55.964 A  Joy[22322:10dcb] (RunningBoardServices) didChangeInheritances
+2026-12-12 14:21:55.977 Df Joy[22322:10dd5] [com.apple.UIKit:BackgroundTask] Ending background task with UIBackgroundTaskIdentifier: 2
+2026-12-12 14:21:55.977 Df Joy[22322:10dd5] [com.apple.UIKit:BackgroundTask] Ending task with identifier 2 and description: <_UIBackgroundTaskInfo: 0x6000017211c0>: taskID = 2, taskName = Persistent SceneSession Map Update, creationTime = 1226 (elapsed = 0), _expireHandler: <__NSGlobalBlock__: 0x1e61729e0>
+2026-12-12 14:21:55.977 Df Joy[22322:10dd5] [com.apple.UIKit:BackgroundTask] Decrementing reference count for assertion <BKSProcessAssertion: 0x6000021005f0> (used by background task with identifier 2: <_UIBackgroundTaskInfo: 0x6000017211c0>: taskID = 2, taskName = Persistent SceneSession Map Update, creationTime = 1226 (elapsed = 0))
+2026-12-12 14:21:55.978 Df Joy[22322:10dd5] [com.apple.UIKit:BackgroundTask] Will invalidate assertion: <BKSProcessAssertion: 0x6000021005f0> for task identifier: 2
+2026-12-12 14:21:55.979 Df Joy[22322:1068c] [com.apple.network:activity] <nw_activity 50:1 [2139BE17-785D-41E9-9048-E2B6D4135F8F] (global parent) (reporting strategy default) complete (reason success)> complete with reason 2 (success), duration 14076ms
+2026-12-12 14:21:55.979 Df Joy[22322:1068c] [com.apple.network:activity] <nw_activity 50:2 [0DEB69BF-5BD7-4912-88D2-EE1054060D76] (reporting strategy default) complete (reason success)> complete with reason 2 (success), duration 14076ms
+2026-12-12 14:21:55.979 Df Joy[22322:1068c] [com.apple.network:activity] Unsetting the global parent activity <nw_activity 50:1 [2139BE17-785D-41E9-9048-E2B6D4135F8F] (global parent) (reporting strategy default) complete (reason success)>
+2026-12-12 14:21:55.979 Df Joy[22322:1068c] [com.apple.network:activity] Unset the global parent activity
+2026-12-12 14:21:55.997 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=0] WebPageProxy::loadData:
+2026-12-12 14:21:55.998 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=0] WebPageProxy::loadDataWithNavigation
+2026-12-12 14:21:55.998 Df Joy[22322:10dce] [com.apple.runningboard:process] Starting death monitoring for handle [xpcservice<com.apple.WebKit.WebContent([app<io.joymarketplace.joy((null))>:22322])>{vt hash: 71395982}[uuid:7D4AC5D9-8A1E-4633-B5A2-149C9B342C37]{definition:com.apple.WebKit.WebContent[extension][client]}:23155]
+2026-12-12 14:21:55.998 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x11013c100 - NavigationState is taking a process network assertion because a page load started
+2026-12-12 14:21:55.998 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec270 - [PID=0, throttler=0x1100c0150] ProcessThrottler::Activity::Activity: Starting background activity / 'Page Load'
+2026-12-12 14:21:56.030 Df Joy[22322:10dce] [com.apple.extensionkit:launch] Created new process ExtensionProcess: bundleID: com.apple.WebKit.WebContent instance ID: Optional([_EXExtensionInstanceIdentifier: 7D4AC5D9-8A1E-4633-B5A2-149C9B342C37]) pid: 23155.
+2026-12-12 14:21:56.031 Df Joy[22322:10dce] [com.apple.WebKit:Process] AssertionCapability::AssertionCapability: taking assertion Foreground
+2026-12-12 14:21:56.037 Df Joy[22322:1068c] [com.apple.xpc:connection] [0x10071c940] activating connection: mach=false listener=false peer=false name=(anonymous)
+2026-12-12 14:21:56.219 Df Joy[22322:10dcc] [com.apple.runningboard:process] Starting death monitoring for handle [xpcservice<com.apple.WebKit.GPU([app<io.joymarketplace.joy((null))>:22322])>{vt hash: 223737757}[uuid:8F7D5EC4-4245-4975-AB59-E58AC54E7F1E]{definition:com.apple.WebKit.GPU[extension][client]}:23156]
+2026-12-12 14:21:56.239 Df Joy[22322:10dcc] [com.apple.extensionkit:launch] Created new process ExtensionProcess: bundleID: com.apple.WebKit.GPU instance ID: Optional([_EXExtensionInstanceIdentifier: 8F7D5EC4-4245-4975-AB59-E58AC54E7F1E]) pid: 23156.
+2026-12-12 14:21:56.239 Df Joy[22322:10dcc] [com.apple.WebKit:Process] AssertionCapability::AssertionCapability: taking assertion Foreground
+2026-12-12 14:21:56.242 Df Joy[22322:1068c] [com.apple.xpc:connection] [0x100736870] activating connection: mach=false listener=false peer=false name=(anonymous)
+2026-12-12 14:21:56.314 Df Joy[22322:1068c] (WebKit) WebContent[23155] Installed launch log hook
+2026-12-12 14:21:56.321 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x1100c00c0 - [PID=23155] WebProcessProxy::didFinishLaunching:
+2026-12-12 14:21:56.321 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100c0150 - [PID=23155] ProcessThrottler::didConnectToProcess
+2026-12-12 14:21:56.321 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100c0150 - [PID=23155] ProcessThrottler::setThrottleState: Updating process assertion type to 3 (foregroundActivities=2, backgroundActivities=6)
+2026-12-12 14:21:56.321 Df Joy[22322:1068c] [com.apple.WebKit:Process] AssertionCapability::AssertionCapability: taking assertion Foreground
+2026-12-12 14:21:56.322 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x600001727b80 - WKProcessAssertionBackgroundTaskManager: beginBackgroundTaskWithName
+2026-12-12 14:21:56.322 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] WKProcessAssertionBackgroundTaskManager: Took a FinishTaskInterruptable assertion for own process
+2026-12-12 14:21:56.322 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100c00c0 - [PID=23155] WebProcessProxy::didChangeThrottleState: type=2
+2026-12-12 14:21:56.322 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100c00c0 - [PID=23155] WebProcessProxy::didChangeThrottleState(Foreground) Taking foreground assertion for network process
+2026-12-12 14:21:56.322 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec2d0 - [PID=0, throttler=0x110124270] ProcessThrottler::Activity::Activity: Starting foreground activity / 'GPU for foreground view(s)'
+2026-12-12 14:21:56.322 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x110160100 - NetworkProcessProxy::NetworkProcessProxy
+2026-12-12 14:21:56.322 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/WebKit/io.joymarketplace.joy/WebsiteData/ResourceLoadStatistics'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/Caches/io.joymarketplace.joy/WebKit/NetworkCache'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/Caches/io.joymarketplace.joy/WebKit/HSTS'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/WebKit/io.joymarketplace.joy/WebsiteData/ResourceMonitorThrottler'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/WebKit/io.joymarketplace.joy/WebsiteData/LocalStorage'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/WebKit/io.joymarketplace.joy/WebsiteData/IndexedDB'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/WebKit/io.joymarketplace.joy/WebsiteData/Default'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/Caches/io.joymarketplace.joy/WebKit/CacheStorage'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/Caches/io.joymarketplace.joy/WebKit/ServiceWorkers'
+2026-12-12 14:21:56.323 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/Caches/io.joymarketplace.joy/WebKit/AlternativeServices'
+2026-12-12 14:21:56.324 Df Joy[22322:1068c] [com.apple.CFNetwork:Default] Initializing CFHTTPCookieStorage singleton
+2026-12-12 14:21:56.324 Df Joy[22322:1068c] [com.apple.CFNetwork:Default] Creating default cookie storage with process/bundle identifier
+2026-12-12 14:21:56.324 Df Joy[22322:1068c] [com.apple.network:] networkd_settings_read_from_file initialized networkd settings by reading plist directly
+2026-12-12 14:21:56.324 Df Joy[22322:1068c] [com.apple.network:] networkd_settings_read_from_file initialized networkd settings by reading plist directly
+2026-12-12 14:21:56.325 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/Cookies'
+2026-12-12 14:21:56.325 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/Caches/com.apple.WebKit.Networking'
+2026-12-12 14:21:56.325 Df Joy[22322:10dcc] [com.apple.WebKit:ProcessSuspension] 0x11015c0c0 - ProcessAssertion::acquireSync Trying to take RBS assertion 'WebProcess Foreground Assertion' for process with PID=23155
+2026-12-12 14:21:56.325 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Bundle/Application/D3B9B129-FCF2-4021-ACD2-BB65B08500B5/Joy.app'
+2026-12-12 14:21:56.326 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec300 - [PID=0, throttler=0x110160190] ProcessThrottler::Activity::Activity: Starting foreground activity / 'Process initialization'
+2026-12-12 14:21:56.326 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec360 - [PID=0, throttler=0x110160190] ProcessThrottler::Activity::Activity: Starting foreground activity / 'Networking for foreground view(s)'
+2026-12-12 14:21:56.326 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x110160100 - NetworkProcessProxy::sendXPCEndpointToProcess(0x1100c00c0) state = 1 has connection = 1 XPC endpoint message = 0x0
+2026-12-12 14:21:56.327 Df Joy[22322:10dce] [com.apple.extensionkit:launch] Launching process with config: bundleID: com.apple.WebKit.Networking instance ID: Optional([_EXExtensionInstanceIdentifier: 6CA4D0C4-C04A-45F7-81CC-6DD595A059C0])
+2026-12-12 14:21:56.327 Df Joy[22322:10dcc] [com.apple.WebKit:ProcessSuspension] 0x11015c0c0 - ProcessAssertion() Successfully granted capability
+2026-12-12 14:21:56.327 E  Joy[22322:10dce] [com.apple.extensionkit:default] Failed to resolve host network app id to config: bundleID: com.apple.WebKit.Networking instance ID: Optional([_EXExtensionInstanceIdentifier: 6CA4D0C4-C04A-45F7-81CC-6DD595A059C0])
+2026-12-12 14:21:56.338 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec0c0 - [PID=23155, throttler=0x1100c0150] ProcessThrottler::Activity::invalidate: Ending foreground activity / 'Process initialization'
+2026-12-12 14:21:56.338 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x110160100 - NetworkProcessProxy::getNetworkProcessConnection: Taking a background assertion because web process pid 23155 (core identifier 2) is requesting a connection
+2026-12-12 14:21:56.338 Df Joy[22322:1068c] [com.apple.WebKit:Process] WebContent[23155] getNetworkProcessConnection: Request connection for core identifier 2
+2026-12-12 14:21:56.379 A  Joy[22322:10dd4] (RunningBoardServices) didChangeInheritances
+2026-12-12 14:21:56.506 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x1101241e0 - GPUProcessProxy::didFinishLaunching:
+2026-12-12 14:21:56.506 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x1101241e0 - GPUProcessProxy::connectionWillOpen:
+2026-12-12 14:21:56.506 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x110124270 - [PID=23156] ProcessThrottler::didConnectToProcess
+2026-12-12 14:21:56.506 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x110124270 - [PID=23156] ProcessThrottler::setThrottleState: Updating process assertion type to 3 (foregroundActivities=2, backgroundActivities=1)
+2026-12-12 14:21:56.506 Df Joy[22322:1068c] [com.apple.WebKit:Process] AssertionCapability::AssertionCapability: taking assertion Foreground
+2026-12-12 14:21:56.506 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x110160100 - NetworkProcessProxy::sendXPCEndpointToProcess(0x1101241e0) state = 1 has connection = 1 XPC endpoint message = 0x0
+2026-12-12 14:21:56.506 Df Joy[22322:10dcc] [com.apple.WebKit:ProcessSuspension] 0x11015c180 - ProcessAssertion::acquireSync Trying to take RBS assertion 'GPUProcess Foreground Assertion' for process with PID=23156
+2026-12-12 14:21:56.507 A  Joy[22322:10dd4] (CoreServicesInternal) CFURLCreateBookmarkData
+2026-12-12 14:21:56.511 Df Joy[22322:10dcc] [com.apple.WebKit:ProcessSuspension] 0x11015c180 - ProcessAssertion() Successfully granted capability
+2026-12-12 14:21:56.576 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec120 - [PID=23156, throttler=0x110124270] ProcessThrottler::Activity::invalidate: Ending foreground activity / 'Process initialization'
+2026-12-12 14:21:56.679 Df Joy[22322:10dce] [com.apple.runningboard:process] Starting death monitoring for handle [xpcservice<com.apple.WebKit.Networking([app<io.joymarketplace.joy((null))>:22322])>{vt hash: 114736818}[uuid:6CA4D0C4-C04A-45F7-81CC-6DD595A059C0]{definition:com.apple.WebKit.Networking[extension][client]}:23157]
+2026-12-12 14:21:56.694 Df Joy[22322:10dce] [com.apple.extensionkit:launch] Created new process ExtensionProcess: bundleID: com.apple.WebKit.Networking instance ID: Optional([_EXExtensionInstanceIdentifier: 6CA4D0C4-C04A-45F7-81CC-6DD595A059C0]) pid: 23157.
+2026-12-12 14:21:56.695 Df Joy[22322:10dd4] [com.apple.WebKit:Process] AssertionCapability::AssertionCapability: taking assertion Foreground
+2026-12-12 14:21:56.697 Df Joy[22322:1068c] [com.apple.xpc:connection] [0x100826cf0] activating connection: mach=false listener=false peer=false name=(anonymous)
+2026-12-12 14:21:57.012 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x110160100 - NetworkProcessProxy::didFinishLaunching
+2026-12-12 14:21:57.012 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x110160190 - [PID=23157] ProcessThrottler::didConnectToProcess
+2026-12-12 14:21:57.012 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x110160190 - [PID=23157] ProcessThrottler::setThrottleState: Updating process assertion type to 3 (foregroundActivities=2, backgroundActivities=2)
+2026-12-12 14:21:57.012 Df Joy[22322:1068c] [com.apple.WebKit:Process] AssertionCapability::AssertionCapability: taking assertion Foreground
+2026-12-12 14:21:57.012 Df Joy[22322:10dd4] [com.apple.WebKit:ProcessSuspension] 0x11015c240 - ProcessAssertion::acquireSync Trying to take RBS assertion 'NetworkProcess Foreground Assertion' for process with PID=23157
+2026-12-12 14:21:57.013 Df Joy[22322:10dd4] [com.apple.WebKit:ProcessSuspension] 0x11015c240 - ProcessAssertion() Successfully granted capability
+2026-12-12 14:21:57.015 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x110160100 - NetworkProcessProxy::sendXPCEndpointToProcess(0x1100c00c0) state = 1 has connection = 1 XPC endpoint message = 0x600003e10000
+2026-12-12 14:21:57.015 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x110160100 - NetworkProcessProxy::sendXPCEndpointToProcess(0x1101241e0) state = 1 has connection = 1 XPC endpoint message = 0x600003e10000
+2026-12-12 14:21:57.016 Df Joy[22322:1068c] [com.apple.xpc:connection] WebContent[23155] [0x105a06570] activating connection: mach=false listener=false peer=false name=(anonymous)
+2026-12-12 14:21:57.046 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec300 - [PID=23157, throttler=0x110160190] ProcessThrottler::Activity::invalidate: Ending foreground activity / 'Process initialization'
+2026-12-12 14:21:57.112 Df Joy[22322:1068c] [com.apple.WebKit:Loading] WebContent[23155] Received Launch Services database
+2026-12-12 14:21:57.112 Df Joy[22322:1068c] [com.apple.WebKit:Process] WebContent[23155] 0x110060150 - [sessionID=1] WebProcess::initializeLogForwarding: Debug logging enabled: 0
+2026-12-12 14:21:57.112 Df Joy[22322:1068c] [com.apple.WebKit:Process] WebContent[23155] WebProcess::platformInitializeWebProcess
+2026-12-12 14:21:57.125 Df Joy[22322:1068c] [com.apple.xpc:connection] WebContent[23155] [0x105a06ba0] activating connection: mach=false listener=true peer=false name=(anonymous)
+2026-12-12 14:21:57.125 Df Joy[22322:1068c] [com.apple.xpc:connection] WebContent[23155] [0x105a06ba0] Connection returned listener port: 0x3903
+2026-12-12 14:21:57.125 Df Joy[22322:1068c] [com.apple.xpc:connection] WebContent[23155] [0x105a06ce0] activating connection: mach=false listener=false peer=false name=(anonymous)
+2026-12-12 14:21:57.125 Df Joy[22322:1068c] [com.apple.xpc:connection] WebContent[23155] [0x105a06e20] activating connection: mach=false listener=false peer=true name=com.apple.xpc.anonymous.0x105a06ba0.peer[23155].0x105a06e20
+2026-12-12 14:21:57.160 Df Joy[22322:1068c] [com.apple.Accessibility:AXSupportCommon] WebContent[23155] Application accessibility enabled: 0, (
+	0   libAccessibility.dylib              0x000000019215585c _AXSApplicationAccessibilitySetEnabled + 76
+	1   WebKit                              0x000000018e01aa24 _ZN6WebKit10WebProcess28platformInitializeWebProcessERNS_28WebProcessCreationParametersE + 2096
+	2   WebKit                              0x000000018e1fcc94 _ZN6WebKit10WebProcess20initializeWebProcessEONS_28WebProcessCreationParametersEON3WTF17CompletionHandlerIFvN7WebCore15ProcessIdentityEEEE + 188
+	3   WebKit                              0x000000018db9b684 _ZN3IPC18handleMessageAsyncIN8Messages10WebProcess20InitializeWebProcessENS_10ConnectionEN6WebKit10WebProcessES6_FvONS5_28WebProcessCreationParametersEON3WTF17CompletionHandlerIFvN7WebCore15ProcessIdentityEEEEEEEvRT0_RNS_7DecoderEPT1_MT2_T3_ + 224
+	4   WebKit                              0x000000018e5c03cc _ZN3IPC10Connection15dispatchMessageEN3WTF9UniqueRefINS_7DecoderEEE + 556
+	5   WebKit                              0x000000018e5db49c _Z<…>
+2026-12-12 14:21:57.160 Df Joy[22322:1068c] [com.apple.Accessibility:AXSupportCommon] WebContent[23155] Stored App AX setting: 0
+2026-12-12 14:21:57.162 Df Joy[22322:1068c] [com.apple.Accessibility:AXSupportCommon] WebContent[23155] AXS AccessibilityEnabled: (app ax: 0), ax settings: 0, cached: 0
+2026-12-12 14:21:57.162 Df Joy[22322:10dce] [com.apple.xpc:connection] [0x10071c940] Re-initialization successful; calling out to event handler with XPC_ERROR_CONNECTION_INTERRUPTED
+2026-12-12 14:21:57.342 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=23155] WebPageProxy::decidePolicyForNavigationAction: frameID=4294967297, isMainFrame=1, navigationID=16
+2026-12-12 14:21:57.343 A  Joy[22322:10dcd] (CoreFoundation) Loading Preferences From User Session CFPrefsD
+2026-12-12 14:21:57.344 Df Joy[22322:10e1a] [com.apple.WebKit:RemoteLayerBuffers] WebContent[23155]: [renderingBackend=11] Created rendering backend for pageProxyID=10, webPageID=11
+2026-12-12 14:21:57.345 Df Joy[22322:10dcd] [com.apple.xpc:connection] [0x100742200] activating connection: mach=true listener=false peer=false name=com.apple.Safari.SafeBrowsing.Service
+2026-12-12 14:21:57.345 Df Joy[22322:10e1a] [com.apple.WebKit:Process] WebContent[23155] GPUProcessConnection::create - 0x1100eb3a0
+2026-12-12 14:21:57.346 Df Joy[22322:1068c] [com.apple.WebKit:AppSSO] 0x1100400f0 - SOAuthorizationCoordinator::tryAuthorize
+2026-12-12 14:21:57.363 A  Joy[22322:1068c] (AppSSO) canPerformAuthorizationWithURL
+2026-12-12 14:21:57.364 A  Joy[22322:1068c] (AppSSOCore) canPerformAuthorizationWithURL
+2026-12-12 14:21:57.365 Df Joy[22322:1068c] [com.apple.authkit:nto] Fetching native takeover URLs
+2026-12-12 14:21:57.367 Df Joy[22322:1068c] [com.apple.xpc:connection] [0x10073e920] activating connection: mach=true listener=false peer=false name=com.apple.ak.authorizationservices.xpc
+2026-12-12 14:21:57.369 A  Joy[22322:1068c] (libsystem_containermanager.dylib) container_system_group_path_for_identifier
+2026-12-12 14:21:57.369 Df Joy[22322:1068c] [com.apple.containermanager:xpc] Requesting container lookup; class = 13, identifier = com.apple.nsurlsessiond, group_identifier = systemgroup.com.apple.nsurlstoragedresources, create = 1, temp = 0, euid = 501, uid = 501
+2026-12-12 14:21:57.369 A  Joy[22322:1068c] (libsystem_containermanager.dylib) container_query_t
+2026-12-12 14:21:57.370 Df Joy[22322:1068c] [com.apple.containermanager:xpc] Query; euid = 501, uid = 501, class = 13, identifier = [com.apple.nsurlsessiond](1), flags = 900000003
+2026-12-12 14:21:57.371 Df Joy[22322:1068c] [com.apple.containermanager:unspecified] _container_query_get_result_at_index: success
+2026-12-12 14:21:57.371 A  Joy[22322:1068c] (libsystem_containermanager.dylib) container_copy_object
+2026-12-12 14:21:57.371 Df Joy[22322:1068c] [com.apple.containermanager:unspecified] container_system_group_path_for_identifier: success
+2026-12-12 14:21:57.372 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/tmp/io.joymarketplace.joy/WebKit/MediaCache'
+2026-12-12 14:21:57.372 Df Joy[22322:1068c] [com.apple.WebKit:Sandbox] Successfully created a sandbox extension for '/Users/runner/Library/Developer/CoreSimulator/Devices/4E659F3F-EEF9-4988-9BD5-ED9A1E34CEF5/data/Containers/Data/Application/2900FD79-8312-46E3-9883-64DD169CF914/Library/WebKit/io.joymarketplace.joy/WebsiteData/MediaKeys/v1'
+2026-12-12 14:21:57.372 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1101241e0 - GPUProcessProxy is taking a background assertion because a web process is requesting a connection
+2026-12-12 14:21:57.375 Df Joy[22322:10dce] [com.apple.authkit:nto] URL shouldn't be processed
+2026-12-12 14:21:57.375 Df Joy[22322:10dce] [com.apple.AppSSO:SOConfigurationClient] -[SOConfigurationClient init]  on <SOConfigurationClient: 0x60000028c1e0>
+2026-12-12 14:21:57.376 Df Joy[22322:10dce] [com.apple.xpc:connection] [0x10083df40] activating connection: mach=true listener=false peer=false name=com.apple.AppSSO.service-xpc
+2026-12-12 14:21:57.376 Df Joy[22322:10dce] [com.apple.AppSSO:SOServiceConnection] <SOServiceConnection: 0x60000028c2e0>: new XPC connection
+2026-12-12 14:21:57.376 Df Joy[22322:1068c] [com.apple.WebKit:AppSSO] SOAuthorizationCoordinator::tryAuthorize: The requested URL is not registered for AppSSO handling. No further action needed.
+2026-12-12 14:21:57.376 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=23155] WebPageProxy::decidePolicyForNavigationAction: listener called: frameID=4294967297, isMainFrame=1, navigationID=16, policyAction=Use, isAppBoundDomain=0, wasNavigationIntercepted=0
+2026-12-12 14:21:57.377 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=23155] WebPageProxy::receivedNavigationActionPolicyDecision: frameID=4294967297, isMainFrame=1, navigationID=16, policyAction=Use
+2026-12-12 14:21:57.378 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSwapping] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=23155] WebPageProxy::decidePolicyForNavigationAction: keep using process 23155 for navigation, reason=Process has not yet committed any provisional loads
+2026-12-12 14:21:57.378 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x1100c00c0 - [PID=23155] WebProcessProxy::canTerminateAuxiliaryProcess: returns false (pageCount=1, provisionalPageCount=0, suspendedPageCount=0, m_isInProcessCache=0, m_shutdownPreventingScopeCounter=0)
+2026-12-12 14:21:57.486 Df Joy[22322:1068c] [com.apple.WebKit:Process] 0x1101241e0 - GPUProcessProxy::didCreateContextForVisibilityPropagation: webPageProxyID: 10, pagePID: 11, contextID: 3
+2026-12-12 14:21:57.487 Df Joy[22322:1068c] [com.apple.WebKit:Process] Created visibility propagation interaction <_UIVisibilityPropagationInteraction: 0x600002619260> for process with PID=23156
+2026-12-12 14:21:57.490 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webFrameID=4294967297, webPageID=11] WebFrameLoaderClient::dispatchDecidePolicyForNavigationAction: Got policyAction Use from async IPC
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:Loading] WebContent[23155] 0x1100bc540 - [pageID=11, frameID=4294967297] PolicyChecker::checkNavigationPolicy: continuing because this policyAction from dispatchDecidePolicyForNavigationAction is Use
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::stopAllLoaders: m_provisionalDocumentLoader=0, m_documentLoader=4597780480
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, isMainFrame=1] DocumentLoader::stopLoading
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::setProvisionalDocumentLoader: Setting provisional document loader to 4597772288 (was 0)
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::continueLoadAfterNavigationPolicy: Setting provisional document loader (m_provisionalDocumentLoader=4597772288)
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:ProcessSuspension] WebContent[23155]: [webPageID=11] WebPage::freezeLayerTree: Adding a reason to freeze layer tree (reason=1, new=1, old=0)
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::setPolicyDocumentLoader: Setting policy document loader to 0 (was 4597772288)
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::prepareForLoadStart: Starting frame load
+2026-12-12 14:21:57.491 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: ProgressTracker::progressStarted: frameID 4294967297, value 0.100000, tracked frames 1, originating frameID 4294967297, isMainLoad 1
+2026-12-12 14:21:57.492 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, isMainFrame=1] DocumentLoader::startLoadingMainResource: Starting load
+2026-12-12 14:21:57.492 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155] 0x1120c7000 - [pageID=11, frameID=4294967297, isMainFrame=1] DocumentLoader::startLoadingMainResource: Returning substitute data
+2026-12-12 14:21:57.492 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155] 0x1120c7000 - [pageID=11, frameID=4294967297, isMainFrame=1] DocumentLoader::startLoadingMainResource callback: Load canceled because of substitute data
+2026-12-12 14:21:57.492 Df Joy[22322:10e1a] [com.apple.WebKit:Process] WebContent[23155] 0x1100eb3a0 - GPUProcessConnection::didInitialize
+2026-12-12 14:21:57.492 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=23155] WebPageProxy::didStartProvisionalLoadForFrame: frameID=4294967297, isMainFrame=1
+2026-12-12 14:21:57.493 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1100c00c0 - [PID=23155] WebProcessProxy::didStartProvisionalLoadForMainFrame:
+2026-12-12 14:21:57.493 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::setDocumentLoader: Setting document loader to 4597772288 (was 4597780480)
+2026-12-12 14:21:57.494 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, isMainFrame=1] DocumentLoader::detachFromFrame
+2026-12-12 14:21:57.494 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, isMainFrame=1] DocumentLoader::stopLoading
+2026-12-12 14:21:57.494 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::transitionToCommitted: Clearing provisional document loader (m_provisionalDocumentLoader=4597772288)
+2026-12-12 14:21:57.494 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::setProvisionalDocumentLoader: Setting provisional document loader to 0 (was 4597772288)
+2026-12-12 14:21:57.495 E  Joy[22322:10e1a] [com.apple.WebKit:ResourceLoadStatistics] WebContent[23155] Unable to hide query parameters from script (missing data)
+2026-12-12 14:21:57.495 Df Joy[22322:10e1a] [com.apple.WebKit:ProcessSuspension] WebContent[23155]: [webPageID=11] WebPage::unfreezeLayerTree: Removing a reason to freeze layer tree (reason=128, new=1, old=1)
+2026-12-12 14:21:57.495 Df Joy[22322:10e1a] [com.apple.WebKit:ProcessSuspension] WebContent[23155]: [webPageID=11] WebPage::unfreezeLayerTree: Removing a reason to freeze layer tree (reason=128, new=1, old=1)
+2026-12-12 14:21:57.496 Df Joy[22322:10e1a] [com.apple.WebKit:ProcessSuspension] WebContent[23155]: [webPageID=11] WebPage::unfreezeLayerTree: Removing a reason to freeze layer tree (reason=32, new=1, old=1)
+2026-12-12 14:21:57.497 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=23155] WebPageProxy::didCommitLoadForFrame: frameID=4294967297, isMainFrame=1
+2026-12-12 14:21:57.562 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=25] ResourceLoader::willSendRequestInternal: calling completion handler
+2026-12-12 14:21:57.562 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=25 SubResourceLoader::willSendRequestInternal: resource load finished; calling completion handler
+2026-12-12 14:21:57.562 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: URL will be loaded as data
+2026-12-12 14:21:57.562 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=0, frameID=0, resourceID=0] WebResourceLoader::WebResourceLoader
+2026-12-12 14:21:57.566 Df Joy[22322:10e1a] [com.apple.WebKit:ProcessSuspension] WebContent[23155]: [webPageID=11] WebPage::unfreezeLayerTree: Removing a reason to freeze layer tree (reason=1, new=0, old=1)
+2026-12-12 14:21:57.567 Df Joy[22322:10e1a] [com.apple.WebKit:Layout] WebContent[23155]: [pageID=11, frameID=4294967297, isMainFrame=1] LocalFrameView::fireLayoutRelatedMilestonesIfNeeded: Firing first visually non-empty layout milestone on the main frame
+2026-12-12 14:21:57.567 Df Joy[22322:10e1a] [com.apple.WebKit:Layout] WebContent[23155]: [webFrameID=4294967297, webPageID=11] WebLocalFrameLoaderClient::dispatchDidReachLayoutMilestone: dispatching DidReachLayoutMilestone (milestones=DidFirstVisuallyNonEmptyLayout)
+2026-12-12 14:21:57.567 Df Joy[22322:10e1a] [com.apple.WebKit:Layout] WebContent[23155]: [webFrameID=4294967297, webPageID=11] WebLocalFrameLoaderClient::dispatchDidReachLayoutMilestone: dispatching DidFirstVisuallyNonEmptyLayoutForFrame
+2026-12-12 14:21:57.567 Df Joy[22322:10e1a] [com.apple.WebKit:Layout] WebContent[23155]: [webFrameID=4294967297, webPageID=11] WebLocalFrameLoaderClient::completePageTransitionIfNeeded: dispatching didCompletePageTransition
+2026-12-12 14:21:57.567 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=25 SubResourceLoader::didFinishLoading
+2026-12-12 14:21:57.571 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=28] ResourceLoader::willSendRequestInternal: calling completion handler
+2026-12-12 14:21:57.571 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=28 SubResourceLoader::willSendRequestInternal: resource load finished; calling completion handler
+2026-12-12 14:21:57.571 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: URL will be loaded as data
+2026-12-12 14:21:57.571 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=0, frameID=0, resourceID=0] WebResourceLoader::WebResourceLoader
+2026-12-12 14:21:57.580 Df Joy[22322:10e1a] [com.apple.WebKit:Layout] WebContent[23155]: [webFrameID=4294967297, webPageID=11] WebLocalFrameLoaderClient::dispatchDidReachLayoutMilestone: dispatching DidFirstLayoutForFrame
+2026-12-12 14:21:57.581 Df Joy[22322:10e1a] [com.apple.WebKit:Layout] WebContent[23155]: [webFrameID=4294967297, webPageID=11] WebLocalFrameLoaderClient::dispatchDidReachLayoutMilestone: dispatching DidReachLayoutMilestone (milestones=DidFirstLayout)
+2026-12-12 14:21:57.587 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=28 SubResourceLoader::didFinishLoading
+2026-12-12 14:21:57.597 Df Joy[22322:1068c] [com.apple.WebKit:RemoteLayerTree] RemoteLayerTreeDrawingAreaProxy(13) Unhiding layer tree
+2026-12-12 14:21:57.599 Df Joy[22322:1068c] [com.apple.WebKit:ViewState] 0x10302ac00 (pageProxyID=10) -[WKWebView _updateVisibleContentRects:] - scroll view state is non-stable, bailing (shouldDeferGeometryUpdates 0, dynamicViewportUpdateMode 0, resetViewStateAfterTransactionID 2, sizeChangedSinceLastVisibleContentRectUpdate 0, [_scrollView isZoomBouncing] 0, currentlyAdjustingScrollViewInsetsForKeyboard 0)
+2026-12-12 14:21:57.952 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=32] ResourceLoader::willSendRequestInternal: calling completion handler
+2026-12-12 14:21:57.952 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=32 SubResourceLoader::willSendRequestInternal: resource load finished; calling completion handler
+2026-12-12 14:21:57.952 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: URL will be scheduled with the NetworkProcess
+2026-12-12 14:21:57.952 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: Resource is being scheduled with the NetworkProcess (priority=1, existingNetworkResourceLoadIdentifierToResume=0)
+2026-12-12 14:21:57.952 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=32] WebResourceLoader::WebResourceLoader
+2026-12-12 14:21:57.952 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=33] ResourceLoader::willSendRequestInternal: calling completion handler
+2026-12-12 14:21:57.952 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=33 SubResourceLoader::willSendRequestInternal: resource load finished; calling completion handler
+2026-12-12 14:21:57.952 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: URL will be scheduled with the NetworkProcess
+2026-12-12 14:21:57.953 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: Resource is being scheduled with the NetworkProcess (priority=1, existingNetworkResourceLoadIdentifierToResume=0)
+2026-12-12 14:21:57.953 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=33] WebResourceLoader::WebResourceLoader
+2026-12-12 14:21:57.963 Df Joy[22322:10e1a] [com.apple.Accessibility:AXCommon] WebContent[23155] Read Per-App on Init: Smart invert = (null)
+2026-12-12 14:21:57.964 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=23155] WebPageProxy::didFinishDocumentLoadForFrame: frameID=4294967297, isMainFrame=1
+2026-12-12 14:21:57.987 Df Joy[22322:10e1a] [com.apple.WebKit:Layout] WebContent[23155]: [webFrameID=4294967297, webPageID=11] WebLocalFrameLoaderClient::dispatchDidReachLayoutMilestone: dispatching DidReachLayoutMilestone (milestones=DidFirstMeaningfulPaint)
+2026-12-12 14:21:58.004 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=32] WebResourceLoader::didReceiveResponse: (httpStatusCode=200)
+2026-12-12 14:21:58.004 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=32] WebResourceLoader::didReceiveData: Started receiving data
+2026-12-12 14:21:58.007 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=32] WebResourceLoader::didFinishResourceLoad: (length=2445)
+2026-12-12 14:21:58.007 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=32 SubResourceLoader::didFinishLoading
+2026-12-12 14:21:58.621 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=33] WebResourceLoader::didReceiveResponse: (httpStatusCode=400)
+2026-12-12 14:21:58.621 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=33] WebResourceLoader::didReceiveData: Started receiving data
+2026-12-12 14:21:58.621 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=33] WebResourceLoader::didFinishResourceLoad: (length=6278)
+2026-12-12 14:21:58.621 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=33 SubResourceLoader::didFinishLoading
+2026-12-12 14:21:58.675 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=245] ResourceLoader::willSendRequestInternal: calling completion handler
+2026-12-12 14:21:58.676 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=245 SubResourceLoader::willSendRequestInternal: resource load finished; calling completion handler
+2026-12-12 14:21:58.676 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: URL will be scheduled with the NetworkProcess
+2026-12-12 14:21:58.676 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: Resource is being scheduled with the NetworkProcess (priority=1, existingNetworkResourceLoadIdentifierToResume=0)
+2026-12-12 14:21:58.676 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=245] WebResourceLoader::WebResourceLoader
+2026-12-12 14:21:58.774 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=245] WebResourceLoader::didReceiveResponse: (httpStatusCode=400)
+2026-12-12 14:21:58.774 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=245] WebResourceLoader::didReceiveData: Started receiving data
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=4294967297, resourceID=245] WebResourceLoader::didFinishResourceLoad: (length=6278)
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=245 SubResourceLoader::didFinishLoading
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::setState: main frame load completed
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]: Memory usage info dump at MainFrameLoadCompleted:
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   page_count: 1
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   backforward_cache_page_count: 0
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   document_count: 1
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   javascript_gc_heap_capacity_mb: 7
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   javascript_gc_heap_extra_memory_size_mb: 5
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   internal_mb: 27
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   compressed_mb: 0
+2026-12-12 14:21:58.775 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   phys_footprint_mb: 30
+2026-12-12 14:21:58.775 Df Joy[22322:1068c] [com.apple.WebKit:Loading] 0x1038a6018 - [pageProxyID=10, webPageID=11, PID=23155] WebPageProxy::didFinishLoadForFrame: frameID=4294967297, isMainFrame=1
+2026-12-12 14:21:58.776 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   resident_size_mb: 182
+2026-12-12 14:21:58.777 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x11013c100 - NavigationState will release its process network assertion soon because the page load completed
+2026-12-12 14:21:58.777 Df Joy[22322:10e1a] [com.apple.WebKit:PerformanceLogging] WebContent[23155]:   virtual_size_mb: 419471
+2026-12-12 14:21:58.777 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: ProgressTracker::progressCompleted: frameID 4294967297, value 0.784236, tracked frames 1, originating frameID 4294967297, isMainLoad 1
+2026-12-12 14:21:58.778 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: ProgressTracker::finalProgressComplete: value 0.784236, tracked frames 0, originating frameID 4294967297, isMainLoad 1, isMainLoadProgressing 0
+2026-12-12 14:21:58.778 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11 frameID=4294967297 isMainFrame=1] FrameLoader::checkLoadCompleteForThisFrame: Finished frame load
+2026-12-12 14:21:58.819 F  Joy[22322:10e47] [com.apple.locationd.Legacy:Generic_deprecated] could not read user kCFPreferencesCurrentUser uid/gid
+2026-12-12 14:21:58.819 A  Joy[22322:10e47] (libsystem_trace.dylib) Activity for state dumps
+2026-12-12 14:21:58.820 Sd Joy[22322:0] (1DAE62E2-18EC-3FE2-8287-FB511DBB3E11) TCC Authorization Cache
+{
+    kTCCServiceAddressBook =     {
+        "<Credential (0x600002908380) | Requestor>" = "<Authorization Record (0x600003508840) | Service: kTCCServiceAddressBook, AuthRight: Unknown, Reason: None, Version: 2, >";
+    };
+    kTCCServicePhotos =     {
+        "<Credential (0x600002908380) | Requestor>" = "<Authorization Record (0x600003509080) | Service: kTCCServicePhotos, AuthRight: Unknown, Reason: None, Version: 2, >";
+    };
+    kTCCServicePhotosAdd =     {
+        "<Credential (0x600002908380) | Requestor>" = "<Authorization Record (0x6000035091e0) | Service: kTCCServicePhotosAdd, AuthRight: Unknown, Reason: None, Version: 1, >";
+    };
+}
+2026-12-12 14:21:58.829 E  Joy[22322:10e47] [com.apple.locationd.Core:Core] {"msg":"file does not exist... clearing", "file":/Library/Developer/CoreSimulator/Volumes/iOS_23C54/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.2.simruntime/Contents/Resources/RuntimeRoot/private/var/Managed Preferences/kCFPreferencesCurrentUser/com.apple.CoreMotion.plist, "error":Error Domain=NSCocoaErrorDomain Code=260 "The file “com.apple.CoreMotion.plist” couldn’t be opened because there is no such file." UserInfo={NSFilePath=/Library/Developer/CoreSimulator/Volumes/iOS_23C54/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.2.simruntime/Contents/Resources/RuntimeRoot/private/var/Managed Preferences/kCFPreferencesCurrentUser/com.apple.CoreMotion.plist, NSURL=file:///Library/Developer/CoreSimulator/Volumes/iOS_23C54/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS%2026.2.simruntime/Contents/Resources/RuntimeRoot/private/var/Managed%20Preferences/kCFPreferencesCurrentUser/com.apple.CoreMotion.plist, NSUnderlyingError=0x600000c53c90 {Error Domain=NSPOSIXErrorDomain Code=2 "No such file or directory"}}}
+2026-12-12 14:21:58.833 A  Joy[22322:10e47] (CoreFoundation) Loading Preferences From User Session CFPrefsD
+2026-12-12 14:21:58.841 A  Joy[22322:1068c] (CoreFoundation) Loading Preferences From User Session CFPrefsD
+2026-12-12 14:21:58.842 A  Joy[22322:1068c] (CoreFoundation) Loading Preferences From User Session CFPrefsD
+2026-12-12 14:21:58.846 Df Joy[22322:1068c] [com.apple.runningboard:process] Hit the server for a process handle 1f229a9400005732 that resolved to: [app<io.joymarketplace.joy((null))>:22322]
+2026-12-12 14:21:58.847 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec0f0 - [PID=23155, throttler=0x1100c0150] ProcessThrottler::Activity::Activity: Starting foreground activity / 'WebPageProxy::runJavaScriptInFrameInScriptWorld'
+2026-12-12 14:21:58.848 Sd Joy[22322:0] (79E72B83-2384-3A91-8EE7-4315E85E9A91) IOHIDManager State
+{
+    DispatchQueue = 0;
+    RunLoop = 1;
+    createOptions = 0;
+    isOpen = 0;
+    openOptions = 0;
+}
+2026-12-12 14:21:58.849 Df Joy[22322:10e1a] [com.apple.WebKit:Process] WebContent[23155] 0x105013a08 - [webPageID=11] WebPage::runJavaScriptInFrameInScriptWorld: frameID=0
+2026-12-12 14:21:58.850 Sd Joy[22322:0] (71A4AB2B-6C63-3811-A45D-80D677A41A21) UAUserActivity
+UAUserActivityManager supportsActivityContinuation=YES isEnabled=YES serverPid=0 PROJECT:UserActivity-551
+2026-12-12 14:21:58.850 Sd Joy[22322:0] (71A4AB2B-6C63-3811-A45D-80D677A41A21) UAUserActivity
+[C4DB8F58-E7FD-4F61-9578-F97F80E6CE75 userInfo.count=1 dirty 
+2026-12-12 14:21:58.850 Df Joy[22322:10e1a] [com.apple.WebKit:Process] WebContent[23155] 0x105013a08 - [webPageID=11] WebPage::runJavaScriptInFrameInScriptWorld: Request to run JavaScript succeeded
+2026-12-12 14:21:58.851 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec0f0 - [PID=23155, throttler=0x1100c0150] ProcessThrottler::Activity::invalidate: Ending foreground activity / 'WebPageProxy::runJavaScriptInFrameInScriptWorld'
+2026-12-12 14:21:59.259 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec0c0 - [PID=23155, throttler=0x1100c0150] ProcessThrottler::Activity::Activity: Starting foreground activity / 'WebPageProxy::runJavaScriptInFrameInScriptWorld'
+2026-12-12 14:21:59.259 Df Joy[22322:10e1a] [com.apple.WebKit:Process] WebContent[23155] 0x105013a08 - [webPageID=11] WebPage::runJavaScriptInFrameInScriptWorld: frameID=0
+2026-12-12 14:21:59.260 Df Joy[22322:10e1a] [com.apple.WebKit:Process] WebContent[23155] 0x105013a08 - [webPageID=11] WebPage::runJavaScriptInFrameInScriptWorld: Request to run JavaScript succeeded
+2026-12-12 14:21:59.261 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec0c0 - [PID=23155, throttler=0x1100c0150] ProcessThrottler::Activity::invalidate: Ending foreground activity / 'WebPageProxy::runJavaScriptInFrameInScriptWorld'
+2026-12-12 14:21:59.268 Df Joy[22322:10dcd] [com.apple.xpc:connection] [0x100a6cc40] activating connection: mach=true listener=false peer=false name=com.apple.nehelper
+2026-12-12 14:21:59.268 Df Joy[22322:10dcd] [com.apple.xpc:connection] [0x100a6cc40] failed to do a bootstrap look-up: xpc_error=[3: No such process]
+2026-12-12 14:21:59.268 Df Joy[22322:10dcd] [com.apple.xpc:connection] [0x100a6cc40] invalidated after a failed init
+2026-12-12 14:21:59.268 Df Joy[22322:10dce] [com.apple.networkextension:] nehelper connection for delegate class 10 received XPC_ERROR_CONNECTION_INVALID
+2026-12-12 14:21:59.268 E  Joy[22322:1068c] [com.apple.networkextension:] NEHotspotNetwork failed to communicate to helper server for Wi-Fi information request
+2026-12-12 14:21:59.268 E  Joy[22322:1068c] [com.apple.networkextension:] NEHotspotNetwork nehelper sent invalid result code [5] for Wi-Fi information request
+2026-12-12 14:21:59.278 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec120 - [PID=23155, throttler=0x1100c0150] ProcessThrottler::Activity::Activity: Starting foreground activity / 'WebPageProxy::runJavaScriptInFrameInScriptWorld'
+2026-12-12 14:21:59.279 Df Joy[22322:10e1a] [com.apple.WebKit:Process] WebContent[23155] 0x105013a08 - [webPageID=11] WebPage::runJavaScriptInFrameInScriptWorld: frameID=0
+2026-12-12 14:21:59.324 Df Joy[22322:10e1a] [com.apple.WebKit:Process] WebContent[23155] 0x105013a08 - [webPageID=11] WebPage::runJavaScriptInFrameInScriptWorld: Request to run JavaScript succeeded
+2026-12-12 14:21:59.324 Df Joy[22322:1068c] [com.apple.WebKit:ProcessSuspension] 0x1100ec120 - [PID=23155, throttler=0x1100c0150] ProcessThrottler::Activity::invalidate: Ending foreground activity / 'WebPageProxy::runJavaScriptInFrameInScriptWorld'
+2026-12-12 14:21:59.465 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=251] ResourceLoader::willSendRequestInternal: calling completion handler
+2026-12-12 14:21:59.465 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=251 SubResourceLoader::willSendRequestInternal: resource load finished; calling completion handler
+2026-12-12 14:21:59.465 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=11, frameID=11, resourceID=11] WebLoaderStrategy::scheduleLoad: URL will be loaded as data
+2026-12-12 14:21:59.465 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [webPageID=0, frameID=0, resourceID=0] WebResourceLoader::WebResourceLoader
+2026-12-12 14:21:59.465 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=11, frameID=4294967297, resourceID=251 SubResourceLoader::didFinishLoading
+2026-12-12 14:21:59.466 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=0 frameID=8589934593 isMainFrame=1] FrameLoader::setPolicyDocumentLoader: Setting policy document loader to 4597796864 (was 0)
+2026-12-12 14:21:59.466 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=0, frameID=8589934593, isMainFrame=1] DocumentLoader::attachToFrame
+2026-12-12 14:21:59.466 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=0 frameID=8589934593 isMainFrame=1] FrameLoader::setProvisionalDocumentLoader: Setting provisional document loader to 4597796864 (was 0)
+2026-12-12 14:21:59.466 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=0 frameID=8589934593 isMainFrame=1] FrameLoader::setDocumentLoader: Setting document loader to 4597796864 (was 0)
+2026-12-12 14:21:59.466 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=0 frameID=8589934593 isMainFrame=1] FrameLoader::transitionToCommitted: Clearing provisional document loader (m_provisionalDocumentLoader=4597796864)
+2026-12-12 14:21:59.466 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=0 frameID=8589934593 isMainFrame=1] FrameLoader::setProvisionalDocumentLoader: Setting provisional document loader to 0 (was 4597796864)
+2026-12-12 14:21:59.467 Df Joy[22322:10e1a] [com.apple.WebKit:Network] WebContent[23155]: [pageID=0, frameID=8589934593, isMainFrame=1] DocumentLoader::startLoadingMainResource: Returning empty document
+2026-12-12 14:21:59.467 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=0 frameID=8589934593 isMainFrame=1] FrameLoader::setPolicyDocumentLoader: Setting policy document loader to 0 (was 4597796864)
+2026-12-12 14:21:59.467 Df Joy[22322:10e1a] [com.apple.WebKit:ResourceLoading] WebContent[23155]: [pageID=0 frameID=8589934593 isMainFrame=1] FrameLoader::setState: main frame load completed
