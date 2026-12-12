@@ -10,7 +10,7 @@
   let last = null;       // the last screen drawn, to skip redraws that change nothing
   const queue = [];
   const drafts = {};      // what the user typed into the Joy settings form, kept across redraws
-  let handOpen = false;
+  let handOpen = null; // null until the owner opens or closes "Connect by hand"
 
   function transport(json) {
     if (window.PineAndroid) return window.PineAndroid.post(json);
@@ -29,6 +29,8 @@
   function thinking(you) {
     const chat = root.querySelector('.p-chat');
     if (!chat) return;
+    // A JoyCreate pairing code holds a key: never put it on screen.
+    if (you && you.indexOf('joy://pair') >= 0) you = '📷 Scanned the code from JoyCreate';
     if (you) { const d = document.createElement('div'); d.className = 'p-msg you'; d.textContent = you; chat.appendChild(d); }
     const t = document.createElement('div'); t.className = 'p-msg joy p-dots'; t.textContent = 'Thinking…'; chat.appendChild(t);
     chat.scrollTop = chat.scrollHeight;
@@ -316,7 +318,7 @@
       const chat = root.querySelector('.p-chat'); if (chat) chat.scrollTop = reading ? chatTop : chat.scrollHeight;
       for (const id in drafts) { const el = root.querySelector('#' + id); if (el) el.value = drafts[id]; else delete drafts[id]; }
       // "Connect by hand" in Settings stays open across redraws once opened.
-      if (handOpen) { const h = root.querySelector('.pm-hand'); if (h) h.open = true; }
+      if (handOpen !== null) { const h = root.querySelector('.pm-hand'); if (h) h.open = handOpen; }
       if (kept && kept.id && kept.id !== 'joy-input') { const el = root.querySelector('#' + kept.id); if (el) { el.focus(); try { el.setSelectionRange(kept.start, kept.end); } catch (_) {} } }
       clock(); showDial(); arrange(); drawer();
       if (window.pineSpace) try { pineSpace.joyFace(root); } catch (_) {}
@@ -624,7 +626,8 @@
     if (e.target.classList.contains('pm-dtext')) drafts[e.target.id] = e.target.value;
   });
 
-  root.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('pm-hand')) handOpen = e.target.open; }, true);
+  // Only the owner's own tap counts (a redraw can fire toggle too).
+  root.addEventListener('click', e => { const s = e.target.closest && e.target.closest('.pm-hand > summary'); if (s) handOpen = !s.parentElement.open; }, true);
 
   root.addEventListener('change', e => {
     if (e.target.id === 'joy-model') drafts['joy-model'] = e.target.value;

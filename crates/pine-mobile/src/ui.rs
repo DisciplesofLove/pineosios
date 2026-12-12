@@ -1303,9 +1303,12 @@ impl MobileShell {
         }
         // JoyCreate's "Connect your phone" QR code: pair with that PC or cloud in one step.
         // The code holds a key, so it is never shown or kept in the chat.
-        if let Some(pair) = joy::Pair::find(&text) {
+        if text.contains("joy://pair") {
             self.chat_mut().push(Line::You("📷 Scanned the code from JoyCreate".into()));
-            let said = match rt.joy_pair(&pair) { Ok(s) => s, Err(e) => e };
+            let said = match joy::Pair::find(&text) {
+                Some(pair) => match rt.joy_pair(&pair) { Ok(s) => s, Err(e) => e },
+                None => "That code from JoyCreate is incomplete. Make a new one in JoyCreate (Connect your phone) and scan it again.".into(),
+            };
             self.joy_note = Some(said.clone());
             self.chat_mut().push(Line::Joy(said));
             return;
@@ -2007,6 +2010,7 @@ impl MobileShell {
                 });
             }
             UiAction::JoyForget { kind } => {
+                let g = crate::joy_lock();
                 let mut cfg = joy::JoyConfig::load();
                 let gone: Vec<joy::Place> = cfg.places.iter().filter(|p| p.kind == kind).cloned().collect();
                 cfg.places.retain(|p| p.kind != kind);
@@ -2015,18 +2019,26 @@ impl MobileShell {
                     let _ = cfg.save();
                     "Forgotten.".into()
                 } else if cfg.places.is_empty() {
+                    drop(g);
                     rt.joy_off();
                     self.chat_close();
                     "Forgotten. Joy is back on the offline assistant.".into()
                 } else {
-                    // Move to what is left.
-                    let (url, key) = cfg.candidates().into_iter().next().unwrap_or_default();
+                    // Move to what is left: the first that answers, with what its key may use.
+                    let cands = cfg.candidates();
+                    let reached = cands.iter().find_map(|(u, k)| joy::check(u, k).ok().map(|m| (u.clone(), k.clone(), m)));
+                    let (url, key, models) = match reached {
+                        Some(r) => r,
+                        None => { let (u, k) = cands.into_iter().next().unwrap_or_default(); (u, k, Vec::new()) }
+                    };
+                    if !models.contains(&cfg.model) { cfg.model = "joy-ai".into() }
                     cfg.url = url;
                     cfg.key = key;
+                    cfg.models = models;
                     let _ = cfg.save();
                     rt.restart_agent(&cfg);
-                    rt.joy_follow();
-                    format!("Forgotten. Joy uses {} now.", cfg.places[0].label())
+                    let label = cfg.current_place().map(|p| p.label()).unwrap_or_else(|| cfg.places[0].label());
+                    format!("Forgotten. Joy uses {label} now.")
                 });
             }
             UiAction::JoyOff => {

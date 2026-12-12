@@ -58,6 +58,10 @@ fn scan_pc_then_cloud_then_forget() {
     assert!(html.contains("couldn") && html.contains("reach your PC"), "{html}");
     assert!(!pine_mobile::joy::JoyConfig::load().connected());
 
+    // An incomplete code never lands in the chat with its key.
+    let html = act(json!({ "type": "ask", "text": "joy://pair?k=jc_secret" }));
+    assert!(html.contains("incomplete") && !html.contains("jc_secret"), "{html}");
+
     // The PC: its home address is dead here, so its second (from anywhere) one is used.
     let pc = fake_gateway(vec![]);
     let code = format!("joy://pair?v=1&w=pc&n={}&k=jc_test&h={}&h={}", enc("Desk PC"), enc("http://127.0.0.1:9/v1"), enc(&format!("http://{pc}/v1")));
@@ -83,6 +87,12 @@ fn scan_pc_then_cloud_then_forget() {
     let html = act(json!({ "type": "open", "app": "settings" }));
     assert!(html.contains("Connected to Your PC · Desk PC") && html.contains("In use") && html.contains("data-kind=\"cloud\""), "{html}");
     assert!(!html.contains("jc_test"), "the key is never put on screen");
+
+    // A key typed by hand for the paired PC replaces that place's key.
+    act(json!({ "type": "joy_connect", "url": format!("http://{pc}/v1"), "key": "jc_test" }));
+    let c = pine_mobile::joy::JoyConfig::load();
+    assert_eq!(c.places.len(), 2, "by hand to a paired address keeps the pairings");
+    assert!(c.places.iter().all(|p| p.key == "jc_test"));
 
     // Forget the PC: Joy moves to the cloud.
     let html = act(json!({ "type": "joy_forget", "kind": "pc" }));

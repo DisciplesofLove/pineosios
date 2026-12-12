@@ -60,6 +60,12 @@ pub struct Runtime {
 
 static RT: OnceLock<Runtime> = OnceLock::new();
 
+/// Held while joy.json is changed and the agent restarted, so a background
+/// follow (joy_follow) can't undo a Turn off, Forget or pairing made meanwhile.
+static JOY_SAVE: Mutex<()> = Mutex::new(());
+
+pub(crate) fn joy_lock() -> std::sync::MutexGuard<'static, ()> { JOY_SAVE.lock().unwrap_or_else(|e| e.into_inner()) }
+
 /// Start PineOS inside the app, or hand an already running one a new
 /// platform bridge. `runtime_dir` is a writable app directory for the bus
 /// socket and state. `platform = None` uses simulated hardware (previews).
@@ -122,13 +128,19 @@ impl Runtime {
         let old = joy::JoyConfig::load();
         let url = joy::normalize(url);
         if url.is_empty() { return Err("Enter your PC's address, or tap Find my PC.".into()) }
-        let key = if key.trim().is_empty() { old.key.clone() } else { key.trim().to_string() };
+        let typed = key.trim().to_string();
+        let key = if typed.is_empty() { old.key.clone() } else { typed.clone() };
         let models = joy::check(&url, &key)?;
         let wanted = model.map(String::from).unwrap_or(old.model.clone());
         let model = if models.contains(&wanted) { wanted } else { "joy-ai".into() };
         // Typing an address by hand picks it: pairings stay only when it is one of theirs.
-        let places = if old.candidates().iter().any(|(u, _)| *u == url) { old.places.clone() } else { Vec::new() };
+        let mut places = if old.candidates().iter().any(|(u, _)| *u == url) { old.places.clone() } else { Vec::new() };
+        // A key typed for one of the paired addresses replaces that place's key.
+        if !typed.is_empty() {
+            for p in places.iter_mut().filter(|p| p.urls.contains(&url)) { p.key = typed.clone() }
+        }
         let cfg = joy::JoyConfig { url, key, model, models, places };
+        let _g = joy_lock();
         cfg.save()?;
         self.restart_agent(&cfg);
         Ok(cfg)
@@ -155,6 +167,7 @@ impl Runtime {
                 format!("The phone couldn't reach your PC. Put the phone on the same Wi-Fi as the PC, or turn on \"from anywhere\" in JoyCreate, then scan a new code. ({why})")
             });
         };
+        let g = joy_lock();
         let mut cfg = joy::JoyConfig::load();
         // A key typed in by hand before pairing stays usable as a place too.
         if cfg.places.is_empty() && cfg.connected() && !cfg.key.is_empty() && !place.urls.contains(&cfg.url) {
@@ -168,6 +181,7 @@ impl Runtime {
         cfg.models = models;
         cfg.save()?;
         self.restart_agent(&cfg);
+        drop(g);
         let here = place.label();
         let mut said = match place.kind.as_str() {
             "cloud" => format!("Connected to {here}. Joy works from anywhere through it."),
@@ -190,16 +204,20 @@ impl Runtime {
     /// then the PC from anywhere, then the cloud. Called now and then from
     /// a background thread; switches only when the best one changed.
     pub fn joy_follow(&self) {
-        let cfg = joy::JoyConfig::load();
-        if cfg.places.is_empty() || !cfg.connected() { return }
-        for (url, key) in cfg.candidates() {
-            if url == cfg.url && key == cfg.key {
+        let before = joy::JoyConfig::load();
+        if before.places.is_empty() || !before.connected() { return }
+        for (url, key) in before.candidates() {
+            if url == before.url && key == before.key {
                 // Still on the best one that answers.
                 if joy::check(&url, &key).is_ok() { return }
                 continue;
             }
             if let Ok(models) = joy::check(&url, &key) {
+                // Checked without the lock; only switch if nothing changed meanwhile
+                // (Turn off, Forget, a new pairing or a by-hand connect).
+                let _g = joy_lock();
                 let mut cfg = joy::JoyConfig::load();
+                if cfg != before { return }
                 cfg.url = url;
                 cfg.key = key;
                 if !models.contains(&cfg.model) { cfg.model = "joy-ai".into() }
@@ -212,6 +230,7 @@ impl Runtime {
 
     /// Back to the offline assistant. The saved key is forgotten.
     pub fn joy_off(&self) {
+        let _g = joy_lock();
         let cfg = joy::JoyConfig::default();
         let _ = cfg.save();
         self.restart_agent(&cfg);
