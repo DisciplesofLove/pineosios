@@ -64,7 +64,18 @@ static RT: OnceLock<Runtime> = OnceLock::new();
 /// follow (joy_follow) can't undo a Turn off, Forget or pairing made meanwhile.
 static JOY_SAVE: Mutex<()> = Mutex::new(());
 
-pub(crate) fn joy_lock() -> std::sync::MutexGuard<'static, ()> { JOY_SAVE.lock().unwrap_or_else(|e| e.into_inner()) }
+/// Goes up on every change made under [`joy_lock`], so a follow that started
+/// before any change (even one that later changed back) never commits.
+static JOY_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn joy_lock() -> std::sync::MutexGuard<'static, ()> {
+    let g = JOY_SAVE.lock().unwrap_or_else(|e| e.into_inner());
+    JOY_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    g
+}
+
+/// How many times the Joy connection was changed (pairing, Forget, Turn off, by hand, a follow).
+pub fn joy_revision() -> u64 { JOY_REV.load(std::sync::atomic::Ordering::SeqCst) }
 
 /// Start PineOS inside the app, or hand an already running one a new
 /// platform bridge. `runtime_dir` is a writable app directory for the bus
@@ -204,8 +215,11 @@ impl Runtime {
     /// then the PC from anywhere, then the cloud. Called now and then from
     /// a background thread; switches only when the best one changed.
     pub fn joy_follow(&self) {
+        let rev = joy_revision();
         let before = joy::JoyConfig::load();
         if before.places.is_empty() || !before.connected() { return }
+        // Under the lock: nothing else changed since this follow began (the lock itself counts one).
+        let unchanged = |cfg: &joy::JoyConfig| joy_revision() == rev + 1 && *cfg == before;
         for (url, key) in before.candidates() {
             if url == before.url && key == before.key {
                 // Still on the best one that answers. Keep what its key may use up to
@@ -214,7 +228,7 @@ impl Runtime {
                     if models != before.models {
                         let _g = joy_lock();
                         let mut cfg = joy::JoyConfig::load();
-                        if cfg != before { return }
+                        if !unchanged(&cfg) { return }
                         let fix = !models.contains(&cfg.model);
                         if fix { cfg.model = "joy-ai".into() }
                         cfg.models = models;
@@ -229,7 +243,7 @@ impl Runtime {
                 // (Turn off, Forget, a new pairing or a by-hand connect).
                 let _g = joy_lock();
                 let mut cfg = joy::JoyConfig::load();
-                if cfg != before { return }
+                if !unchanged(&cfg) { return }
                 cfg.url = url;
                 cfg.key = key;
                 if !models.contains(&cfg.model) { cfg.model = "joy-ai".into() }

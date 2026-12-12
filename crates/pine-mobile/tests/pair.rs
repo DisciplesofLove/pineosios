@@ -80,6 +80,11 @@ fn scan_pc_then_cloud_then_forget() {
     assert_eq!(c.places.len(), 2);
     assert_eq!(c.url, format!("http://{cloud}/v1"));
 
+    // Every connection change counts, so a follow that began earlier can't commit.
+    let r = pine_mobile::joy_revision();
+    act(json!({ "type": "ask", "text": format!("joy://pair?w=cloud&k=jc_test&h={}", enc(&format!("http://{cloud}/v1"))) }));
+    assert!(pine_mobile::joy_revision() > r, "a pairing bumps the revision even when nothing ends up different");
+
     // The PC answers, so Joy goes back to it by herself.
     rt.joy_follow();
     assert_eq!(pine_mobile::joy::JoyConfig::load().url, format!("http://{pc}/v1"));
