@@ -146,6 +146,9 @@ const PM_CSS: &str = "\
 .pm-btns button,.pm-pc{padding:10px 14px;border-radius:10px;font:600 14px var(--j-font)}\
 .pm-btns button:not(.primary),.pm-pc{background:rgba(255,255,255,.08);color:var(--j-ink);border:1px solid rgba(255,255,255,.12)}\
 .pm-pc{text-align:left}\
+.pm-place{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.08)}.pm-place span{flex:1;font-weight:600}.pm-place small{opacity:.7;font-size:12px}\
+.pm-place button{padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.08);color:var(--j-ink);border:1px solid rgba(255,255,255,.12)}\
+.pm-hand summary{padding:10px 4px;opacity:.8;cursor:pointer}.pm-pair .pm-btns button{flex:1}\
 .pm-note{margin:0;color:var(--j-ink);font:400 13px/1.4 var(--j-font)}\
 .pm-form small{color:var(--j-ink-3);font:400 12px/1.45 var(--j-font)}\
 .pm-hint{margin:0;color:var(--j-ink-3);font:400 13px/1.45 var(--j-font)}\
@@ -202,6 +205,10 @@ pub enum UiAction {
     /// Look for JoyCreate on this network.
     JoyFind,
     JoyOff,
+    /// Open the camera for JoyCreate's "Connect your phone" QR code.
+    JoyScan,
+    /// Forget one paired place (`pc` or `cloud`).
+    JoyForget { kind: String },
     /// My plan: start Joy Wireless service on a plan.
     Activate { plan: String },
     /// My plan: apply the carrier's mobile data and VoLTE settings.
@@ -1294,6 +1301,15 @@ impl MobileShell {
         if matches!(text.to_lowercase().trim_end_matches(['.', '!']), "new chat" | "clear chat" | "clear the chat" | "start over" | "start a new chat") {
             return self.act(rt, UiAction::ChatNew);
         }
+        // JoyCreate's "Connect your phone" QR code: pair with that PC or cloud in one step.
+        // The code holds a key, so it is never shown or kept in the chat.
+        if let Some(pair) = joy::Pair::find(&text) {
+            self.chat_mut().push(Line::You("📷 Scanned the code from JoyCreate".into()));
+            let said = match rt.joy_pair(&pair) { Ok(s) => s, Err(e) => e };
+            self.joy_note = Some(said.clone());
+            self.chat_mut().push(Line::Joy(said));
+            return;
+        }
         self.chat_mut().push(Line::You(text.clone()));
         // Joy Space by voice or typing: go to a screen, move an app, make a screen, a world, an avatar.
         if let Some(cmd) = crate::spacetalk::parse(&text) {
@@ -1306,7 +1322,7 @@ impl MobileShell {
             }
         }
         // "Scan a code": the camera reads a JoyCreate QR (connect, join a team, join a meeting).
-        if on_ios() && matches!(text.trim().trim_end_matches(['.', '!']).to_lowercase().as_str(), "scan" | "scan a code" | "scan code" | "scan qr" | "scan a qr code" | "scan qr code" | "scan the code" | "open the scanner" | "open scanner") {
+        if matches!(text.trim().trim_end_matches(['.', '!']).to_lowercase().as_str(), "scan" | "scan a code" | "scan code" | "scan qr" | "scan a qr code" | "scan qr code" | "scan the code" | "open the scanner" | "open scanner") {
             let said = match pine_hal::host::installed().map(|p| p.call("scan.open", json!({}))) {
                 Some(Ok(_)) => "Point the camera at the code in JoyCreate.".to_string(),
                 Some(Err(e)) => e,
@@ -1983,6 +1999,36 @@ impl MobileShell {
                     n => format!("Found {n} PCs running JoyCreate. Pick one."),
                 });
             }
+            UiAction::JoyScan => {
+                self.joy_note = Some(match pine_hal::host::installed().map(|p| p.call("scan.open", json!({ "for": "pair" }))) {
+                    Some(Ok(_)) => "Point the camera at the QR code in JoyCreate (Connect your phone).".into(),
+                    Some(Err(e)) => e,
+                    None => "Scanning works on the phone.".into(),
+                });
+            }
+            UiAction::JoyForget { kind } => {
+                let mut cfg = joy::JoyConfig::load();
+                let gone: Vec<joy::Place> = cfg.places.iter().filter(|p| p.kind == kind).cloned().collect();
+                cfg.places.retain(|p| p.kind != kind);
+                let was_used = gone.iter().any(|p| p.urls.contains(&cfg.url));
+                self.joy_note = Some(if !was_used {
+                    let _ = cfg.save();
+                    "Forgotten.".into()
+                } else if cfg.places.is_empty() {
+                    rt.joy_off();
+                    self.chat_close();
+                    "Forgotten. Joy is back on the offline assistant.".into()
+                } else {
+                    // Move to what is left.
+                    let (url, key) = cfg.candidates().into_iter().next().unwrap_or_default();
+                    cfg.url = url;
+                    cfg.key = key;
+                    let _ = cfg.save();
+                    rt.restart_agent(&cfg);
+                    rt.joy_follow();
+                    format!("Forgotten. Joy uses {} now.", cfg.places[0].label())
+                });
+            }
             UiAction::JoyOff => {
                 rt.joy_off();
                 self.joy_found.clear();
@@ -2173,10 +2219,16 @@ impl MobileShell {
             if on { "Change in Android settings" } else { "Turn on" })
     }
 
-    /// "Joy · World AI" in Settings: where JoyCreate is, the key, who answers.
+    /// "Joy · World AI" in Settings: pairing by QR code first (PC, cloud or
+    /// both), then the old by-hand form (address, key, who answers).
     fn joy_panel(&self) -> String {
         let cfg = joy::JoyConfig::load();
-        let status = if cfg.connected() { format!("Connected · {}", joy::model_label(&cfg.model)) } else { "Offline assistant".into() };
+        let using = cfg.current_place().map(|p| p.label());
+        let status = match (&using, cfg.connected()) {
+            (Some(p), _) => format!("Connected to {p} · {}", joy::model_label(&cfg.model)),
+            (None, true) => format!("Connected · {}", joy::model_label(&cfg.model)),
+            _ => "Offline assistant".into(),
+        };
         let url = match (self.joy_found.as_slice(), cfg.connected()) {
             ([one], _) => one.clone(),
             _ => cfg.url.clone(),
@@ -2184,10 +2236,29 @@ impl MobileShell {
         let mut h = format!(
             "<h4>Joy · World AI</h4>\
              <div class=\"p-row p-glass\"><b>Joy</b><span id=\"pm-status\">{}</span></div>\
-             <div class=\"pm-form p-glass\">\
+             <div class=\"pm-form p-glass pm-pair\"><b>Sync with JoyCreate</b>\
+             <p class=\"pm-hint\">In JoyCreate on your PC or your cloud workspace, open <b>Connect your phone</b>. Then tap Scan and point the camera at the code. \
+             That's all: Joy, Messages, contacts and calendar sync with it. Scan both to use your PC at home and the cloud everywhere else.</p>",
+            esc(&status));
+        for p in &cfg.places {
+            let on = p.urls.contains(&cfg.url);
+            h.push_str(&format!(
+                "<div class=\"pm-place\"><span>{} {}</span><small>{}</small><button class=\"pm-forget\" data-kind=\"{}\">Forget</button></div>",
+                if p.kind == "cloud" { "☁️" } else { "💻" }, esc(&p.label()),
+                if on { "In use" } else if p.kind == "cloud" { "Ready when your PC is out of reach" } else { "Ready" },
+                esc(&p.kind)));
+        }
+        if let Some(n) = &self.joy_note { h.push_str(&format!("<p class=\"pm-note\">{}</p>", esc(n))) }
+        h.push_str(&format!("<div class=\"pm-btns\"><button class=\"primary pm-scan\">📷 {}</button></div></div>",
+            if cfg.places.is_empty() { "Scan the code" } else { "Scan another code" }));
+
+        // By hand: the address and key typed in (and who answers).
+        let open = (cfg.connected() && cfg.places.is_empty()) || !self.joy_found.is_empty();
+        h.push_str(&format!(
+            "<details class=\"pm-hand\"{}><summary>Connect by hand</summary><div class=\"pm-form p-glass\">\
              <label>JoyCreate on your PC<input id=\"joy-url\" inputmode=\"url\" autocapitalize=\"off\" autocorrect=\"off\" spellcheck=\"false\" placeholder=\"192.168.1.20 or your tunnel link\" value=\"{}\"></label>\
              <label>Gateway key<input id=\"joy-key\" type=\"password\" autocomplete=\"off\" placeholder=\"{}\"></label>",
-            esc(&status), esc(&url), if cfg.key.is_empty() { "Paste the key from JoyCreate" } else { "Saved. Paste a new key to change it" });
+            if open { " open" } else { "" }, esc(&url), if cfg.key.is_empty() { "Paste the key from JoyCreate" } else { "Saved. Paste a new key to change it" }));
         if cfg.connected() && !cfg.models.is_empty() {
             h.push_str("<label>Who answers<select id=\"joy-model\">");
             for m in &cfg.models {
@@ -2202,13 +2273,12 @@ impl MobileShell {
         if self.joy_found.len() > 1 {
             for f in &self.joy_found { h.push_str(&format!("<button class=\"pm-pc\" data-url=\"{0}\">{0}</button>", esc(f))) }
         }
-        if let Some(n) = &self.joy_note { h.push_str(&format!("<p class=\"pm-note\">{}</p>", esc(n))) }
         h.push_str("<div class=\"pm-btns\"><button class=\"pm-find\">Find my PC</button>");
         if cfg.connected() { h.push_str("<button class=\"pm-off\">Turn off</button>") }
         h.push_str(&format!("<button class=\"primary pm-connect\">{}</button></div>", if cfg.connected() { "Update" } else { "Connect" }));
         h.push_str("<small>In JoyCreate on your PC: turn on API Gateway and make a key. At home, open the gateway to the local network and tap Find my PC. \
-                    Anywhere, on Wi-Fi or cell data: tap JoyCreate Cloud, then add the key. \
-                    Your PC does the thinking: chats go from this phone to your PC only, and your PC is what takes part in World AI.</small></div>");
+                    Anywhere, on Wi-Fi or cell data: type your tunnel link, then add the key. \
+                    Your PC does the thinking: chats go from this phone to your PC only, and your PC is what takes part in World AI.</small></div></details>");
         h
     }
 }

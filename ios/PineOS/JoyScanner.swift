@@ -1,5 +1,6 @@
 import UIKit
 import VisionKit
+import AVFoundation
 
 /// Scan to connect: JoyCreate on the PC shows a QR code for connecting the
 /// phone, joining a team space or joining a meeting. The iPhone's own Camera
@@ -17,6 +18,15 @@ final class JoyScanner: NSObject, DataScannerViewControllerDelegate {
     }
 
     private func present() {
+        // First time: ask for the camera here, so the scanner can open right after.
+        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .video) { ok in
+                Task { @MainActor in
+                    if ok { JoyScanner.shared.present() } else { JoyOutside.say("Joy needs the camera to read the code. You can allow it in Settings > Joy > Camera.") }
+                }
+            }
+            return
+        }
         guard DataScannerViewController.isSupported, DataScannerViewController.isAvailable,
               let top = IOSPlatform.topController() else {
             // No camera permission yet (or no camera): the Camera app reads the same codes.

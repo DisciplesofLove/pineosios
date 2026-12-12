@@ -10,6 +10,7 @@
   let last = null;       // the last screen drawn, to skip redraws that change nothing
   const queue = [];
   const drafts = {};      // what the user typed into the Joy settings form, kept across redraws
+  let handOpen = false;
 
   function transport(json) {
     if (window.PineAndroid) return window.PineAndroid.post(json);
@@ -314,6 +315,8 @@
       if (again && shared !== null) { again.value = shared; shared = null; again.focus(); const at = sharedEnd ? again.value.length : 0; sharedEnd = false; try { again.setSelectionRange(at, at); } catch (_) {} }
       const chat = root.querySelector('.p-chat'); if (chat) chat.scrollTop = reading ? chatTop : chat.scrollHeight;
       for (const id in drafts) { const el = root.querySelector('#' + id); if (el) el.value = drafts[id]; else delete drafts[id]; }
+      // "Connect by hand" in Settings stays open across redraws once opened.
+      if (handOpen) { const h = root.querySelector('.pm-hand'); if (h) h.open = true; }
       if (kept && kept.id && kept.id !== 'joy-input') { const el = root.querySelector('#' + kept.id); if (el) { el.focus(); try { el.setSelectionRange(kept.start, kept.end); } catch (_) {} } }
       clock(); showDial(); arrange(); drawer();
       if (window.pineSpace) try { pineSpace.joyFace(root); } catch (_) {}
@@ -595,6 +598,8 @@
       return send({ type: 'confirm', yes });
     }
     if (b.closest('.p-compose')) return ask();
+    if (b.matches('.pm-scan')) return send({ type: 'joy_scan' });
+    if (b.matches('.pm-forget')) return send({ type: 'joy_forget', kind: b.dataset.kind });
     if (b.matches('.pm-pc')) { drafts['joy-url'] = b.dataset.url; root.querySelector('#joy-url').value = b.dataset.url; return; }
     if (b.matches('.pm-find, .pm-connect, .pm-off')) {
       const form = b.closest('.pm-form'), val = id => { const el = root.querySelector('#' + id); return el ? el.value : ''; };
@@ -618,6 +623,8 @@
     if (e.target.id === 'pm-gname') drafts['pm-gname'] = e.target.value;
     if (e.target.classList.contains('pm-dtext')) drafts[e.target.id] = e.target.value;
   });
+
+  root.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('pm-hand')) handOpen = e.target.open; }, true);
 
   root.addEventListener('change', e => {
     if (e.target.id === 'joy-model') drafts['joy-model'] = e.target.value;

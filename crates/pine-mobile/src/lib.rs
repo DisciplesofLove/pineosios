@@ -80,6 +80,12 @@ pub fn start(platform: Option<Arc<dyn Platform>>, runtime_dir: Option<PathBuf>) 
             let rt = loop { match RT.get() { Some(rt) => break rt, None => std::thread::sleep(std::time::Duration::from_millis(200)) } };
             match rt.call(service, method, params) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
         });
+        #[cfg(feature = "remote")]
+        std::thread::spawn(|| loop {
+            // Off home Wi-Fi, back on it, PC asleep: follow to the place that answers.
+            std::thread::sleep(std::time::Duration::from_secs(90));
+            if let Some(rt) = RT.get() { rt.joy_follow() }
+        });
         Runtime { sys: Mutex::new(System::new()), ui: Mutex::new(ui::MobileShell::default()) }
     })
 }
@@ -118,12 +124,90 @@ impl Runtime {
         if url.is_empty() { return Err("Enter your PC's address, or tap Find my PC.".into()) }
         let key = if key.trim().is_empty() { old.key.clone() } else { key.trim().to_string() };
         let models = joy::check(&url, &key)?;
-        let wanted = model.map(String::from).unwrap_or(old.model);
+        let wanted = model.map(String::from).unwrap_or(old.model.clone());
         let model = if models.contains(&wanted) { wanted } else { "joy-ai".into() };
-        let cfg = joy::JoyConfig { url, key, model, models };
+        // Typing an address by hand picks it: pairings stay only when it is one of theirs.
+        let places = if old.candidates().iter().any(|(u, _)| *u == url) { old.places.clone() } else { Vec::new() };
+        let cfg = joy::JoyConfig { url, key, model, models, places };
         cfg.save()?;
         self.restart_agent(&cfg);
         Ok(cfg)
+    }
+
+    /// Pair with JoyCreate from its "Connect your phone" QR code: reach it,
+    /// keep it as a place (a PC, a cloud workspace, or both after two
+    /// scans), connect Joy to it and link Messages to the same address so
+    /// chats and notes sync too. Returns what to tell the owner.
+    pub fn joy_pair(&self, pair: &joy::Pair) -> Result<String> {
+        let place = &pair.place;
+        let mut reached = None;
+        let mut why = String::new();
+        for u in &place.urls {
+            match joy::check(u, &place.key) {
+                Ok(models) => { reached = Some((u.clone(), models)); break }
+                Err(e) => if why.is_empty() { why = e },
+            }
+        }
+        let Some((url, models)) = reached else {
+            return Err(if place.kind == "cloud" {
+                format!("The phone couldn't reach your cloud workspace. Check the phone is online, then scan a new code. ({why})")
+            } else {
+                format!("The phone couldn't reach your PC. Put the phone on the same Wi-Fi as the PC, or turn on \"from anywhere\" in JoyCreate, then scan a new code. ({why})")
+            });
+        };
+        let mut cfg = joy::JoyConfig::load();
+        // A key typed in by hand before pairing stays usable as a place too.
+        if cfg.places.is_empty() && cfg.connected() && !cfg.key.is_empty() && !place.urls.contains(&cfg.url) {
+            cfg.places.push(joy::Place { kind: "pc".into(), name: String::new(), urls: vec![cfg.url.clone()], key: cfg.key.clone() });
+        }
+        cfg.remember(place.clone());
+        let wanted = if cfg.model.is_empty() { "joy-ai".to_string() } else { cfg.model.clone() };
+        cfg.model = if models.contains(&wanted) { wanted } else { "joy-ai".into() };
+        cfg.url = url;
+        cfg.key = place.key.clone();
+        cfg.models = models;
+        cfg.save()?;
+        self.restart_agent(&cfg);
+        let here = place.label();
+        let mut said = match place.kind.as_str() {
+            "cloud" => format!("Connected to {here}. Joy works from anywhere through it."),
+            _ if place.urls.len() > 1 => format!("Connected to {here}. Joy uses it on your Wi-Fi and from anywhere."),
+            _ => format!("Connected to {here} on your Wi-Fi."),
+        };
+        if cfg.places.len() > 1 { said.push_str(" Your PC and the cloud are both paired: Joy uses your PC when she can reach it, and the cloud when she can't.") }
+        if let Some(link) = &pair.link {
+            said.push(' ');
+            said.push_str(&match self.call("messages", "link", serde_json::json!({ "link": link })) {
+                Response::Ok { result } if result["same"] == true => "Messages already syncs with it.".to_string(),
+                Response::Ok { .. } => "Messages is linking now, so your chats and notes sync with it (up to a minute).".to_string(),
+                Response::Error { message } => format!("Messages didn't link: {message}"),
+            });
+        }
+        Ok(said)
+    }
+
+    /// Joy on the best paired place that answers: the PC on home Wi-Fi,
+    /// then the PC from anywhere, then the cloud. Called now and then from
+    /// a background thread; switches only when the best one changed.
+    pub fn joy_follow(&self) {
+        let cfg = joy::JoyConfig::load();
+        if cfg.places.is_empty() || !cfg.connected() { return }
+        for (url, key) in cfg.candidates() {
+            if url == cfg.url && key == cfg.key {
+                // Still on the best one that answers.
+                if joy::check(&url, &key).is_ok() { return }
+                continue;
+            }
+            if let Ok(models) = joy::check(&url, &key) {
+                let mut cfg = joy::JoyConfig::load();
+                cfg.url = url;
+                cfg.key = key;
+                if !models.contains(&cfg.model) { cfg.model = "joy-ai".into() }
+                cfg.models = models;
+                if cfg.save().is_ok() { self.restart_agent(&cfg) }
+                return;
+            }
+        }
     }
 
     /// Back to the offline assistant. The saved key is forgotten.
