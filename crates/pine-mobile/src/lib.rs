@@ -208,8 +208,20 @@ impl Runtime {
         if before.places.is_empty() || !before.connected() { return }
         for (url, key) in before.candidates() {
             if url == before.url && key == before.key {
-                // Still on the best one that answers.
-                if joy::check(&url, &key).is_ok() { return }
+                // Still on the best one that answers. Keep what its key may use up to
+                // date (a Forget while it was out of reach saved an empty list).
+                if let Ok(models) = joy::check(&url, &key) {
+                    if models != before.models {
+                        let _g = joy_lock();
+                        let mut cfg = joy::JoyConfig::load();
+                        if cfg != before { return }
+                        let fix = !models.contains(&cfg.model);
+                        if fix { cfg.model = "joy-ai".into() }
+                        cfg.models = models;
+                        if cfg.save().is_ok() && fix { self.restart_agent(&cfg) }
+                    }
+                    return;
+                }
                 continue;
             }
             if let Ok(models) = joy::check(&url, &key) {
