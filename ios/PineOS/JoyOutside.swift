@@ -93,6 +93,14 @@ enum JoyOutside {
             runConnect()
             return
         }
+        // joy://pair?… : JoyCreate's "Connect your phone" QR code (key, addresses,
+        // Messages link). It holds a key, so it stays in memory and goes
+        // straight to Joy, never through the shared app-group defaults.
+        if url.scheme == "joy", url.host == "pair" {
+            pair = url.absoluteString
+            runPair()
+            return
+        }
         // joy://meet?i=joymeet-… : join that meeting.
         if url.scheme == "joy", url.host == "meet",
            let inv = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "i" })?.value {
@@ -141,7 +149,18 @@ enum JoyOutside {
         web.evaluateJavaScript("window.pineSpace && pineSpace.say ? pineSpace.say(\(quoted), 5000) : 0")
     }
 
-    static func pageLoaded() { pageReady = true; runConnect(); runPending() }
+    static func pageLoaded() { pageReady = true; runConnect(); runPair(); runPending() }
+
+    /// A scanned or opened joy://pair code waiting for the page.
+    static var pair: String?
+
+    static func runPair() {
+        guard pageReady, let web, let code = pair else { return }
+        pair = nil
+        let quoted = (try? JSONEncoder().encode(code)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        let js = "(function(){ if (!document.querySelector('.p-sheet')) pine.send({ type: 'open_joy' }); setTimeout(function(){ pine.ask(\(quoted)); }, 600); })()"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { web.evaluateJavaScript(js) }
+    }
 
     static func runConnect() {
         guard pageReady, let web, let c = connect else { return }

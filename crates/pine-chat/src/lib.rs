@@ -594,6 +594,10 @@ impl Messenger {
             // other device) and My address says how it went.
             "link" => {
                 let link = arg(a, "link")?.trim().to_string();
+                // Scanning the same computer's code again: already one address, nothing to do.
+                if joy_chat_sync::Link::parse(&link).is_some_and(|l| !l.id.is_empty() && l.id == self.address()) {
+                    return Ok(json!({ "linking": false, "same": true, "toast": "Messages already syncs with that computer." }));
+                }
                 let net = self.net.get().ok_or("The p2p network is off.")?;
                 let d = self.devices().ok_or("Messages is still connecting. Try again in a moment.")?;
                 let (note, dir) = (net.linking.clone(), self.dir.clone());

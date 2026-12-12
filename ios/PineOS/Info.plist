@@ -16,7 +16,7 @@
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
     <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Joy uses where you are for the weather, directions and "what's near me". It also lets Joy see the name of your Wi-Fi.</string>
-    <key>NSCameraUsageDescription</key><string>Joy uses the camera for Joy Meet video calls, and when you tap Camera or ask for a photo.</string>
+    <key>NSCameraUsageDescription</key><string>Joy uses the camera for Joy Meet video calls, to scan the code that connects your phone to JoyCreate, and when you tap Camera or ask for a photo.</string>
     <key>NSMicrophoneUsageDescription</key><string>Joy listens when you tap the mic so you can talk instead of typing, and uses the microphone in Joy Meet calls.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Your words are turned into text so Joy can answer what you said.</string>
     <key>NSPhotoLibraryAddUsageDescription</key><string>Joy saves the photos and videos you take with it, and your Joy Space postcards, to your Photos.</string>

@@ -198,6 +198,9 @@ await new Promise(r => gateway.listen(0, '127.0.0.1', r));
 const addr = `127.0.0.1:${gateway.address().port}`;
 
 check(await page.isVisible('text=Offline assistant'), 'Settings shows Joy is offline');
+check(await page.isVisible('.pm-scan'), 'Scan the code is the first way to connect');
+check(!(await page.isVisible('#joy-url')), 'the by-hand form waits behind Connect by hand');
+await page.click('.pm-hand summary');
 await page.fill('#joy-url', addr);
 await page.fill('#joy-key', 'wrong');
 await page.waitForTimeout(3300); // typed text must survive a background refresh
