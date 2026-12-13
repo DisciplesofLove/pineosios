@@ -46,8 +46,10 @@ You don't need a Mac.
 
 ## Making a build
 
-Every push to `main` builds and uploads. For any other
-branch, open **Actions > iOS > Run workflow**. Apple processes each upload
+Builds run only when you start one, to save GitHub's Mac minutes (each
+build costs about 300 to 500 billed minutes). Open **Actions > iOS > Run
+workflow**, pick the branch (usually `main`) and press **Run workflow**.
+Merging several changes first and then making one build saves the most. Apple processes each upload
 for 10 to 30 minutes, and then it shows up under **TestFlight** in App Store
 Connect.
 

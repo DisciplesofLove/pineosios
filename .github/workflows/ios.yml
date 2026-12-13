@@ -3,11 +3,9 @@
 name: iOS
 
 on:
-  push:
-    # Mac minutes cost 10x on GitHub, so only pushes to main build.
-    # Any other branch: Actions > iOS > Run workflow.
-    branches: [main]
-    paths: [ios/**, crates/**, vendor/**, Cargo.toml, Cargo.lock, .github/workflows/ios.yml]
+  # Mac minutes cost 10x on GitHub (one build is about 300-500 billed minutes),
+  # so builds run only by hand, never on a push or merge:
+  # Actions > iOS > Run workflow, pick the branch (usually main).
   workflow_dispatch:
     inputs:
       testflight:
