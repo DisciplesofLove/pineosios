@@ -679,6 +679,18 @@ fn share_menu(t: &AtomTask) -> Option<Line> {
 enum MailKind { Send, Open, Drop }
 
 fn chat_path() -> std::path::PathBuf { pine_core::runtime_dir().join("chat.json") }
+/// Joy's first words on a phone that isn't connected to JoyCreate yet.
+fn welcome(ios: bool) -> String {
+    let mut t = String::from("Hi, I'm Joy! Right now I'm working on this phone only, so I can help with the basics: \
+        calls, texts, alarms, notes, your calendar and more. Just ask.\n\n\
+        To get all of me, connect me to JoyCreate: in JoyCreate on your PC or in the cloud, open Connect your phone. \
+        Then come back here, go to Settings, then Joy, and tap Scan the code.");
+    if !ios {
+        t.push_str("\n\nNo internet? In Settings, Phone's own AI downloads a small Joy that answers right on this phone.");
+    }
+    t
+}
+
 fn load_chat() -> Vec<Line> { std::fs::read(chat_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
 
 fn atom_path() -> std::path::PathBuf { pine_core::runtime_dir().join("atom.json") }
@@ -959,7 +971,17 @@ impl MobileShell {
     /// Joy's conversation, opening her if she is closed. What was said
     /// before she was closed (or before the phone restarted) comes back.
     fn chat_mut(&mut self) -> &mut Vec<Line> {
-        if self.chat.is_none() { self.chat = Some(self.chat_kept.take().unwrap_or_else(load_chat)) }
+        if self.chat.is_none() {
+            let mut chat = self.chat_kept.take().unwrap_or_else(load_chat);
+            // A new phone (a beta tester's): the first time Joy opens, she says
+            // what she can do here and how to connect her to JoyCreate.
+            let flag = pine_core::runtime_dir().join("joy-welcomed");
+            if chat.is_empty() && !flag.exists() && !joy::JoyConfig::load().connected() {
+                chat.push(Line::Joy(welcome(on_ios())));
+                let _ = std::fs::write(&flag, b"1");
+            }
+            self.chat = Some(chat);
+        }
         self.chat.as_mut().unwrap()
     }
 
@@ -3021,6 +3043,13 @@ mod email_tests {
 #[cfg(test)]
 mod share_link_tests {
     use super::share_link;
+    #[test]
+    fn welcome_says_how_to_connect() {
+        let a = super::welcome(false);
+        assert!(a.contains("Scan the code") && a.contains("Phone's own AI"));
+        assert!(!super::welcome(true).contains("Phone's own AI"), "the iPhone has no on-phone model");
+    }
+
     #[test]
     fn app_requests_go_to_app_builder() {
         let j = super::app_request("Joy, make me an app that tracks my flower orders").unwrap();
