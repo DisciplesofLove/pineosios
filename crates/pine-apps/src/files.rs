@@ -219,3 +219,55 @@ impl Files {
         FilesView { root, path: self.cwd.clone(), crumbs, entries, preview, error }
     }
 }
+
+/// Saves a file that came from the owner's PC (something ATOM made) into
+/// the phone's Files: pictures and videos in Pictures, music in Music, the
+/// rest in Documents. A file already there with the same name and the same
+/// bytes is kept as it is (said once, not copied twice); another file with
+/// that name gets " (2)", " (3)"... Returns the path inside Files.
+pub fn save_from_pc(root: &Path, name: &str, bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() as u64 > MAX_BYTES { return Err("It's over 20 MB, so it stays on your PC.".into()) }
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let clean: String = base.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
+    let clean = clean.trim().trim_matches('.').to_string();
+    let clean = if clean.is_empty() { "file".to_string() } else { clean };
+    let folder = default_folder(&clean);
+    let dir = root.join(folder);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make {folder}: {e}"))?;
+    let (stem, ext) = match clean.rsplit_once('.') { Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")), _ => (clean.clone(), String::new()) };
+    let mut n = 1;
+    loop {
+        let file = if n == 1 { clean.clone() } else { format!("{stem} ({n}){ext}") };
+        let p = dir.join(&file);
+        match std::fs::read(&p) {
+            Ok(old) if old == bytes => return Ok(format!("{folder}/{file}")),
+            Ok(_) => n += 1,
+            Err(_) if p.exists() => n += 1,
+            Err(_) => {
+                std::fs::write(&p, bytes).map_err(|e| format!("Couldn't save {file}: {e}"))?;
+                return Ok(format!("{folder}/{file}"));
+            }
+        }
+        if n > 500 { return Err("Too many files with that name".into()) }
+    }
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    #[test]
+    fn files_from_the_pc_go_to_their_folder_once() {
+        let root = std::env::temp_dir().join(format!("pine-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(save_from_pc(&root, "Flower plan.docx", b"one").unwrap(), "Documents/Flower plan.docx");
+        // Same bytes again: kept, not copied.
+        assert_eq!(save_from_pc(&root, "Flower plan.docx", b"one").unwrap(), "Documents/Flower plan.docx");
+        // A different file with that name.
+        assert_eq!(save_from_pc(&root, "Flower plan.docx", b"two").unwrap(), "Documents/Flower plan (2).docx");
+        assert_eq!(save_from_pc(&root, "C:\\x\\logo.png", b"img").unwrap(), "Pictures/logo.png");
+        assert_eq!(save_from_pc(&root, "../a?.mp3", b"m").unwrap(), "Music/a_.mp3");
+        assert!(save_from_pc(&root, "big.pdf", &vec![0u8; (MAX_BYTES + 1) as usize]).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

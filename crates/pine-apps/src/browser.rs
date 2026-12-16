@@ -85,6 +85,28 @@ impl Browser {
                 self.bookmarks.push(Link { title: arg_str(a, "title").map(String::from).unwrap_or_else(|| host(&url)), url, when: 0 });
                 (json!({ "bookmarked": true }), true)
             }
+            // Typed in the browser's own address bar: the URL to load, without launching anything.
+            "resolve" => {
+                let input = arg_str(a, "text").or_else(|| arg_str(a, "url")).ok_or("Where to?")?;
+                (json!({ "url": self.resolve(input).ok_or("Type a web address or something to search for")? }), false)
+            }
+            // A page the browser finished loading (links followed inside it count too).
+            "visited" => {
+                let url = arg_str(a, "url").ok_or("Which page?")?.to_string();
+                if !(url.starts_with("http://") || url.starts_with("https://")) { return Ok((json!({ "bookmarked": false }), false)) }
+                let bookmarked = self.bookmarks.iter().any(|l| l.url == url);
+                if self.history.first().is_some_and(|l| l.url == url) { return Ok((json!({ "bookmarked": bookmarked }), false)) }
+                let title = arg_str(a, "title").map(str::trim).filter(|t| !t.is_empty() && !t.starts_with("http")).map(String::from)
+                    .unwrap_or_else(|| host(&url));
+                self.history.retain(|l| l.url != url);
+                self.history.insert(0, Link { title, url, when: now_ms() });
+                self.history.truncate(30);
+                (json!({ "bookmarked": bookmarked }), true)
+            }
+            "bookmarked" => {
+                let url = arg_str(a, "url").ok_or("Which page?")?;
+                (json!({ "bookmarked": self.bookmarks.iter().any(|l| l.url == url) }), false)
+            }
             "clear_history" => { self.history.clear(); (json!({}), true) }
             "history" => (json!(self.history.iter().take(10).map(|l| json!({ "title": l.title, "url": l.url })).collect::<Vec<_>>()), false),
             "back" => (json!({}), false),
@@ -108,5 +130,25 @@ mod tests {
         assert_eq!(b.resolve("rust lang book").unwrap(), "https://duckduckgo.com/?q=rust+lang+book");
         assert_eq!(b.resolve("what is 2.5").unwrap(), "https://duckduckgo.com/?q=what+is+2.5");
         assert_eq!(host("https://www.example.com/a?b"), "example.com");
+    }
+
+    #[test]
+    fn visited_pages_and_bookmarks() {
+        let mut b = Browser::default();
+        let (r, save) = b.handle("visited", &json!({ "url": "https://en.m.wikipedia.org", "title": "Wikipedia" })).unwrap();
+        assert!(save && r["bookmarked"] == true);
+        assert_eq!(b.history[0].title, "Wikipedia");
+        // The same page again (a reload) isn't a new entry.
+        assert!(!b.handle("visited", &json!({ "url": "https://en.m.wikipedia.org" })).unwrap().1);
+        b.handle("visited", &json!({ "url": "https://example.com/a", "title": "https://example.com/a" })).unwrap();
+        assert_eq!(b.history[0].title, "example.com");
+        assert_eq!(b.history.len(), 2);
+        assert!(!b.handle("visited", &json!({ "url": "about:blank" })).unwrap().1);
+        let (r, _) = b.handle("bookmark", &json!({ "url": "https://example.com/a", "title": "A page" })).unwrap();
+        assert_eq!(r["bookmarked"], true);
+        assert_eq!(b.handle("visited", &json!({ "url": "https://example.com/a" })).unwrap().0["bookmarked"], true);
+        assert_eq!(b.handle("bookmarked", &json!({ "url": "https://example.com/a" })).unwrap().0["bookmarked"], true);
+        assert_eq!(b.handle("bookmarked", &json!({ "url": "https://example.com/b" })).unwrap().0["bookmarked"], false);
+        assert_eq!(b.handle("resolve", &json!({ "text": "cats" })).unwrap().0["url"], "https://duckduckgo.com/?q=cats");
     }
 }

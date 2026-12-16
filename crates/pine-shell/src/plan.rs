@@ -61,6 +61,17 @@ impl PlanView {
         let mut v = PlanView { test_service: r["backend"] == "reach-mock", ..Default::default() };
         let sim = &r["sim"];
         v.iccid = s(&sim["iccid"]);
+        if r["open"] == false {
+            v.status = "soon".into();
+            v.test_service = false;
+            v.message = s(&r["message"]);
+            if let Some(n) = r["network"].as_object() {
+                v.network = Some(if n.get("registered") == Some(&Value::Bool(true)) {
+                    n.get("operator").and_then(Value::as_str).unwrap_or("Mobile network").to_string()
+                } else { "No signal".into() });
+            }
+            return v;
+        }
         if let Some(e) = sim["error"].as_str() {
             v.status = "error".into();
             v.message = Some(e.into());
@@ -129,6 +140,13 @@ pub fn PlanPage(plan: PlanView) -> Element {
     rsx! {
         div { class: "p-plan-page",
             match p.status.as_str() {
+                "soon" => rsx! {
+                    div { class: "p-plan-hero p-glass",
+                        b { "Joy Wireless is coming soon" }
+                        span { {p.message.clone().unwrap_or_default()} }
+                    }
+                    if let Some(n) = &p.network { div { class: "p-row p-glass", b { "Network now" } span { "{n}" } } }
+                },
                 "no-sim" => rsx! {
                     div { class: "p-plan-hero p-glass",
                         b { "No SIM card" }
@@ -209,6 +227,15 @@ mod tests {
             "network": { "registered": true, "operator": "Joy Wireless", "tech": "LTE", "signal": 74, "volte": true },
             "plans": [],
         })
+    }
+
+    #[test]
+    fn closed_shows_coming_soon() {
+        let v = PlanView::from_bus(&json!({ "brand": "Joy Wireless", "backend": "reach-mock", "open": false, "message": "not yet",
+            "sim": { "present": true }, "line": null, "network": { "registered": true, "operator": "T-Mobile" }, "plans": [] }));
+        assert_eq!(v.status, "soon");
+        assert!(!v.test_service && v.offers.is_empty());
+        assert_eq!(v.network.as_deref(), Some("T-Mobile"));
     }
 
     #[test]

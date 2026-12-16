@@ -41,7 +41,9 @@ await page.evaluate(() => { window.pineTestSend = j => window.pineHost(j); });
 
 const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
 const shot = async name => shots && page.screenshot({ path: `${shots}/${name}.png` });
-const settle = () => page.waitForTimeout(250);
+// Slower machines (GitHub's runners) set PINE_TEST_SLOW, e.g. 3, to give each step longer.
+const slow = Number(process.env.PINE_TEST_SLOW) || 1;
+const settle = () => page.waitForTimeout(250 * slow);
 // A point in the drawing's units, on the screen.
 const at = (x, y) => page.evaluate(([x, y]) => {
   const s = document.querySelector('.vx-stage svg'), p = s.createSVGPoint(); p.x = x; p.y = y;

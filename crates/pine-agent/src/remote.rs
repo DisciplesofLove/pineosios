@@ -31,6 +31,24 @@ const UNREACHABLE: &str = "Can't reach JoyCreate.";
 
 pub(crate) fn is_unreachable(err: &str) -> bool { err.starts_with(UNREACHABLE) }
 
+/// How every "the AI account ran out of credit" error starts. The PC
+/// answered, but the model behind it (or this key's budget) is used up.
+const NO_CREDIT: &str = "Joy's AI is out of credit.";
+
+pub(crate) fn is_out_of_credit(err: &str) -> bool { err.starts_with(NO_CREDIT) }
+
+/// Does a model error mean the account behind it ran out of credit, quota or
+/// its usage limit? Covers Anthropic ("credit balance is too low"), OpenAI
+/// ("insufficient_quota", "exceeded your current quota"), OpenRouter
+/// ("insufficient credits"), Claude sign-in limits ("usage limit") and
+/// JoyCreate's own spending cap ("budget").
+fn sounds_out_of_credit(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    ["credit balance", "out of credit", "insufficient credit", "insufficient_quota", "exceeded your current quota",
+     "quota exceeded", "usage limit", "billing", "payment required", "budget"]
+        .iter().any(|w| m.contains(w))
+}
+
 pub struct RemoteBackend { url: String, key: String, model: String, label: String, text_tools: bool }
 
 impl RemoteBackend {
@@ -193,10 +211,18 @@ pub(crate) fn explain(e: ureq::Error) -> String {
     match e {
         // The away-from-home link (Cloudflare) answers by itself when the PC
         // or JoyCreate is off: 502 from the tunnel, 530 when it is down.
-        ureq::Error::Status(code @ (502 | 503 | 504 | 520..=530), _) => format!("{UNREACHABLE} Is your PC on, with JoyCreate open? (error {code})"),
+        // JoyCreate itself answers 502 too, with its reason in JSON, when the
+        // model behind it fails; the tunnel's own pages aren't JSON.
         ureq::Error::Status(code, resp) => {
             let body: Value = resp.into_json().unwrap_or(Value::Null);
-            match body["error"]["message"].as_str() {
+            let said = body["error"]["message"].as_str().map(str::trim).filter(|m| !m.is_empty());
+            let budget = body["error"]["type"] == "budget_reached";
+            match said {
+                Some(m) if budget || sounds_out_of_credit(m) => {
+                    let m: String = m.chars().take(160).collect();
+                    format!("{NO_CREDIT} The AI account JoyCreate uses needs topping up, or add a backup model in JoyCreate Settings. ({m})")
+                }
+                _ if matches!(code, 502 | 503 | 504 | 520..=530) => format!("{UNREACHABLE} Is your PC on, with JoyCreate open? (error {code})"),
                 Some(m) => m.to_string(),
                 None => format!("The AI service answered with error {code}."),
             }
@@ -268,12 +294,24 @@ fn unwire(name: &str) -> String { name.replace("__", ".") }
 
 const PERSONA: &str = "You are Joy, the assistant built into this phone (PineOS). Be brief and friendly.";
 
+/// When Joy shows her plan first (tool `plan.show`).
+const PLAN_RULE: &str = "Before a job of three or more steps, or any job inside another app (screen.* tools), show your plan with plan.show and wait for the owner's go. Short jobs just get done.";
+
+/// The owner's request, with what Joy remembers about it in front, marked so
+/// the model doesn't take it for something the owner just said.
+fn with_known(known: Option<&str>, text: &str) -> String {
+    match known {
+        Some(k) => format!("[What you remember that may help, from the owner's phone. Use it quietly; don't repeat it back unless asked.]\n{k}\n\n[The owner says]\n{text}"),
+        None => text.to_string(),
+    }
+}
+
 fn text_tool_prompt(tools: &[ToolSpec]) -> String {
     let mut p = format!(
         "{PERSONA}\n\nYou can act on the phone with tools. To use one, reply with ONLY a single JSON object on one line and nothing else, like:\n\
          {{\"tool\":\"sms.send\",\"args\":{{\"to\":\"+15551234\",\"body\":\"On my way\"}}}}\n\
          You then get the tool's result and can use another tool or answer the user. The phone asks the user to confirm calls and texts, so don't ask for permission yourself. \
-         When no tool is needed, just answer in plain words: short, no Markdown, no asterisks or headings (the phone shows your text as is). Never invent a tool result.\n\nTools:\n");
+         When no tool is needed, just answer in plain words: short, no Markdown, no asterisks or headings (the phone shows your text as is). Never invent a tool result. {PLAN_RULE}\n\nTools:\n");
     for t in tools {
         let args: Vec<String> = t.parameters["properties"].as_object().into_iter().flatten().map(|(k, _)| {
             let required = t.parameters["required"].as_array().is_some_and(|r| r.iter().any(|x| x == k));
@@ -322,9 +360,11 @@ fn parse_text_tool(text: &str, tools: &[ToolSpec]) -> Option<ToolCall> {
 impl RemoteBackend {
     fn next_step_text(&mut self, history: &[Msg], tools: &[ToolSpec]) -> Result<Step, String> {
         let mut messages = vec![json!({ "role": "system", "content": text_tool_prompt(tools) })];
+        let mut known = None;
         for m in history {
             match m {
-                Msg::User { text } => messages.push(json!({ "role": "user", "content": text })),
+                Msg::Known { text } => known = Some(text.as_str()),
+                Msg::User { text } => messages.push(json!({ "role": "user", "content": with_known(known.take(), text) })),
                 Msg::Assistant { text } => messages.push(json!({ "role": "assistant", "content": text })),
                 Msg::Tool { call, result } => {
                     messages.push(json!({ "role": "assistant", "content": json!({ "tool": call.name, "args": call.args }).to_string() }));
@@ -348,10 +388,12 @@ impl AiBackend for RemoteBackend {
 
     fn next_step(&mut self, history: &[Msg], tools: &[ToolSpec]) -> Result<Step, String> {
         if self.text_tools { return self.next_step_text(history, tools) }
-        let mut messages = vec![json!({ "role": "system", "content": format!("{PERSONA} Use the tools to act on the phone.") })];
+        let mut messages = vec![json!({ "role": "system", "content": format!("{PERSONA} Use the tools to act on the phone. {PLAN_RULE}") })];
+        let mut known = None;
         for (i, m) in history.iter().enumerate() {
             match m {
-                Msg::User { text } => messages.push(json!({ "role": "user", "content": text })),
+                Msg::Known { text } => known = Some(text.as_str()),
+                Msg::User { text } => messages.push(json!({ "role": "user", "content": with_known(known.take(), text) })),
                 Msg::Assistant { text } => messages.push(json!({ "role": "assistant", "content": text })),
                 Msg::Tool { call, result } => {
                     let id = format!("call_{i}");
@@ -375,6 +417,21 @@ impl AiBackend for RemoteBackend {
     }
 }
 
+/// Tests: read one whole HTTP request, so answering doesn't reset a connection the client is still writing to.
+#[cfg(test)]
+pub(crate) fn read_request(s: &std::net::TcpStream) {
+    use std::io::{BufRead, BufReader, Read};
+    let mut r = BufReader::new(s);
+    let mut len = 0usize;
+    loop {
+        let mut h = String::new();
+        if r.read_line(&mut h).unwrap_or(0) == 0 { return }
+        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") { len = v.trim().parse().unwrap_or(0) }
+        if h.trim().is_empty() { break }
+    }
+    let _ = r.read_exact(&mut vec![0; len]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +452,40 @@ mod tests {
         assert_eq!(normalize_joy_url("https://my-pc.tail1234.ts.net/"), "https://my-pc.tail1234.ts.net/v1");
         assert_eq!(normalize_joy_url("gentle-words-here.trycloudflare.com"), "https://gentle-words-here.trycloudflare.com/v1");
         assert_eq!(normalize_joy_url("https://joy.example.com/v1"), "https://joy.example.com/v1");
+    }
+
+    #[test]
+    fn credit_errors_are_told_apart() {
+        assert!(sounds_out_of_credit("Anthropic API error 400: Your credit balance is too low to access the Anthropic API."));
+        assert!(sounds_out_of_credit("OpenAI: You exceeded your current quota, please check your plan and billing details. (insufficient_quota)"));
+        assert!(sounds_out_of_credit("Claude AI usage limit reached|1765000000"));
+        assert!(!sounds_out_of_credit("Ollama: connection refused"));
+        assert!(!sounds_out_of_credit("That key was switched off in JoyCreate."));
+    }
+
+    fn answer_once(status: &str, body: &'static str) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let status = status.to_string();
+        std::thread::spawn(move || if let Some(Ok(mut s)) = l.incoming().next() {
+            read_request(&s);
+            let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        });
+        RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai").say("s", "hi").unwrap_err()
+    }
+
+    #[test]
+    fn out_of_credit_is_not_unreachable() {
+        let e = answer_once("502 Bad Gateway", r#"{"error":{"message":"Your credit balance is too low to access the Anthropic API.","type":"server_error"}}"#);
+        assert!(is_out_of_credit(&e) && !is_unreachable(&e), "{e}");
+        let e = answer_once("429 Too Many Requests", r#"{"error":{"message":"This month's spending limit is reached.","type":"budget_reached"}}"#);
+        assert!(is_out_of_credit(&e), "{e}");
+        // The tunnel's own page when the PC is off: still "can't reach".
+        let e = answer_once("502 Bad Gateway", "<html>Bad gateway</html>");
+        assert!(is_unreachable(&e), "{e}");
+        // Another model error from JoyCreate keeps the old behaviour.
+        let e = answer_once("502 Bad Gateway", r#"{"error":{"message":"Ollama: connection refused","type":"server_error"}}"#);
+        assert!(is_unreachable(&e), "{e}");
     }
 
     #[test]

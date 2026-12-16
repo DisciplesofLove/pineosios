@@ -37,7 +37,10 @@ const tulipsDocx = storedZip([
 ]);
 
 const gateway = http.createServer((req, res) => {
+  if (req.url.endsWith('/Menu.docx')) { res.writeHead(404); return res.end('not here'); }
+  if (req.url.endsWith('/Hours.docx')) { res.writeHead(502); return res.end('bad gateway'); }
   if (req.url.startsWith('/made/') && req.url.endsWith('.docx')) { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(tulipsDocx); }
+  if (req.url.startsWith('/made/') && req.url.endsWith('.png')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(Buffer.from('PNGLOGO')); }
   let body = '';
   req.on('data', c => body += c);
   req.on('end', () => {
@@ -57,6 +60,9 @@ const gateway = http.createServer((req, res) => {
     if (req.method === 'POST' && req.url.endsWith('/v1/share')) { shared.push(JSON.parse(body)); return res.end(JSON.stringify({ id: 'abc', name: 'Flyer.docx', link: 'joyshare-FLYERLINK' })); }
     if (req.method === 'POST' && req.url.endsWith('/v1/share/get')) { gets.push(JSON.parse(body).link); return res.end(JSON.stringify({ id: 's1', status: 'running' })); }
     if (req.url.endsWith('/v1/share/s1')) return res.end(JSON.stringify({ id: 's1', status: 'done', summary: 'Got Tulips.docx (8 KB) with Joy Share.', made: [{ kind: 'document', name: 'Tulips.docx', open: '/made/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Tulips.docx' }] }));
+    if (req.url.endsWith('/atom/tasks/run-7')) return res.end(JSON.stringify({ id: 'run-7', status: 'done', summary: 'Made the price list.', made: [] }));
+    if (req.url.endsWith('/atom/tasks/run-5')) return res.end(JSON.stringify({ id: 'run-5', status: 'done', summary: 'Made the menu.', made: [{ kind: 'document', name: 'Menu.docx', open: '/made/11111111111111111111111111111111/Menu.docx' }] }));
+    if (req.url.endsWith('/atom/tasks/run-6')) return res.end(JSON.stringify({ id: 'run-6', status: 'done', summary: 'Made the hours sign.', made: [{ kind: 'document', name: 'Hours.docx', open: '/made/22222222222222222222222222222222/Hours.docx' }] }));
     if (req.url.endsWith('/atom/tasks/run-3')) return res.end(JSON.stringify({ id: 'run-3', status: 'done', summary: 'Made a flyer and a logo for the shop, and a post for tomorrow.', waiting_on: null,
       made: [{ kind: 'document', name: 'Flyer.docx', open: '/made/0123456789abcdef0123456789abcdef/Flyer.docx' }, { kind: 'image', name: 'Logo.png', open: '/made/fedcba9876543210fedcba9876543210/Logo.png' }, { kind: 'post', name: 'Fresh tulips today!', open: null }] }));
     if (req.url.endsWith('/atom/tasks/run-2')) return res.end(JSON.stringify({ id: 'run-2', status: 'done', summary: 'It is 4:30 PM in Tokyo.', waiting_on: null }));
@@ -73,6 +79,7 @@ const gateway = http.createServer((req, res) => {
 });
 await new Promise(r => gateway.listen(0, '127.0.0.1', r));
 const dir = join(tmpdir(), 'pine-webview-host'); mkdirSync(dir, { recursive: true });
+rmSync(join(dir, 'Files'), { recursive: true, force: true });
 writeFileSync(join(dir, 'joy.json'), JSON.stringify({ url: `http://127.0.0.1:${gateway.address().port}/v1`, key: 'jc_test', model: 'joy-ai' }));
 const proc = spawn(host, [], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, PINEOS_TEST_KEEP_JOY: '1', PINEOS_FILES: join(dir, 'Files'), JOY_GATEWAY_URL: `http://127.0.0.1:${gateway.address().port}/v1`, JOY_GATEWAY_KEY: 'jc_test' } });
 const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
@@ -160,22 +167,40 @@ await send({ type: 'ask', text: 'Ask ATOM to make a flyer, a logo and a post for
 let made = false;
 for (let i = 0; i < 30 && !made; i++) { await page.waitForTimeout(700); await send({ type: 'refresh' }); made = await cards().count() === 1; }
 const mbtns = made ? await cards().first().locator('button').allTextContents() : [];
-check(JSON.stringify(mbtns) === JSON.stringify(['Open Flyer.docx', 'Open Logo.png', 'Joy Share', 'Share', 'Got it']), 'each made file gets its own Open, then Joy Share, Share and Got it');
-const base = `http://127.0.0.1:${gateway.address().port}`;
+check(JSON.stringify(mbtns) === JSON.stringify(['Open Flyer.docx', 'Open Logo.png', 'Share', 'Got it']), `each made file gets its own Open, then Share and Got it (${JSON.stringify(mbtns)})`);
+// What was made came to the phone by itself: saved in Files, no tap needed.
+const filesDir = join(dir, 'Files');
+const has = (rel, bytes) => { try { return readFileSync(join(filesDir, rel)).equals(bytes) } catch { return false } };
+check(has('Documents/Flyer.docx', tulipsDocx) && has('Pictures/Logo.png', Buffer.from('PNGLOGO')), 'the made files are saved on the phone by themselves (Documents, Pictures)');
 const flyer = made && JSON.parse(await cards().first().locator('button >> text=Open Flyer.docx').getAttribute('data-send'));
-check(flyer && flyer.type === 'app_call' && flyer.method === 'writer.fetch' && flyer.args.url === `${base}/made/0123456789abcdef0123456789abcdef/Flyer.docx` && flyer.args.name === 'Flyer.docx', 'a document opens in the phone\'s Writer, fetched through the same gateway Joy uses');
+check(flyer && flyer.type === 'open_saved' && flyer.app === 'writer' && flyer.path === 'Documents/Flyer.docx', 'a document opens from the phone in Writer, not from the PC');
 const logo = made && JSON.parse(await cards().first().locator('button >> text=Open Logo.png').getAttribute('data-send'));
-check(logo && logo.type === 'link', 'other files still open in the phone\'s app for them');
+check(logo && logo.type === 'open_saved' && logo.app === 'files' && logo.path === 'Pictures/Logo.png', 'a picture opens from the phone in Files');
 const mtext = made ? await cards().first().textContent() : '';
 check(mtext.includes('Made: Flyer.docx (document), Logo.png (image), Fresh tulips today! (post)') && mtext.includes('Posts wait for your OK on the Social page') && !mtext.includes('JoyCreate on your PC.'), 'the card lists what was made, and says where a post waits');
-const share = made && JSON.parse(await cards().first().locator('button', { hasText: /^Share$/ }).getAttribute('data-send'));
-check(share && share.text.includes(`Logo.png: ${base}/made/fedcba9876543210fedcba9876543210/Logo.png`), 'Share includes the links to what was made');
+check(mtext.includes('Saved on your phone: Documents/Flyer.docx, Pictures/Logo.png'), 'the card says where on the phone they are');
 await shot('mobile-atom-made');
 
+// Share: the ways to share it.
+await cards().first().locator('button', { hasText: /^Share$/ }).click(); await page.waitForTimeout(300);
+const menu = page.locator('.p-done', { hasText: 'How do you want to share it?' });
+const menuBtns = await menu.locator('button').allTextContents();
+check(JSON.stringify(menuBtns) === JSON.stringify(['Joy Share link', 'Send the file', 'Not now']), `Share offers a Joy Share link and the file itself (no web link on a home address) (${JSON.stringify(menuBtns)})`);
+const sendFile = JSON.parse(await menu.locator('button >> text=Send the file').getAttribute('data-send'));
+check(sendFile.type === 'send_file' && sendFile.path === 'Documents/Flyer.docx', 'Send the file hands over the copy on the phone');
+await shot('mobile-share-menu');
 // Joy Share: the PC makes a private link for the made file, and it goes to the share sheet.
-await cards().first().locator('button >> text=Joy Share').click(); await page.waitForTimeout(300);
+await menu.locator('button >> text=Joy Share link').click(); await page.waitForTimeout(300);
 check(shared.length === 1 && shared[0].open === '/made/0123456789abcdef0123456789abcdef/Flyer.docx' && shared[0].kind === 'document', 'Joy Share asks the PC to share that file');
 check((await page.textContent('.p-chat')).includes('joyshare-FLYERLINK'), 'the Joy Share link goes to the share sheet (here, the chat)');
+await page.locator('.p-done button >> text=Not now').click(); await page.waitForTimeout(250);
+check(await page.locator('.p-done', { hasText: 'How do you want to share it?' }).count() === 0, 'Not now closes the share choices');
+// Open: from the phone, in Writer.
+await cards().first().locator('button >> text=Open Flyer.docx').click();
+await page.waitForSelector('.w-page', { timeout: 10000 }).catch(() => {});
+check(await page.isVisible('.w-page:has-text("Tulips for spring")'), 'Open shows the saved document in Writer');
+await send({ type: 'back' }); await page.waitForTimeout(200);
+await send({ type: 'ask', text: 'hi' }); await page.waitForTimeout(300);
 await cards().first().locator('button >> text=Got it').click(); await page.waitForTimeout(250);
 
 // A Joy Share link someone sent: the PC gets it, then a Done card opens it.
@@ -190,7 +215,7 @@ check(got && (await cards().first().locator('b').textContent()) === 'Done: get T
 check(got && (await cards().first().textContent()).includes('Got: Tulips.docx (document)'), 'it says what was got, not made');
 check(JSON.stringify(gbtns) === JSON.stringify(['Open', 'Share', 'Got it']), 'it opens like anything made, with no Joy Share button of its own');
 const gopen = got && JSON.parse(await cards().first().locator('button >> text=Open').getAttribute('data-send'));
-check(gopen && gopen.args && gopen.args.url === `${base}/made/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Tulips.docx`, 'Open goes to the downloaded file on the PC');
+check(gopen && gopen.type === 'open_saved' && gopen.path === 'Documents/Tulips.docx' && has('Documents/Tulips.docx', tulipsDocx), 'what was shared with me is saved on the phone, and Open uses that copy');
 await shot('mobile-joyshare-got');
 // Open: no Office app, no sign-in: it opens in Writer, saved in Documents.
 await cards().first().locator('button >> text=Open').click();
@@ -210,6 +235,45 @@ check(gets.includes('https://joy.joymarketplace.io/s/k7Pq2xA9'), 'a short Joy Sh
   check(started.length === before + 1 && started[started.length - 1] === 'make five slides for the bakery opening', `Joy hands a PC job to the PC by herself (${JSON.stringify(started.slice(before))})`);
   check(atomFile().some(t => t.request === 'make five slides for the bakery opening'), 'and it shows on the rundown like any PC job');
   check(/making those on your PC/.test(await page.locator('.p-sheet').textContent()), 'Joy says she is doing it on the PC'); }
+
+// A file that can't come: the card says why, in plain words.
+const cardOf = t => page.locator('.p-chat .p-done', { hasText: t });
+for (const [ask, name] of [['Ask ATOM to make a menu', 'Done: make a menu'], ['Ask ATOM to make an hours sign', 'Done: make an hours sign']]) {
+  await send({ type: 'ask', text: ask });
+  let seen = false;
+  for (let i = 0; i < 30 && !seen; i++) { await page.waitForTimeout(700); await send({ type: 'refresh' }); seen = await cardOf(name).count() === 1; }
+  check(seen, `a Done card comes for "${ask}"`);
+}
+check(!(await cardOf('Done: make a menu').textContent()).includes('Saved on your phone'), 'a file the PC no longer has is not saved');
+await cardOf('Done: make a menu').locator('button >> text=Open').click(); await page.waitForTimeout(400);
+check((await page.textContent('.p-chat')).includes("That file isn't on your PC any more"), 'Open on a file gone from the PC says so');
+check(await cardOf('Done: make a menu').locator('button >> text=Open').count() === 0 && (await cardOf('Done: make a menu').textContent()).includes("It isn't on your PC any more."), 'and the card drops Open and says it is gone');
+check(atomFile().find(t => t.id === 'run-5')?.gone === true, 'gone is kept, so the card stays that way');
+await cardOf('Done: make an hours sign').locator('button >> text=Open').click(); await page.waitForTimeout(400);
+check((await page.textContent('.p-chat')).includes("I can't reach your PC. Open JoyCreate on your PC, then tap Open again."), 'Open while JoyCreate is closed says to open it');
+check(await cardOf('Done: make an hours sign').locator('button >> text=Open').count() === 1, 'and keeps Open for another try');
+await shot('mobile-open-trouble');
+
+// Screen off or locked: the page is paused, so the app asks Rust directly, and gets each newly finished job once.
+{
+  const bus = async (b, params) => { proc.stdin.write(JSON.stringify({ bus: b, params }) + '\n'); return await next(); };
+  await send({ type: 'back' }); await page.waitForTimeout(200);
+  await send({ type: 'ask', text: 'Ask ATOM to make a price list' }); await send({ type: 'back' });
+  let got = [];
+  for (let i = 0; i < 30 && !got.length; i++) { await page.waitForTimeout(700); const r = await bus('joy_ui.atom_alerts', { notify: true }); got = r.result?.finished || []; }
+  check(got.length === 1 && /price list/.test(got[0].title), `the background check finds the finished job for a notification (${JSON.stringify(got)})`);
+  const again = await bus('joy_ui.atom_alerts', { notify: true });
+  check((again.result?.finished || []).length === 0, 'and only once');
+  const onScreen = await bus('joy_ui.atom_alerts', { notify: false });
+  check(onScreen.status === 'ok' && onScreen.result.finished.length === 0, 'nothing to notify while PineOS is on screen');
+}
+
+// Files: a saved document opens in Writer (not "can't show this kind of file").
+await send({ type: 'open', app: 'files' }); await page.waitForTimeout(300);
+await page.click('.a-file:has-text("Documents")'); await page.waitForTimeout(300);
+await page.click('.a-file:has-text("Flyer.docx")'); await page.waitForTimeout(500);
+check(await page.isVisible('.w-page:has-text("Tulips for spring")'), 'Files opens a .docx in Writer');
+await shot('mobile-files-docx');
 
 rmSync(join(dir, 'joy.json'), { force: true });
 gateway.close();

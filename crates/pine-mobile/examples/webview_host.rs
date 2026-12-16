@@ -17,6 +17,14 @@ fn main() {
     writeln!(out, "{}", serde_json::to_string(&rt.ui_page()).unwrap()).unwrap();
     out.flush().unwrap();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        // `{"bus": "service.method", "params": {...}}`: a bus call, as the app's own code makes
+        // (Android's background checks), answered with the bus's response.
+        if let Some(v) = serde_json::from_str::<serde_json::Value>(&line).ok().filter(|v| v["bus"].is_string()) {
+            let (svc, m) = v["bus"].as_str().unwrap_or("").split_once('.').unwrap_or(("", ""));
+            writeln!(out, "{}", serde_json::to_string(&rt.call(svc, m, v["params"].clone())).unwrap()).unwrap();
+            out.flush().unwrap();
+            continue;
+        }
         writeln!(out, "{}", serde_json::to_string(&rt.ui_action(&line)).unwrap()).unwrap();
         out.flush().unwrap();
     }

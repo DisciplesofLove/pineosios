@@ -8,7 +8,24 @@ use pine_core::notify::{NotificationCenter, Urgency};
 use pine_hal::Hal;
 use serde_json::{json, Value};
 
-pub struct Devices { pub hal: Hal, notes: NotificationCenter, carrier: joy_wireless::Carrier, apps: pine_apps::Apps, watch: CallWatch, settings: PhoneSettings, last_place: Option<Value> }
+#[path = "activity.rs"]
+mod activity;
+#[path = "hands.rs"]
+pub mod hands;
+#[path = "memory.rs"]
+pub mod memory;
+
+use pine_apps::routines::{Routines, Run};
+
+pub struct Devices {
+    pub hal: Hal, notes: NotificationCenter, carrier: joy_wireless::Carrier, apps: pine_apps::Apps, watch: CallWatch, settings: PhoneSettings, last_place: Option<Value>,
+    /// Joy in other apps: the apps she may read and tap in (Stage 3).
+    hands: hands::Hands,
+    /// What Joy remembers about the owner (Stage 4).
+    memory: memory::Memory,
+    /// What Joy does on her own: routines and taught skills (Stages 4 and 5).
+    routines: Routines,
+}
 
 /// The owner's choices for calls and location (kept in `phone-settings.json`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -28,7 +45,28 @@ struct CallWatch { calls: std::collections::HashMap<u32, Followed>, recorder: Op
 #[derive(Clone, Debug)]
 struct Followed { log_id: String, incoming: bool, answered_ms: i64, number: String, name: String }
 
-pub struct System { devices: Devices, agent: Agent }
+pub struct System {
+    devices: Devices, agent: Agent, activity: activity::Activity,
+    /// What routines did or need, for the phone screen and notifications (`routines.news`).
+    news: Vec<Value>,
+    /// Routines that came due while Joy was waiting on the owner's yes or no.
+    queued: Vec<Run>,
+    /// When the phone last looked where it is for arrive/leave routines (ms).
+    placed_at: i64,
+}
+
+/// Runs Joy's tool calls on the phone and notes each one in "What Joy did".
+struct Recorder<'a> { dev: &'a mut Devices, log: &'a mut activity::Activity, changed: bool }
+
+impl ToolHost for Recorder<'_> {
+    fn describe(&self, c: &ToolCall) -> Option<String> { self.dev.describe(c) }
+    fn needs_ok(&self, c: &ToolCall) -> bool { self.dev.needs_ok(c) }
+    fn execute(&mut self, c: &ToolCall) -> Result<Value, String> {
+        let r = self.dev.execute(c);
+        if self.log.note(c, &r) { self.changed = true }
+        r
+    }
+}
 
 impl std::ops::Deref for System {
     type Target = Devices;
@@ -47,7 +85,68 @@ impl System {
         let hal = if std::env::var("PINEOS_HAL").as_deref() == Ok("sim") { Hal::sim() } else { Hal::detect() };
         let apps = pine_apps::Apps::from_env();
         let settings = pine_apps::store::load(apps.data_dir(), "phone-settings");
-        System { devices: Devices { hal, notes: NotificationCenter::default(), carrier: joy_wireless::Carrier::from_env(), apps, watch: CallWatch::default(), settings, last_place: None }, agent: Agent::new(pick_backend()) }
+        let activity = pine_apps::store::load(apps.data_dir(), "joy-activity");
+        let hands = pine_apps::store::load(apps.data_dir(), "joy-hands");
+        let memory = pine_apps::store::load(apps.data_dir(), "joy-memory");
+        let routines = pine_apps::store::load(apps.data_dir(), "joy-routines");
+        System {
+            devices: Devices { hal, notes: NotificationCenter::default(), carrier: joy_wireless::Carrier::from_env(), apps, watch: CallWatch::default(), settings, last_place: None, hands, memory, routines },
+            agent: Agent::new(pick_backend()), activity, news: Vec::new(), queued: Vec::new(), placed_at: 0,
+        }
+    }
+
+    /// Ask Joy, with what she remembers that bears on it.
+    fn ask(&mut self, text: &str) -> Result<pine_agent::Outcome, String> {
+        let known = self.devices.memory.relevant(text);
+        let mut host = Recorder { dev: &mut self.devices, log: &mut self.activity, changed: false };
+        let out = self.agent.ask_knowing(text, &known, &mut host);
+        if host.changed { let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-activity", &self.activity); }
+        out
+    }
+
+    /// Do what routines came due, unless Joy is waiting on the owner's yes or no
+    /// (then they wait). Each outcome goes to the news and the notifications.
+    fn run_routines(&mut self, runs: Vec<Run>) {
+        self.queued.extend(runs);
+        if self.queued.is_empty() { return }
+        let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-routines", &self.devices.routines);
+        while !self.agent.waiting() && !self.queued.is_empty() {
+            let run = self.queued.remove(0);
+            let (text, confirm) = match self.ask(&run.what) {
+                Ok(pine_agent::Outcome::Reply { text, .. }) => (text, false),
+                Ok(pine_agent::Outcome::NeedsConfirmation { prompt, .. }) => (prompt, true),
+                Err(e) => (format!("I couldn't do \"{}\": {e}", run.name), false),
+            };
+            let title = if confirm { format!("{}: Joy needs your OK", run.name) } else { run.name.clone() };
+            self.devices.notes.post("Joy", &title, &text, if confirm { Urgency::Critical } else { Urgency::Normal });
+            self.news.push(json!({ "id": format!("routine:{}:{}", run.id, pine_apps::store::now_ms()), "name": run.name, "text": text, "confirm": confirm }));
+        }
+        self.news.truncate(20);
+    }
+
+    /// The routine watch (every 20 s or so): time routines, and arrive/leave
+    /// routines (the phone looks where it is at most every 4 minutes, and
+    /// only when such a routine and its place on the map exist).
+    fn routines_tick(&mut self) -> Value {
+        let now = pine_apps::store::now_ms();
+        let mut runs = self.devices.routines.due(now);
+        let places = self.devices.routines.places();
+        let spots: Vec<(String, (f64, f64))> = places.iter().filter_map(|p| Some((p.clone(), self.devices.memory.spot(p)?))).collect();
+        if !spots.is_empty() && now - self.placed_at > 4 * 60_000 {
+            self.placed_at = now;
+            if let Ok(l) = self.devices.execute(&ToolCall { name: "location.get".into(), args: json!({}) }) {
+                if let (Some(lat), Some(lon)) = (l["lat"].as_f64(), l["lon"].as_f64()) {
+                    for (place, spot) in &spots {
+                        let m = pine_apps::routines::distance_m((lat, lon), *spot);
+                        runs.extend(self.devices.routines.moved(place, m, now));
+                    }
+                    let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-routines", &self.devices.routines);
+                }
+            }
+        }
+        let n = runs.len();
+        self.run_routines(runs);
+        json!({ "ran": n, "waiting": self.queued.len() })
     }
 
     pub fn agent_backend(&self) -> &str { self.agent.backend_name() }
@@ -61,20 +160,66 @@ impl System {
         }
         // New Joy chat messages (they arrive over the p2p network at any time).
         if let Ok(m) = pine_chat::get(self.devices.apps.data_dir()) {
-            for (who, text) in m.take_new() { self.devices.notes.post("Messages", &who, &text, Urgency::Normal); }
+            let now = pine_apps::store::now_ms();
+            let mut runs = Vec::new();
+            for (who, text) in m.take_new() {
+                self.devices.notes.post("Messages", &who, &text, Urgency::Normal);
+                runs.extend(self.devices.routines.heard(&who, &text, now));
+            }
+            if !runs.is_empty() { self.run_routines(runs) }
         }
         let r = if req.service == "system" && req.method == "info" {
-            Ok(json!({ "hardware": self.devices.hal.backend, "ai": self.agent.backend_name(), "carrier": self.devices.carrier.backend() }))
+            Ok(json!({ "hardware": self.devices.hal.backend, "ai": self.agent.backend_name(), "carrier": self.devices.carrier.backend(), "carrier_open": self.devices.carrier.is_open() }))
         } else if req.service == "agent" {
             let out = match req.method.as_str() {
                 "ask" => match req.params["text"].as_str() {
-                    Some(t) => self.agent.ask(t, &mut self.devices),
+                    // Words the owner taught Joy ("heading home") do the whole job they stand for.
+                    Some(t) => match self.devices.routines.said(t, pine_apps::store::now_ms()) {
+                        Some(run) => {
+                            let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-routines", &self.devices.routines);
+                            self.ask(&run.what)
+                        }
+                        None => self.ask(t),
+                    },
                     None => Err("missing 'text'".into()),
                 },
-                "confirm" => self.agent.confirm(req.params["approve"] == true, &mut self.devices),
+                "confirm" => {
+                    let mut host = Recorder { dev: &mut self.devices, log: &mut self.activity, changed: false };
+                    let out = self.agent.confirm(req.params["approve"] == true, &mut host);
+                    if host.changed { let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-activity", &self.activity); }
+                    out
+                }
                 m => Err(format!("unknown agent method '{m}'")),
             };
+            // Routines that waited for this yes or no go now.
+            if req.method == "confirm" && !self.queued.is_empty() { self.run_routines(Vec::new()) }
             out.map(|o| serde_json::to_value(o).unwrap())
+        } else if req.service == "routines" && matches!(req.method.as_str(), "tick" | "news" | "heard") {
+            match req.method.as_str() {
+                "tick" => Ok(self.routines_tick()),
+                // A text or message from someone, seen by the phone (Android notifications).
+                "heard" => {
+                    let runs = self.devices.routines.heard(req.params["from"].as_str().unwrap_or(""), req.params["text"].as_str().unwrap_or(""), pine_apps::store::now_ms());
+                    let n = runs.len();
+                    self.run_routines(runs);
+                    Ok(json!({ "ran": n }))
+                }
+                _ => Ok(json!(std::mem::take(&mut self.news))),
+            }
+        } else if req.service == "activity" {
+            // "What Joy did": list, and Undo where it can be taken back.
+            match req.method.as_str() {
+                "list" => Ok(self.activity.list(req.params["limit"].as_u64().unwrap_or(30) as usize)),
+                "undo" => (|| {
+                    let id = req.params["id"].as_u64().ok_or("missing 'id'")?;
+                    let call = self.activity.take_undo(id)?;
+                    let r = self.devices.execute(&call);
+                    if r.is_err() { self.activity.put_back(id) }
+                    let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-activity", &self.activity);
+                    r.map(|_| json!({ "undone": true }))
+                })(),
+                m => Err(format!("unknown activity method '{m}'")),
+            }
         } else {
             let call = ToolCall { name: format!("{}.{}", req.service, req.method), args: req.params.clone() };
             let r = self.devices.execute(&call);
@@ -125,8 +270,19 @@ fn arg<'a>(a: &'a Value, k: &str) -> Result<&'a str, String> {
 }
 
 impl ToolHost for Devices {
+    /// A tap inside another app on something that sends, pays, buys, deletes,
+    /// calls or shares (or an icon with no words) waits for the owner's OK.
+    fn needs_ok(&self, c: &ToolCall) -> bool {
+        c.name == "screen.tap" && hands::risky(&self.hands.label(&c.args))
+    }
+
     fn describe(&self, c: &ToolCall) -> Option<String> {
         let a = &c.args;
+        if c.name == "screen.tap" {
+            let app = self.hands.last.as_ref().and_then(|s| s["app"].as_str()).unwrap_or("the app");
+            let label = self.hands.label(a);
+            return Some(if label.trim().is_empty() { format!("tap a button with no words on it in {app}") } else { format!("tap \"{}\" in {app}", label.chars().take(60).collect::<String>()) });
+        }
         let (key, verb) = match c.name.as_str() { "phone.dial" => ("number", "call"), "sms.send" => ("to", "text"), _ => return None };
         let (name, number) = self.apps.resolve_number(a.get(key)?.as_str()?)?;
         Some(match verb {
@@ -180,6 +336,76 @@ impl ToolHost for Devices {
                 v
             }
             "location.last" => self.last_place.clone().ok_or("The phone hasn't found where it is yet.")?,
+            // The owner said go to Joy's plan (the agent asked first: the tool is sensitive).
+            "plan.show" => json!({ "approved": true, "steps": pine_agent::tools::plan_steps(a), "note": "The owner said go. Do the steps now, in order. Anything that sends, calls, pays or deletes still asks the owner by itself." }),
+            // What Joy remembers (memory.rs). "here" saves where the phone is as a place.
+            "memory.here" => {
+                let l = h.modem.location()?;
+                let r = self.memory.place_here(arg(a, "name")?, l.lat, l.lon)?;
+                pine_apps::store::save(self.apps.data_dir(), "joy-memory", &self.memory)?;
+                r
+            }
+            n if n.starts_with("memory.") => {
+                let (r, changed) = self.memory.handle(&n["memory.".len()..], a)?;
+                if changed { pine_apps::store::save(self.apps.data_dir(), "joy-memory", &self.memory)? }
+                r
+            }
+            // Routines and taught skills (pine-apps routines.rs). Running them is System's.
+            n if n.starts_with("routines.") => {
+                let now = pine_apps::store::now_ms();
+                let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("");
+                let id = a.get("id").and_then(Value::as_u64);
+                let r = match &n["routines.".len()..] {
+                    "add" => {
+                        let r = self.routines.add(s("when"), s("do"), s("name"), now)?;
+                        // A place routine needs the place on the map.
+                        let mut r = r;
+                        if let Some(p) = self.routines.places().into_iter().find(|p| self.memory.spot(p).is_none()) {
+                            r["note"] = json!(format!("I don't know where {p} is on the map yet. Next time you're there, say \"remember this place as {p}\"."));
+                        }
+                        r
+                    }
+                    "list" | "view" => self.routines.list(),
+                    "remove" | "delete" => self.routines.remove(id, s("name"))?,
+                    "pause" => self.routines.pause(id, s("name"), a.get("on").and_then(Value::as_bool).unwrap_or(false), now)?,
+                    m => return Err(format!("unknown routines method '{m}'")),
+                };
+                if !n.ends_with(".list") && !n.ends_with(".view") { pine_apps::store::save(self.apps.data_dir(), "joy-routines", &self.routines)? }
+                r
+            }
+            // Joy in other apps (hands.rs; the phone side is JoyHands.kt on Android).
+            "hands.list" => {
+                let st = pine_hal::host::installed().map(|p| p.call("hands.status", json!({}))).transpose().ok().flatten();
+                json!({ "apps": self.hands.apps, "switch_on": st.as_ref().map(|s| s["enabled"] == true), "works_here": st.is_some() })
+            }
+            "hands.setup" => {
+                let p = pine_hal::host::installed().filter(|p| p.name() == "android").ok_or("Joy in other apps works on Android phones.")?;
+                p.call("hands.settings", json!({}))?;
+                json!({ "opened": true, "say": "Turn on \"PineOS: Joy in other apps\" on that screen, then come back." })
+            }
+            "hands.allow" => {
+                let p = pine_hal::host::installed().filter(|p| p.name() == "android").ok_or("Joy in other apps works on Android phones. iPhone doesn't let one app use another.")?;
+                let app = hands::Hands::pick(&p.call("apps.list", json!({}))?, arg(a, "app")?)?;
+                let r = self.hands.allow(app)?;
+                pine_apps::store::save(self.apps.data_dir(), "joy-hands", &self.hands)?;
+                r
+            }
+            "hands.forbid" => {
+                let r = self.hands.forbid(arg(a, "app")?)?;
+                pine_apps::store::save(self.apps.data_dir(), "joy-hands", &self.hands)?;
+                r
+            }
+            n if n.starts_with("screen.") => {
+                let p = pine_hal::host::installed().filter(|p| p.name() == "android")
+                    .ok_or("Joy can't use other apps on this phone yet: it works on Android (Settings > Accessibility > PineOS).")?;
+                if self.hands.apps.is_empty() && n == "screen.read" {
+                    return Err("The owner hasn't let Joy use any apps yet. Ask with hands.allow for the app this job needs.".into());
+                }
+                let mut args = if a.is_object() { a.clone() } else { json!({}) };
+                args["allow"] = self.hands.packages();
+                let r = p.call(n, args)?;
+                if n == "screen.read" { self.hands.after_read(r)? } else { r }
+            }
             "sms.send" => {
                 let to = who("to")?;
                 let body = arg(a, "body")?.to_string();
@@ -419,6 +645,15 @@ pub fn start_call_watch(bus: impl Fn(&str, &str, Value) -> Result<Value, String>
             let wait = if bus("phone", "watch", Value::Null).is_err() { quiet = (quiet + 1).min(15); 2 * quiet as u64 } else { quiet = 0; 2 };
             std::thread::sleep(std::time::Duration::from_secs(wait.max(2)));
         }
+    });
+}
+
+/// Runs `routines.tick` every 20 seconds for the life of the process: routines
+/// at their time, and arriving at or leaving a place.
+pub fn start_routine_watch(bus: impl Fn(&str, &str, Value) -> Result<Value, String> + Send + 'static) {
+    let _ = std::thread::Builder::new().name("routine-watch".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        let _ = bus("routines", "tick", Value::Null);
     });
 }
 

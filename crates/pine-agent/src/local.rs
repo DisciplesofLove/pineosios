@@ -47,12 +47,45 @@ fn plan(text: &str) -> Vec<Step> {
     vec![parse(text)]
 }
 
+fn routine(t: &str, lower: &str) -> Option<Step> {
+    let starts = ["when i say ", "whenever i say ", "every ", "each ", "when i get ", "when i leave ", "when i arrive ", "whenever ", "on weekdays ", "weekdays at "];
+    if !starts.iter().any(|p| lower.starts_with(p)) { return None }
+    // "when I say heading home, text Mom": the "do" comes after the first comma (or " then ").
+    let cut = lower.find(", ").map(|i| (i, 2)).or_else(|| lower.find(" then ").map(|i| (i, 6)))?;
+    let (when, what) = (t[..cut.0].trim(), t[cut.0 + cut.1..].trim());
+    if what.is_empty() { return None }
+    Some(call("routines.add", json!({ "when": when, "do": what })))
+}
+
+fn remember(t: &str, lower: &str) -> Option<Step> {
+    for p in ["remember this place as ", "remember this spot as ", "save this place as ", "this place is ", "remember here as "] {
+        if let Some(name) = lower.strip_prefix(p) {
+            let name = name.trim().trim_end_matches(['.', '!']).trim_start_matches("my ").trim();
+            if !name.is_empty() { return Some(call("memory.here", json!({ "name": name }))) }
+        }
+    }
+    let p = ["remember that ", "remember "].into_iter().find(|p| lower.starts_with(p))?;
+    let fact = t[p.len()..].trim().trim_end_matches('.');
+    let fl = fact.to_lowercase();
+    // The person or thing it's about: what comes before "'s" or " is ".
+    let cut = [fl.find("'s "), fl.find(" is "), fl.find(" lives "), fl.find(" likes ")].into_iter().flatten().min()?;
+    let name = fact[..cut].trim();
+    let name = name.strip_prefix("my ").or_else(|| name.strip_prefix("My ")).unwrap_or(name);
+    if name.is_empty() || name.split_whitespace().count() > 3 { return None }
+    let kind = if matches!(name.to_lowercase().as_str(), "i" | "me") { "me" } else if ["home", "work", "office", "gym", "school"].contains(&name.to_lowercase().as_str()) { "place" } else { "person" };
+    Some(call("memory.remember", json!({ "kind": kind, "name": name, "fact": fact })))
+}
+
 fn parse(text: &str) -> Step {
     let t = text.trim();
     let lower = t.to_lowercase();
     let words: Vec<&str> = t.split_whitespace().collect();
     let first = lower.split_whitespace().next().unwrap_or("");
 
+    // Routines and skills offline: "every weekday at 7am, what's my day", "when I say heading home, ...".
+    if let Some(step) = routine(t, &lower) { return step }
+    // What Joy remembers (offline too): "remember this place as home", "remember that Mom's birthday is May 3".
+    if let Some(step) = remember(t, &lower) { return step }
     // "call Mom on WhatsApp" is for the app, not the phone line.
     let in_app = [" on whatsapp", " on whats app", " on telegram"].iter().any(|w| lower.contains(w));
     if in_app { if let Some(step) = crate::apps::parse(t, &lower) { return step } }
@@ -84,13 +117,22 @@ fn parse(text: &str) -> Step {
 /// Joy Wireless questions: plan, data, SIM, signal, activation.
 fn carrier(lower: &str) -> Option<Step> {
     let has = |w: &str| lower.split(|c: char| !c.is_alphanumeric() && c != '-').any(|x| x == w);
+    // The plan named, if any: Joy Lite, Joy Data, or Joy.
+    let named = || if has("lite") { Some("joy-lite") } else if has("data") && !has("my") { Some("joy-data") }
+        else if lower.contains("joy plan") || lower.ends_with(" joy") || lower.contains("the joy ") { Some("joy") } else { None };
     if has("activate") || lower.contains("sign up") || lower.contains("start service") {
-        let plan = if has("unlimited") { Some("unlimited") } else if has("plus") { Some("plus") }
-            else if lower.contains("joy start") || lower.contains("start plan") { Some("start") } else { None };
-        return Some(match plan {
-            Some(p) => call("carrier.activate", json!({ "plan": format!("joy-{p}") })),
+        return Some(match named() {
+            Some(p) => call("carrier.activate", json!({ "plan": p })),
             None => call("carrier.plans", json!({})),
         });
+    }
+    // "Top up 2 GB", "buy 3 gigs of data", "add 1 GB".
+    if (has("top") && has("up")) || has("topup") || ((has("buy") || has("add")) && (has("gb") || has("gigs") || has("gig") || lower.contains("more data"))) {
+        let gb = lower.split(|c: char| !c.is_ascii_digit()).find_map(|n| n.parse::<u64>().ok()).unwrap_or(1);
+        return Some(call("carrier.topup", json!({ "gb": gb })));
+    }
+    if (has("switch") || has("change") || has("move")) && has("plan") {
+        return Some(match named() { Some(p) => call("carrier.change", json!({ "plan": p })), None => call("carrier.plans", json!({})) });
     }
     if has("plans") {
         return Some(call("carrier.plans", json!({})));
@@ -134,13 +176,17 @@ fn restart_note(p: &Value) -> &'static str {
 
 fn summarize_carrier(name: &str, r: &Value) -> Option<String> {
     Some(match name {
-        "carrier.plans" => format!("Joy Wireless plans: {}. Say \"activate Joy Plus\" (or Start, or Unlimited) to begin.", plan_list(r)),
+        "carrier.plans" => format!("Joy Wireless plans: {}. Say \"activate Joy\" (or Joy Lite, or Joy Data) to begin.", plan_list(r)),
+        "carrier.topup" => format!("Added {} GB of data for ${}. You have {:.1} GB this cycle now.", r["added_gb"], r["charged_cents"].as_u64().unwrap_or(0) / 100,
+            r["usage"]["data_cap_mb"].as_u64().unwrap_or(0) as f64 / 1024.0),
+        "carrier.change" => format!("Done: you're on {} now (${}/mo).", r["line"]["plan"]["name"].as_str().unwrap_or("the new plan"),
+            r["line"]["plan"]["price_cents"].as_u64().unwrap_or(0) / 100),
         "carrier.plan" => {
             if let Some(e) = r["sim"]["error"].as_str() { return Some(format!("I couldn't read the SIM: {e}")) }
             if r["sim"]["present"] == false { return Some("There's no SIM card in the phone. Put your Joy Wireless SIM in and ask me again.".into()) }
             let line = &r["line"];
             if line.is_null() {
-                return Some(format!("This SIM doesn't have Joy Wireless service yet. Plans: {}. Say \"activate Joy Plus\" to start.", plan_list(&r["plans"])));
+                return Some(format!("This SIM doesn't have Joy Wireless service yet. Plans: {}. Say \"activate Joy\" to start.", plan_list(&r["plans"])));
             }
             let plan = &line["plan"];
             let mut s = format!("You're on {} (${}/mo), number {}.", plan["name"].as_str().unwrap_or("?"),
@@ -212,6 +258,15 @@ fn summarize(call: &ToolCall, r: &Value) -> String {
             format!("You have {n} message(s).{latest}")
         }
         "notify.list" => format!("You have {} notification(s).", r.as_array().map_or(0, |a| a.len())),
+        "memory.remember" => "Got it, I'll remember that.".into(),
+        "memory.here" => format!("Saved where you are as {}.", r["place"].as_str().unwrap_or("that place")),
+        "memory.forget" => "Forgotten.".into(),
+        "routines.add" => {
+            let mut s = format!("Set up: {}, {}.", r["when"].as_str().unwrap_or(""), r["do"].as_str().unwrap_or(""));
+            if let Some(n) = r["note"].as_str() { s.push(' '); s.push_str(n) }
+            s
+        }
+        "routines.remove" => format!("Removed {}.", r["removed"].as_str().unwrap_or("it")),
         _ => format!("Done: {}.", crate::tools::describe(call)),
     }
 }
@@ -234,8 +289,31 @@ mod tests {
         assert_eq!(name("is VoLTE on?"), "carrier.network");
         assert_eq!(name("fix my data"), "carrier.setup");
         assert_eq!(name("scan wifi"), "wifi.scan");
-        match parse("activate Joy Plus") {
-            Step::Call(c) => assert_eq!(c.args["plan"], "joy-plus"),
+        match parse("remember that Mom's birthday is May 3") {
+            Step::Call(c) => { assert_eq!(c.name, "memory.remember"); assert_eq!(c.args["name"], "Mom"); assert_eq!(c.args["kind"], "person") }
+            s => panic!("{s:?}"),
+        }
+        match parse("remember that my gym is Planet Fitness on Main") {
+            Step::Call(c) => { assert_eq!(c.args["name"], "gym"); assert_eq!(c.args["kind"], "place") }
+            s => panic!("{s:?}"),
+        }
+        assert!(matches!(parse("Remember this place as home"), Step::Call(c) if c.name == "memory.here" && c.args["name"] == "home"));
+        // Anything else to remember stays a note.
+        assert!(matches!(parse("remember that the party went well and everyone came"), Step::Call(c) if c.name == "notes.add"));
+        match parse("When I say heading home, text Mom I'm on my way") {
+            Step::Call(c) => { assert_eq!(c.name, "routines.add"); assert_eq!(c.args["when"], "When I say heading home"); assert_eq!(c.args["do"], "text Mom I'm on my way") }
+            s => panic!("{s:?}"),
+        }
+        match parse("activate Joy Lite") {
+            Step::Call(c) => assert_eq!(c.args["plan"], "joy-lite"),
+            s => panic!("{s:?}"),
+        }
+        match parse("top up 2 GB") {
+            Step::Call(c) => { assert_eq!(c.name, "carrier.topup"); assert_eq!(c.args["gb"], 2) }
+            s => panic!("{s:?}"),
+        }
+        match parse("switch me to the Joy plan") {
+            Step::Call(c) => { assert_eq!(c.name, "carrier.change"); assert_eq!(c.args["plan"], "joy") }
             s => panic!("{s:?}"),
         }
     }

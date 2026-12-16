@@ -63,7 +63,7 @@ body { font-size: 14px; }
 .p-sheet.p-dragging { transition: none; }
 .p-sheet.p-closing { transition: transform .18s ease-in; transform: translateY(100%); }
 .p-chat { padding: 4px 14px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
-.p-msg { max-width: 82%; padding: 9px 12px; border-radius: 16px; line-height: 1.35; }
+.p-msg { max-width: 82%; padding: 9px 12px; border-radius: 16px; line-height: 1.35; white-space: pre-line; }
 .p-msg.you { align-self: flex-end; background: rgb(var(--j-a) / 0.28); border: 1px solid rgb(var(--j-a2) / 0.35); border-bottom-right-radius: 6px; }
 .p-msg.joy { align-self: flex-start; background: rgba(255,255,255,.07); border: 1px solid var(--j-glass-edge); border-bottom-left-radius: 6px; }
 .p-confirm { display: flex; gap: 8px; margin-top: 8px; }

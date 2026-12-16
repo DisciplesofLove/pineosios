@@ -31,7 +31,9 @@ await page.evaluate(() => { window.pineTestSend = j => window.pineHost(j); });
 
 const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
 const shot = async name => shots && page.screenshot({ path: `${shots}/${name}.png` });
-const settle = () => page.waitForTimeout(200);
+// Slower machines (GitHub's runners) set PINE_TEST_SLOW, e.g. 3, to give each step longer.
+const slow = Number(process.env.PINE_TEST_SLOW) || 1;
+const settle = () => page.waitForTimeout(200 * slow);
 const call = (method, args) => page.evaluate(([m, a]) => window.pine.send({ type: 'app_call', method: m, args: a }), [method, args]);
 const titles = () => page.$$eval('.sl-wrap', ws => ws.map(w => { const b = [...w.querySelectorAll('.sl-box')].find(x => x.textContent.trim()); return b ? b.textContent.trim() : ''; }));
 const deck = join(data, 'Files', 'Documents', 'Trip to Lisbon.pptx');

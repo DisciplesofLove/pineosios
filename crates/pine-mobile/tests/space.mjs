@@ -37,7 +37,20 @@ if (process.env.PINE_TEXT) await page.addStyleTag({ content: `.pm-spacepage .p-a
 
 const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
 const shot = async name => shots && (!process.env.SHOT_ONLY || new RegExp(process.env.SHOT_ONLY).test(name)) && page.screenshot({ path: `${shots}/${name}.png` });
-const settle = () => page.waitForTimeout(400);
+// Slower machines (GitHub's runners) set PINE_TEST_SLOW, e.g. 3, to give each step longer.
+const slow = Number(process.env.PINE_TEST_SLOW) || 1;
+const settle = () => page.waitForTimeout(400 * slow);
+// Where an icon is once the space has stopped turning to it: a slow machine is still mid-turn after a fixed wait.
+const stillBox = async sel => {
+  let last = await page.locator(sel).boundingBox();
+  for (let i = 0; i < 50; i++) {
+    await page.waitForTimeout(100);
+    const now = await page.locator(sel).boundingBox();
+    if (now && last && Math.abs(now.x - last.x) < 0.5 && Math.abs(now.y - last.y) < 0.5) return now;
+    last = now;
+  }
+  return last;
+};
 await settle();
 
 check(await page.isVisible('.pm-spacepage'), 'home is Joy Space');
@@ -100,14 +113,17 @@ await page.click('.pm-dclose'); await settle();
 
 // Take an app off the home screen, then put it back from All apps.
 const hold = async sel => {
-  await page.evaluate(s => { const b = document.querySelector(s); if (b && b.dataset.key) window.pineSpace.face(b.dataset.key); }, sel); await page.waitForTimeout(450);
-  const bx = await page.locator(sel + ' > i').boundingBox();
+  await page.evaluate(s => { const b = document.querySelector(s); if (b && b.dataset.key) window.pineSpace.face(b.dataset.key); }, sel); await page.waitForTimeout(450 * slow);
+  const bx = await stillBox(sel + ' > i');
   await page.mouse.move(bx.x + bx.width / 2, bx.y + bx.height / 2); await page.mouse.down(); await page.waitForTimeout(750); await page.mouse.up(); await settle();
   if (!(await page.isVisible('.pm-send'))) console.log('HOLD-DEBUG', sel, JSON.stringify(sent.slice(-4)), await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e && (e.className + ' ' + (e.closest('[data-key]') || {}).dataset?.key); }, [bx.x + bx.width / 2, bx.y + bx.height / 2]));
 };
 await hold('.pm-spacepage .p-app[data-app=calc]');
-await page.click('.pm-send >> text=Remove from home screen'); await settle();
-check(!(await page.locator('.pm-spacepage .p-app[data-app=calc]').count()) && await page.isVisible('.p-toast >> text=still in All apps'), 'Calculator comes off the home screen');
+await page.click('.pm-send >> text=Remove from home screen');
+// Catch the toast as it shows: on a slow machine the next refresh can clear it before a fixed wait ends.
+const offToast = await page.waitForSelector('.p-toast >> text=still in All apps', { timeout: 5000 }).then(() => true, () => false);
+await settle();
+check(!(await page.locator('.pm-spacepage .p-app[data-app=calc]').count()) && offToast, 'Calculator comes off the home screen');
 await page.click('.pm-shead .pm-all'); await page.waitForSelector('.pm-drawer .pm-sapp[data-app=calc]');
 { const bx = await page.locator('.pm-sapp[data-app=calc] i').boundingBox();
   await page.mouse.move(bx.x + bx.width / 2, bx.y + bx.height / 2); await page.mouse.down(); await page.waitForTimeout(750); await page.mouse.up(); await settle(); }
@@ -155,7 +171,8 @@ check(!(await page.locator('.pm-door:visible').count()), 'moving it back removes
 // Press and hold, then drag: the app goes where it is dropped and stays there.
 const mid = sel => page.locator(sel).evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
 const drag = async (sel, to, shotName) => {
-  await page.evaluate(s => { const b = document.querySelector(s); if (b && b.dataset.key) window.pineSpace.face(b.dataset.key); }, sel); await page.waitForTimeout(450);
+  await page.evaluate(s => { const b = document.querySelector(s); if (b && b.dataset.key) window.pineSpace.face(b.dataset.key); }, sel); await page.waitForTimeout(450 * slow);
+  await stillBox(sel + ' > i');
   const from = await mid(sel + ' > i');
   if (typeof to === 'function') to = await to();
   await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.waitForTimeout(750);
@@ -427,9 +444,35 @@ check(!(await page.isVisible('.pm-visitbar')) && !(await page.locator('.pm-host'
 
 // Web apps keep their brand: WhatsApp's site icon.
 check(await page.evaluate(() => { const b = [...document.querySelectorAll('.pm-spacepage .p-app.web')].find(b => /WhatsApp/.test(b.textContent)); const i = b && b.querySelector('i'); return !!i && i.classList.contains('has') && /whatsapp/.test(getComputedStyle(i).backgroundImage); }), "WhatsApp shows its website's icon when the phone doesn't have the app");
+// Any web app keeps its brand: the phone reads the logo the site's own page names
+// (here only in the page's <link rel=icon>: no /apple-touch-icon.png, no /favicon.ico).
+{ const http = await import('node:http');
+  const site = http.createServer((q, r) => {
+    if (q.url.startsWith('/app')) { r.writeHead(200, { 'content-type': 'text/html' }); return r.end('<!doctype html><html><head><title>Brand</title><link rel="icon" sizes="192x192" href="../img/brand-192.png"><link rel="stylesheet" href="x.css"></head><body>hi</body></html>'); }
+    if (q.url === '/img/brand-192.png') { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(greenPng); }
+    r.writeHead(404); r.end();
+  });
+  await new Promise(ok => site.listen(0, '127.0.0.1', ok));
+  const at = `http://127.0.0.1:${site.address().port}/app/`;
+  await page.evaluate(u => window.pine.send({ type: 'app_call', method: 'store.add', args: { name: 'Brandy', url: u } }), at);
+  await page.waitForTimeout(800);
+  await page.evaluate(() => window.pine.send({ type: 'back' })); await page.waitForTimeout(600);
+  let st = null;
+  for (let k = 0; k < 30 && !(st && st.has); k++) { await page.waitForTimeout(300); st = await page.evaluate(() => { const x = [...document.querySelectorAll('i[data-site*="127.0.0.1"]')][0]; return x ? { has: x.classList.contains('has'), bg: getComputedStyle(x).backgroundImage.slice(0, 30) } : null; }); }
+  check(st && st.has && st.bg.startsWith('url("data:image/png'), `an app you add keeps its logo, found on its own page (${st && st.bg})`);
+  // The Joy Store shows each app's logo too.
+  await page.evaluate(() => window.pine.send({ type: 'open', app: 'store' })); await page.waitForTimeout(900);
+  let ok2 = false;
+  for (let k = 0; k < 20 && !ok2; k++) { await page.waitForTimeout(200); ok2 = await page.evaluate(() => [...document.querySelectorAll('.a-store-card')].some(c => /Brandy/.test(c.textContent) && c.querySelector('i.has')) && [...document.querySelectorAll('.a-store-card')].some(c => /WhatsApp/.test(c.textContent) && c.querySelector('i.has'))); }
+  check(ok2, 'the Joy Store shows each app with its logo');
+  await shot('store-logos');
+  await page.evaluate(() => window.pine.send({ type: 'app_call', method: 'store.remove', args: { id: 'brandy' } })); await page.waitForTimeout(500);
+  await page.evaluate(() => window.pine.send({ type: 'back' })); await page.waitForTimeout(800);
+  site.close(); }
 // Telegram and WhatsApp show their own icons when the phone has them installed.
 await page.evaluate(() => { const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d'); g.fillStyle = '#29a9eb'; g.beginPath(); g.arc(48, 48, 46, 0, 7); g.fill(); const url = c.toDataURL(); window.PineAndroid = { post: j => window.pineTestSend(j), icon: p => p === 'org.telegram.messenger' ? url : '' }; });
-await page.evaluate(() => window.pine.send({ type: 'refresh' })); await page.waitForTimeout(800);
+// A redraw (a quiet refresh that changes nothing leaves the page alone).
+await page.evaluate(() => window.pine.send({ type: 'back' })); await page.waitForTimeout(800);
 { const tg = page.locator('.pm-spacepage .p-app.web i').filter({ hasText: 'T' }).first();
   let st = null;
   for (let k = 0; k < 20 && !(st && st.bg.startsWith('url("data')); k++) { if (k) await page.waitForTimeout(150); st = await page.evaluate(() => { const all = [...document.querySelectorAll('.pm-spacepage .p-app.web')].filter(b => /Telegram/.test(b.textContent)); const x = all.length && all[0].querySelector('i'); return x ? { n: all.length, has: x.classList.contains('has'), inline: x.style.backgroundImage.slice(0, 20), bg: getComputedStyle(x).backgroundImage.slice(0, 30) } : null; }); }

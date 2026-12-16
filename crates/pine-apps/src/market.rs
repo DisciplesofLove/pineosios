@@ -57,7 +57,9 @@ pub struct Tile { pub id: String, pub name: String, pub letter: String, pub hue:
     #[serde(default)] pub site: String }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct StoreRow { pub id: String, pub name: String, pub about: String, pub category: String, pub developer: String, pub letter: String, pub hue: u16, pub installed: bool, pub joy: Vec<String> }
+pub struct StoreRow { pub id: String, pub name: String, pub about: String, pub category: String, pub developer: String, pub letter: String, pub hue: u16, pub installed: bool, pub joy: Vec<String>,
+    /// For the app's logo: its Android package and web address.
+    #[serde(default)] pub package: String, #[serde(default)] pub site: String }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct StoreView { pub installed: Vec<StoreRow>, pub catalog: Vec<StoreRow>, pub source: Option<String>, pub error: Option<String> }
@@ -145,7 +147,7 @@ impl Store {
     fn row(&self, a: &StoreApp) -> StoreRow {
         StoreRow { id: a.id.clone(), name: a.name.clone(), about: a.about.clone(), category: a.category.clone(), developer: a.developer.clone(),
             letter: a.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), hue: hue(&a.id), installed: self.is_installed(&a.id),
-            joy: a.actions.iter().map(|x| x.name.clone()).collect() }
+            joy: a.actions.iter().map(|x| x.name.clone()).collect(), package: a.android.clone().unwrap_or_default(), site: a.url.clone() }
     }
 
     fn launch(a: &StoreApp, url: String) -> Value { json!({ "launch": url, "package": a.android, "app": a.name }) }
