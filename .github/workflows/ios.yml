@@ -23,7 +23,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 100  # a first build on a new branch has no Rust cache and takes about 75 minutes
     env:
       BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'io.joymarketplace.joy' }}
     steps:
