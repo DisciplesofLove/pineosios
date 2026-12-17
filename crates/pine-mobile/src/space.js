@@ -770,9 +770,12 @@
     } catch (_) { return null; }
   }
   function visitTiles(v) {
-    return (v.apps || []).slice(0, 24).map(([label, emo], k) => {
+    return (v.apps || []).slice(0, 24).map(([label, emo, site, pkg], k) => {
       const b = document.createElement('button'); b.className = 'p-app pm-visit-app'; b.dataset.key = 'visit:' + k;
       const i = document.createElement('i'); i.textContent = String(emo || label[0] || '★').slice(0, 4); i.className = 'pm-emo';
+      // Their app's logo: the same app on this phone, else its website's icon.
+      if (typeof site === 'string' && /^https?:\/\/[^\s"'<>]{1,200}$/.test(site)) i.dataset.site = site;
+      if (typeof pkg === 'string' && /^[A-Za-z0-9_.]{1,100}$/.test(pkg)) i.dataset.icon = pkg;
       const sp = document.createElement('span'); sp.textContent = String(label).slice(0, 24);
       const sub = document.createElement('small'); sub.className = 'pm-sub'; sub.textContent = v.n ? v.n + "'s app" : 'Their app';
       b.appendChild(i); b.appendChild(sp); b.appendChild(sub);
@@ -792,7 +795,9 @@
       if (+b.dataset.screen !== 0 || apps.length >= 16) return;
       const label = (b.querySelector('span') || {}).textContent || '', i = b.querySelector('i');
       const emo = b.dataset.app && EMOJI[b.dataset.app] ? EMOJI[b.dataset.app] : i && i.classList.contains('pm-emo') ? i.textContent : (label[0] || '★').toUpperCase();
-      if (label) apps.push([label.slice(0, 24), emo]);
+      // The logo travels as where to find it: the app's website and its Android package.
+      const site = i && i.dataset.site || '', pkg = i && i.dataset.icon || b.dataset.pkg || '';
+      if (label) apps.push(site || pkg ? [label.slice(0, 24), emo, site.slice(0, 200), pkg.slice(0, 100)] : [label.slice(0, 24), emo]);
     });
     const v = { v: 1, n: (me || '').slice(0, 24), a: avatarId, o: outfit, t: worldOf(0), apps, m: (msg || 'Welcome to my Joy Space!').slice(0, 80) };
     const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(v)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

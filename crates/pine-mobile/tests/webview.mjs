@@ -28,7 +28,9 @@ await page.evaluate(() => { window.pineTestSend = j => window.pineHost(j); });
 
 const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
 const shot = async name => shots && page.screenshot({ path: `${shots}/${name}.png` });
-const settle = () => page.waitForTimeout(150);
+// Slower machines (GitHub's runners) set PINE_TEST_SLOW, e.g. 3, to give each step longer.
+const slow = Number(process.env.PINE_TEST_SLOW) || 1;
+const settle = () => page.waitForTimeout(150 * slow);
 
 check(await page.isVisible('.pm-spacepage') && await page.isVisible('.p-ask >> text=Ask Joy'), 'home screen renders (Joy Space)');
 check(/\d/.test(await page.textContent('.p-status > span:first-child')), 'clock filled in from the device');
@@ -144,6 +146,28 @@ for (const k of ['5', '5', '5', '0', '1']) await page.click(`.p-keys .p-key:text
 check((await page.textContent('.p-number')) === '55501', 'dialer keeps digits');
 await page.waitForTimeout(3300); // a background refresh must not wipe them
 check((await page.textContent('.p-number')) === '55501', 'digits survive refresh');
+// Real fingers: the digit goes in as the finger lands, even when the next finger lands
+// before this one lifts, or the finger slides off the key (no click comes then).
+{
+  const cdp = await page.context().newCDPSession(page);
+  const at = async k => { const r = await page.locator(`.p-keys .p-key:text-is("${k}")`).boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  const [p7, p8, p9] = [await at('7'), await at('8'), await at('9')];
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  await touch('touchStart', [{ ...p7, id: 1 }]);
+  await touch('touchStart', [{ ...p7, id: 1 }, { ...p8, id: 2 }]);
+  await touch('touchEnd', [{ ...p8, id: 2 }]);
+  await touch('touchEnd', []);
+  await touch('touchStart', [{ ...p9, id: 3 }]);
+  await touch('touchMove', [{ x: p9.x + 30, y: p9.y + 40, id: 3 }]);
+  await touch('touchEnd', []);
+  await settle();
+  check((await page.textContent('.p-number')) === '55501789', 'overlapping and sliding taps all count, once each');
+  const del = await page.locator('.p-key[aria-label=Delete]').boundingBox();
+  for (let i = 0; i < 3; i++) { await touch('touchStart', [{ x: del.x + 20, y: del.y + 20, id: 4 }]); await touch('touchEnd', []); }
+  await settle();
+  check((await page.textContent('.p-number')) === '55501', 'Delete takes one digit per press');
+  await cdp.detach();
+}
 await page.click('.p-call'); await page.waitForSelector('.p-call.end');
 check(sent.some(a => a.type === 'dial' && a.number === '55501'), 'dial action carries the number');
 await shot('mobile-call');
@@ -155,20 +179,27 @@ await page.click('.p-net >> text=HomeNet'); await page.waitForSelector('text=Con
 check(true, 'joined Wi-Fi from Settings');
 await shot('mobile-settings');
 
-// My plan (Joy Wireless): pick a plan, then apply the carrier settings.
+// My plan (Joy Wireless). Closed until Reach is connected (JOY_WIRELESS=on
+// opens it): then it says "coming soon" and offers nothing to buy.
 await page.click('.p-back'); await settle();
 await page.click('.p-app[data-app=plan]');
 await page.waitForSelector('.p-plan-page');
-if (await page.locator('.p-offer').count()) {
-  await page.click('.p-offer >> nth=0');
-  await page.waitForSelector('.p-plan-name');
-  check(sent.some(a => a.type === 'activate' && a.plan), 'activating a plan sends its id');
+if (!/^(on|1|open|yes)$/i.test(process.env.JOY_WIRELESS || '')) {
+  check(await page.isVisible('text=Joy Wireless is coming soon'), 'My plan says Joy Wireless is coming soon');
+  check(await page.locator('.p-offer').count() === 0, 'no plans to buy while Joy Wireless is closed');
+  await shot('mobile-plan');
+} else {
+  if (await page.locator('.p-offer').count()) {
+    await page.click('.p-offer >> nth=0');
+    await page.waitForSelector('.p-plan-name');
+    check(sent.some(a => a.type === 'activate' && a.plan), 'activating a plan sends its id');
+  }
+  check(await page.isVisible('.p-plan-name'), 'My plan shows the active plan');
+  await shot('mobile-plan');
+  await page.click('.p-plan-page .p-wide:not(.primary)');
+  await page.waitForSelector('.p-toast >> text=settings applied');
+  check(sent.some(a => a.type === 'setup_carrier'), 'Fix mobile data sends carrier setup');
 }
-check(await page.isVisible('.p-plan-name'), 'My plan shows the active plan');
-await shot('mobile-plan');
-await page.click('.p-plan-page .p-wide:not(.primary)');
-await page.waitForSelector('.p-toast >> text=settings applied');
-check(sent.some(a => a.type === 'setup_carrier'), 'Fix mobile data sends carrier setup');
 await page.click('.p-back'); await settle();
 await page.click('.p-app[data-app=settings]'); await page.waitForSelector('.pm-form');
 
@@ -191,7 +222,10 @@ const gateway = http.createServer((req, res) => {
     if (req.url === '/v1/atom/tasks/run-7') return send(200, { id: 'run-7', status: 'waiting', summary: 'Found the 3pm with Sam.', waiting_on: 'send Sam an email about Friday' });
     if (req.url === '/v1/apps') return send(200, { apps: [{ id: 'jc-flower-bar', name: 'Flower Bar', url: `http://${req.headers.host}/apps/tok/`, about: 'Made in App Builder' }] });
     if (req.url === '/v1/models') return send(200, { data: [{ id: 'joycreate' }, { id: 'joy-ai' }, { id: 'assistant' }] });
-    send(200, { choices: [{ message: { role: 'assistant', content: answers.shift() || 'ok' } }] });
+    // Only Joy's own questions get the scripted answers: the phone's background
+    // calls (the PC link's /v1/phone/jobs) used to take them first on a slow machine.
+    if (req.url === '/v1/chat/completions') return send(200, { choices: [{ message: { role: 'assistant', content: answers.shift() || 'ok' } }] });
+    send(200, { choices: [{ message: { role: 'assistant', content: 'ok' } }] });
   });
 });
 await new Promise(r => gateway.listen(0, '127.0.0.1', r));
@@ -255,7 +289,8 @@ await page.click('.pm-stab[data-tab=space]'); await page.waitForTimeout(320);
   check(await page.isVisible('.pm-pick >> text=Tap the app to put on a new screen'), 'it asks which app goes on the new screen');
   await page.waitForTimeout(3300); // the question survives a background refresh
   check(await page.isVisible('.pm-pick'), 'the question stays up through a refresh');
-  await page.click('.pm-page:not(.pm-today) .p-app[data-app=calc]', { force: true }); await page.waitForTimeout(400);
+  // Tap the icon itself: Joy walks around the space and can stand in front of it.
+  await page.locator('.pm-page:not(.pm-today) .p-app[data-app=calc]').dispatchEvent('click'); await page.waitForTimeout(400);
   check(Number(await ringOf('calc')) > 0 && !(await page.isVisible('.p-page')) && !(await page.isVisible('.pm-pick')), 'the tapped app lands on a new screen, without opening the app');
   await page.click('.pm-dotadd'); await page.click('.pm-edit-group');
   await page.click('.p-app[data-app=calc]', { force: true }); await settle();

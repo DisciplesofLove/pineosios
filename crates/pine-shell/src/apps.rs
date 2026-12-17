@@ -524,7 +524,7 @@ fn Browser(v: BrowserView) -> Element {
         div { class: "a-tiles",
             for b in v.bookmarks.iter() {
                 button { key: "{b.url}", class: "a-tile", "data-call": "browser.open", "data-args": args(json!({ "url": b.url })),
-                    i { style: "--h: {b.hue}", "{b.letter}" } span { "{b.title}" }
+                    i { style: "--h: {b.hue}", "data-site": "{b.url}", "{b.letter}" } span { "{b.title}" }
                 }
             }
         }
@@ -532,7 +532,7 @@ fn Browser(v: BrowserView) -> Element {
             h4 { "Recent" }
             for (i, h) in v.history.iter().enumerate() {
                 button { key: "{i}", class: "a-file", "data-call": "browser.open", "data-args": args(json!({ "url": h.url })),
-                    i { class: "a-avatar", style: "--h: {h.hue}", "{h.letter}" }
+                    i { class: "a-avatar", style: "--h: {h.hue}", "data-site": "{h.url}", "{h.letter}" }
                     div { class: "grow", b { "{h.title}" } small { "{h.host} · {h.when}" } }
                 }
             }
@@ -568,7 +568,8 @@ fn SearchPage(v: SearchView) -> Element {
         }
         for (i, h) in v.hits.iter().enumerate() {
             button { key: "{i}", class: "a-file a-hit {h.kind}", "data-call": "search.go", "data-args": args(json!({ "kind": h.kind, "id": h.id })),
-                i { class: "a-file-icon", {icon(hit_icon(&h.kind))} }
+                if h.site.is_empty() { i { class: "a-file-icon", {icon(hit_icon(&h.kind))} } }
+                else { i { class: "a-file-icon a-logo", "data-icon": "{h.package}", "data-site": "{h.site}", {icon(hit_icon(&h.kind))} } }
                 div { class: "grow", b { "{h.title}" } small { "{h.sub}" } }
             }
         }
@@ -581,7 +582,7 @@ fn SearchPage(v: SearchView) -> Element {
 fn StoreCard(a: pine_apps::market::StoreRow) -> Element {
     rsx! {
         div { class: "a-store-card p-glass",
-            i { class: "a-tile-icon", style: "--h: {a.hue}", "{a.letter}" }
+            i { class: "a-tile-icon", style: "--h: {a.hue}", "data-icon": "{a.package}", "data-site": "{a.site}", "{a.letter}" }
             div { class: "grow",
                 b { "{a.name}" }
                 small { if a.developer.is_empty() { "{a.category}" } else { "{a.category} · {a.developer}" } }

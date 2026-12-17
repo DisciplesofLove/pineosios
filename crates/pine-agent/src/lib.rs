@@ -37,6 +37,9 @@ pub enum Msg {
     Assistant { text: String },
     /// A tool the agent called, and what came back.
     Tool { call: ToolCall, result: Value },
+    /// What Joy remembers that bears on the next request (people, places,
+    /// routines the owner told her). It comes just before that request.
+    Known { text: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +54,9 @@ pub trait ToolHost {
     fn execute(&mut self, call: &ToolCall) -> Result<Value, String>;
     /// The host's own wording for a confirmation ("call Mom (+1 555 0100)").
     fn describe(&self, _call: &ToolCall) -> Option<String> { None }
+    /// A call that needs the owner's OK even though its tool usually doesn't,
+    /// like a tap on a "Send" or "Pay" button inside another app.
+    fn needs_ok(&self, _call: &ToolCall) -> bool { false }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -72,14 +78,34 @@ pub struct Agent {
 
 impl Agent {
     pub fn new(backend: Box<dyn AiBackend>) -> Self {
-        Agent { backend, history: Vec::new(), pending: None, auto_approve: false, max_steps: 6 }
+        // Long jobs in other apps (open, read the screen, tap, type) take more steps.
+        Agent { backend, history: Vec::new(), pending: None, auto_approve: false, max_steps: 16 }
     }
+
+    /// An action is waiting for the owner's yes or no.
+    pub fn waiting(&self) -> bool { self.pending.is_some() }
 
     pub fn backend_name(&self) -> &str { self.backend.name() }
 
     pub fn ask(&mut self, text: &str, host: &mut dyn ToolHost) -> Result<Outcome, String> {
+        self.ask_knowing(text, "", host)
+    }
+
+    /// `ask`, with what Joy remembers that bears on it (see [`Msg::Known`]).
+    pub fn ask_knowing(&mut self, text: &str, known: &str, host: &mut dyn ToolHost) -> Result<Outcome, String> {
         self.pending = None;
+        // Only the newest memory note is kept: older ones are stale and cost tokens.
+        self.history.retain(|m| !matches!(m, Msg::Known { .. }));
+        if !known.trim().is_empty() { self.history.push(Msg::Known { text: known.trim().into() }) }
         self.history.push(Msg::User { text: text.into() });
+        // Keep the conversation from growing without end: drop the oldest
+        // requests whole (a request, the tools it used and the answer).
+        if self.history.len() > 80 {
+            let from = self.history.len() - 60;
+            if let Some(cut) = self.history[from..].iter().position(|m| matches!(m, Msg::User { .. } | Msg::Known { .. })) {
+                self.history.drain(..from + cut);
+            }
+        }
         self.run(host)
     }
 
@@ -108,8 +134,12 @@ impl Agent {
                 Step::Call(call) => {
                     let spec = specs.iter().find(|s| s.name == call.name)
                         .ok_or_else(|| format!("unknown tool '{}'", call.name))?;
-                    if spec.sensitive && !self.auto_approve {
-                        let prompt = format!("Should I {}?", host.describe(&call).unwrap_or_else(|| tools::describe(&call)));
+                    if (spec.sensitive || host.needs_ok(&call)) && !self.auto_approve {
+                        let prompt = match call.name.as_str() {
+                            // A plan reads as a list with its own question.
+                            "plan.show" => tools::describe(&call),
+                            _ => format!("Should I {}?", host.describe(&call).unwrap_or_else(|| tools::describe(&call))),
+                        };
                         self.pending = Some(call.clone());
                         return Ok(Outcome::NeedsConfirmation { call, prompt });
                     }

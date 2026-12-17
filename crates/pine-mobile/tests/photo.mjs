@@ -46,7 +46,9 @@ await page.evaluate(() => { window.pineTestSend = j => window.pineHost(j); });
 
 const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
 const shot = async name => shots && page.screenshot({ path: `${shots}/${name}.png` });
-const settle = () => page.waitForTimeout(250);
+// Slower machines (GitHub's runners) set PINE_TEST_SLOW, e.g. 3, to give each step longer.
+const slow = Number(process.env.PINE_TEST_SLOW) || 1;
+const settle = () => page.waitForTimeout(250 * slow);
 const canvas = () => page.evaluate(() => { const c = document.querySelector('.ph-canvas'); return c ? [c.width, c.height] : null; });
 // The color in the middle of the left quarter of the preview.
 const pixel = () => page.evaluate(() => { const c = document.querySelector('.ph-canvas'); return [...c.getContext('2d').getImageData(Math.floor(c.width / 4), Math.floor(c.height / 2), 1, 1).data]; });

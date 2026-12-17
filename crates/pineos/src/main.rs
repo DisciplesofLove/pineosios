@@ -73,6 +73,13 @@ fn daemon() -> Res {
             match sys.lock().unwrap().handle(&req) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
         });
     }
+    {
+        let sys = sys.clone();
+        system::start_routine_watch(move |service, method, params| {
+            let req = Request { service: service.into(), method: method.into(), params };
+            match sys.lock().unwrap().handle(&req) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
+        });
+    }
     serve(sys)?.join().ok();
     Ok(())
 }

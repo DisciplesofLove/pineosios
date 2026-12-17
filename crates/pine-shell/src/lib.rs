@@ -192,7 +192,8 @@ fn AppIcon(id: &'static str, label: &'static str, path: &'static str) -> Element
 fn StatusBar(state: ShellState) -> Element {
     let pct = format!("--pct: {}", state.battery as f32 / 100.0);
     let ai_class = if state.ai_online { "p-ai on" } else { "p-ai" };
-    let ai_label = if state.ai_online { "World AI" } else { "Offline AI" };
+    // "local:credit": the PC answered but its AI account is out of credit.
+    let ai_label = if state.ai_online { "World AI" } else if state.ai == "local:credit" { "Out of credit" } else { "Offline AI" };
     rsx! {
         div { class: "p-status",
             span { "{state.time}" }

@@ -31,7 +31,9 @@ await page.setContent(first.includes('<head>') ? first.replace('<head>', '<head>
 
 const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
 const shot = async name => shots && page.screenshot({ path: `${shots}/${name}.png` });
-const settle = () => page.waitForTimeout(150);
+// Slower machines (GitHub's runners) set PINE_TEST_SLOW, e.g. 3, to give each step longer.
+const slow = Number(process.env.PINE_TEST_SLOW) || 1;
+const settle = () => page.waitForTimeout(150 * slow);
 const ev = e => page.evaluate(x => pineVoice.event(JSON.stringify({ speak: true, wake: false, available: true, ...x })), e);
 const last = what => [...voice].reverse().find(c => c.do === what);
 

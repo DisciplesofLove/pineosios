@@ -53,7 +53,9 @@ await page.setContent(await next());
 await page.evaluate(() => { window.pineTestSend = j => window.pineHost(j); });
 const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
 const shot = async name => shots && page.screenshot({ path: `${shots}/${name}.png` });
-const settle = () => page.waitForTimeout(250);
+// Slower machines (GitHub's runners) set PINE_TEST_SLOW, e.g. 3, to give each step longer.
+const slow = Number(process.env.PINE_TEST_SLOW) || 1;
+const settle = () => page.waitForTimeout(250 * slow);
 
 // The home screen keeps its apps: one notification shows, the rest are a tap away on the rundown.
 {

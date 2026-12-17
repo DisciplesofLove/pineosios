@@ -6,10 +6,14 @@
 //! says so once, and says plainly when a request needs the PC. Its `name()`
 //! is "local" while offline, so the status bar shows "Offline AI".
 //!
+//! When the PC answers but the AI account behind it is out of credit, it
+//! does the same, but says so ("out of credit", not "can't reach your PC"),
+//! and its `name()` is "local:credit" so the status bar shows "Out of credit".
+//!
 //! While offline it tries the PC again on a request at most every
 //! `RETRY` so each message doesn't wait for a connection timeout.
 use crate::local::{LocalBackend, HELP};
-use crate::remote::{is_unreachable, RemoteBackend};
+use crate::remote::{is_out_of_credit, is_unreachable, RemoteBackend};
 use crate::{tools::ToolSpec, AiBackend, Msg, Step};
 use std::time::{Duration, Instant};
 
@@ -20,6 +24,13 @@ pub const NEEDS_PC: &str = "I can't reach your PC right now, and that needs it. 
 
 pub const PHONE_AI_NOTE: &str = "I can't reach your PC right now, so this is from the phone's own AI.";
 
+pub const NO_CREDIT_NOTE: &str = "Joy's AI on your PC is out of credit, so I'm using the phone's offline helper.";
+pub const NEEDS_CREDIT: &str = "Joy's AI on your PC is out of credit, and that needs it. Top up the AI account JoyCreate uses, or add a backup model in JoyCreate Settings. Until then I can call and text, set timers and alarms, take notes, keep your calendar, open apps and web pages, and check the battery and Wi-Fi.";
+pub const PHONE_AI_CREDIT_NOTE: &str = "Joy's AI on your PC is out of credit, so this is from the phone's own AI.";
+
+/// The PC can't answer: it can't be reached, or its AI is out of credit.
+fn falls_back(err: &str) -> bool { is_unreachable(err) || is_out_of_credit(err) }
+
 /// The phone's on-device language model, when it has one (platform call
 /// `ai.ask`). Only words: it can't use the phone's tools.
 fn phone_ai(history: &[Msg]) -> Option<String> {
@@ -29,7 +40,7 @@ fn phone_ai(history: &[Msg]) -> Option<String> {
     let before: Vec<serde_json::Value> = history[..at].iter().rev().take(6).rev().filter_map(|m| match m {
         Msg::User { text } => Some(serde_json::json!({ "who": "owner", "text": text })),
         Msg::Assistant { text } => Some(serde_json::json!({ "who": "joy", "text": text })),
-        Msg::Tool { .. } => None,
+        Msg::Tool { .. } | Msg::Known { .. } => None,
     }).collect();
     let v = host.call("ai.ask", serde_json::json!({ "prompt": text, "history": before })).ok()?;
     v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from)
@@ -44,40 +55,52 @@ pub struct Fallback {
     told: bool,
     /// The current request is being answered offline.
     local_turn: bool,
+    /// The PC answered, but its AI is out of credit.
+    no_credit: bool,
 }
 
 impl Fallback {
     pub fn new(remote: RemoteBackend) -> Self { Self::with(Box::new(remote)) }
 
     pub(crate) fn with(remote: Box<dyn AiBackend>) -> Self {
-        Fallback { remote, local: LocalBackend, offline_since: None, told: false, local_turn: false }
+        Fallback { remote, local: LocalBackend, offline_since: None, told: false, local_turn: false, no_credit: false }
     }
 
     pub fn offline(&self) -> bool { self.offline_since.is_some() }
+
+    /// Offline because the AI account behind the PC is out of credit.
+    pub fn out_of_credit(&self) -> bool { self.offline() && self.no_credit }
+
+    fn notes(&self) -> (&'static str, &'static str, &'static str) {
+        if self.no_credit { (NO_CREDIT_NOTE, NEEDS_CREDIT, PHONE_AI_CREDIT_NOTE) } else { (OFFLINE_NOTE, NEEDS_PC, PHONE_AI_NOTE) }
+    }
 
     fn answer_offline(&mut self, history: &[Msg], tools: &[ToolSpec], first_step: bool) -> Result<Step, String> {
         let at = history.iter().rposition(|m| matches!(m, Msg::User { .. }));
         // The PC already did part of this request: don't let the offline
         // helper start it over.
         let started = at.is_some_and(|i| history[i + 1..].iter().any(|m| matches!(m, Msg::Tool { .. })));
-        if first_step && started { return Ok(Step::Reply(NEEDS_PC.into())) }
+        let (offline_note, needs_pc, phone_ai_note) = self.notes();
+        if first_step && started { return Ok(Step::Reply(needs_pc.into())) }
         self.local_turn = true;
         Ok(match self.local.next_step(history, tools)? {
             // Not one of the offline helper's jobs: the phone's own AI
             // (Apple Intelligence on iPhone) answers if it has one.
             Step::Reply(t) if t == HELP => match phone_ai(history) {
-                Some(a) if !self.told => { self.told = true; Step::Reply(format!("{PHONE_AI_NOTE} {a}")) }
+                Some(a) if !self.told => { self.told = true; Step::Reply(format!("{phone_ai_note} {a}")) }
                 Some(a) => Step::Reply(a),
-                None => Step::Reply(NEEDS_PC.into()),
+                None => Step::Reply(needs_pc.into()),
             },
-            Step::Reply(t) if !self.told => { self.told = true; Step::Reply(format!("{OFFLINE_NOTE} {t}")) }
+            Step::Reply(t) if !self.told => { self.told = true; Step::Reply(format!("{offline_note} {t}")) }
             step => step,
         })
     }
 }
 
 impl AiBackend for Fallback {
-    fn name(&self) -> &str { if self.offline() { "local" } else { self.remote.name() } }
+    fn name(&self) -> &str {
+        if self.out_of_credit() { "local:credit" } else if self.offline() { "local" } else { self.remote.name() }
+    }
 
     fn next_step(&mut self, history: &[Msg], tools: &[ToolSpec]) -> Result<Step, String> {
         // A new request starts after the user's message, with no tool results yet.
@@ -92,8 +115,12 @@ impl AiBackend for Fallback {
             r = self.remote.next_step(history, tools);
         }
         match r {
-            Ok(step) => { self.offline_since = None; self.told = false; Ok(step) }
-            Err(e) if is_unreachable(&e) => {
+            Ok(step) => { self.offline_since = None; self.told = false; self.no_credit = false; Ok(step) }
+            Err(e) if falls_back(&e) => {
+                let no_credit = is_out_of_credit(&e);
+                // A new reason is said again: "can't reach" then "out of credit".
+                if no_credit != self.no_credit { self.told = false }
+                self.no_credit = no_credit;
                 self.offline_since = Some(Instant::now());
                 self.answer_offline(history, tools, !fresh)
             }
@@ -210,6 +237,43 @@ mod tests {
         });
         let mut a = Agent::new(Box::new(Fallback::new(RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai"))));
         assert_eq!(reply(a.ask("what's the meaning of life", &mut Phone(vec![])).unwrap()), NEEDS_PC);
+    }
+
+    /// JoyCreate answers, but the AI account behind it ran out of credit.
+    #[test]
+    fn out_of_credit_says_so_not_offline() {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || for s in l.incoming().flatten() {
+            let mut s = s; crate::remote::read_request(&s);
+            let body = r#"{"error":{"message":"Anthropic API error 400: Your credit balance is too low to access the Anthropic API.","type":"server_error"}}"#;
+            let _ = s.write_all(format!("HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        });
+        let mut a = Agent::new(Box::new(Fallback::new(RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai"))));
+        let t = reply(a.ask("set a timer for 5 minutes", &mut Phone(vec![])).unwrap());
+        assert!(t.starts_with(NO_CREDIT_NOTE), "{t}");
+        assert!(!t.contains("can't reach"), "{t}");
+        assert_eq!(a.backend_name(), "local:credit", "status bar shows Out of credit");
+        let mut a = Agent::new(Box::new(Fallback::new(RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai"))));
+        assert_eq!(reply(a.ask("what's the meaning of life", &mut Phone(vec![])).unwrap()), NEEDS_CREDIT);
+    }
+
+    /// JoyCreate's own spending cap for the gateway counts as out of credit too.
+    #[test]
+    fn spending_cap_is_out_of_credit() {
+        struct Capped;
+        impl AiBackend for Capped {
+            fn name(&self) -> &str { "joy-ai" }
+            fn next_step(&mut self, _h: &[Msg], _t: &[ToolSpec]) -> Result<Step, String> {
+                Err("Joy's AI is out of credit. The AI account JoyCreate uses needs topping up, or add a backup model in JoyCreate Settings. (Monthly budget reached)".into())
+            }
+        }
+        let mut f = Fallback::with(Box::new(Capped));
+        let t = match f.next_step(&[Msg::User { text: "what's the meaning of life".into() }], &[]).unwrap() { Step::Reply(t) => t, s => panic!("{s:?}") };
+        assert_eq!(t, NEEDS_CREDIT);
+        assert!(f.out_of_credit());
+        assert_eq!(f.name(), "local:credit");
     }
 
     #[test]

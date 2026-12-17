@@ -35,6 +35,25 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     Err(format!("This PineOS build has no internet access, so it can't reach {}.", host(url)))
 }
 
+/// Up to `max` bytes from `url` (more is an error), with its content type and the address it ended at.
+#[cfg(feature = "net")]
+pub fn get_limited(url: &str, max: usize) -> Result<(Vec<u8>, String, String), String> {
+    use std::io::Read;
+    let r = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).user_agent("Mozilla/5.0 (Linux; Android 12; PineOS) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36").build()
+        .get(url).call().map_err(|e| format!("Couldn't reach {} ({e})", host(url)))?;
+    let at = r.get_url().to_string();
+    let kind = r.content_type().to_string();
+    let mut b = Vec::new();
+    r.into_reader().take(max as u64 + 1).read_to_end(&mut b).map_err(|e| format!("{} stopped ({e})", host(url)))?;
+    if b.len() > max { return Err(format!("{} sent too much", host(url))) }
+    Ok((b, kind, at))
+}
+
+#[cfg(not(feature = "net"))]
+pub fn get_limited(url: &str, _max: usize) -> Result<(Vec<u8>, String, String), String> {
+    Err(format!("This PineOS build has no internet access, so it can't reach {}.", host(url)))
+}
+
 /// Undoes %XX in a file name from a link.
 pub fn unpercent(s: &str) -> String {
     let b = s.as_bytes();
