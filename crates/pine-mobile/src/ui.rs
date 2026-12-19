@@ -2592,7 +2592,7 @@ impl MobileShell {
         if settings {
             // The shared shell has no Joy settings; add ours at the top of the page.
             const BODY: &str = "<div class=\"p-page-body\">";
-            if let Some(i) = html.find(BODY) { html.insert_str(i + BODY.len(), &(self.joy_panel() + &activity_panel(rt) + &memory_panel(rt) + &routines_panel(rt) + &hands_panel(rt) + &phone_ai_panel() + &phone_settings_panel() + &self.notif_panel())) }
+            if let Some(i) = html.find(BODY) { html.insert_str(i + BODY.len(), &(self.joy_panel() + &activity_panel(rt) + &receipts_panel(rt) + &memory_panel(rt) + &routines_panel(rt) + &hands_panel(rt) + &phone_ai_panel() + &phone_settings_panel() + &self.notif_panel())) }
         }
         html
     }
@@ -2706,6 +2706,33 @@ fn activity_panel(rt: &Runtime) -> String {
             format!("<button data-send=\"{}\">Undo</button>", esc(&json!({ "type": "joy_undo", "id": e["id"] }).to_string()))
         } else if e["undone"] == true { "<small>Undone</small>".to_string() } else { String::new() };
         h.push_str(&format!("<div class=\"pm-place\"><span>{}</span><small>{}</small>{undo}</div>", esc(e["what"].as_str().unwrap_or("")), esc(&when)));
+    }
+    h.push_str("</div>");
+    h
+}
+
+/// "Receipts" in Settings: every AI call Joy makes (through the PC, or the phone's own AI and
+/// voice) gets a signed, content-addressed receipt, stamped on Bitcoin hourly for free
+/// (`receipts.status` / `receipts.list`, kept by pine-receipts). Fingerprints only, never words.
+fn receipts_panel(rt: &Runtime) -> String {
+    let st = ok(rt.call("receipts", "status", json!({}))).unwrap_or(Value::Null);
+    if st["on"] != true { return String::new() }
+    let n = |k: &str| st[k].as_u64().unwrap_or(0);
+    let mut h = format!("<div class=\"pm-form p-glass pm-receipts\"><b>Receipts</b><p class=\"pm-hint\">{}</p>", esc(&format!(
+        "Every answer Joy's AI gives, from your PC or this phone, gets a signed receipt: which model, when, and a fingerprint of the question and answer, never the words. \
+         {} kept · {} stamped on Bitcoin · {} confirmed. Stamps are free and hourly; only a 32-byte fingerprint leaves the phone.",
+        n("kept"), n("stamped"), n("bitcoin"))));
+    let list = ok(rt.call("receipts", "list", json!({ "limit": 3 }))).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let now = pine_apps::store::now_ms();
+    for k in &list {
+        let r = &k["receipt"];
+        let mins = (now - r["ts"].as_i64().unwrap_or(now)).max(0) / 60_000;
+        let when = match mins { 0 => "just now".to_string(), 1..=59 => format!("{mins} min ago"), 60..=1439 => format!("{} h ago", mins / 60), _ => format!("{} d ago", mins / 1440) };
+        let place = if r["run"]["device"] == "phone" { "on this phone" } else { "through your PC" };
+        let cid = k["cid"].as_str().unwrap_or("");
+        let short: String = cid.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+        h.push_str(&format!("<div class=\"pm-place\"><span>{} {place}<br><small>…{}</small></span><small>{}</small></div>",
+            esc(r["model"]["id"].as_str().unwrap_or("")), esc(&short), esc(&when)));
     }
     h.push_str("</div>");
     h

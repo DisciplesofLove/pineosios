@@ -89,6 +89,8 @@ impl System {
         let hands = pine_apps::store::load(apps.data_dir(), "joy-hands");
         let memory = pine_apps::store::load(apps.data_dir(), "joy-memory");
         let routines = pine_apps::store::load(apps.data_dir(), "joy-routines");
+        // A signed IPLD receipt for every AI call from here on (see pine-receipts).
+        if let Err(e) = pine_receipts::install(apps.data_dir()) { eprintln!("pineos: no inference receipts: {e:#}") }
         System {
             devices: Devices { hal, notes: NotificationCenter::default(), carrier: joy_wireless::Carrier::from_env(), apps, watch: CallWatch::default(), settings, last_place: None, hands, memory, routines },
             agent: Agent::new(pick_backend()), activity, news: Vec::new(), queued: Vec::new(), placed_at: 0,
@@ -206,6 +208,9 @@ impl System {
                 }
                 _ => Ok(json!(std::mem::take(&mut self.news))),
             }
+        } else if req.service == "receipts" {
+            // A receipt for every AI call: status, list, get (with its Bitcoin proof), record (native calls).
+            pine_receipts::handle(&req.method, &req.params)
         } else if req.service == "activity" {
             // "What Joy did": list, and Undo where it can be taken back.
             match req.method.as_str() {

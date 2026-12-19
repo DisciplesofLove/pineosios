@@ -1,0 +1,28 @@
+[package]
+name = "pine-receipts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A signed, content-addressed IPLD receipt for every AI call the phone makes (on the phone or through JoyCreate), in JoyCreate's format, stamped on Bitcoin in hourly batches for free"
+
+[features]
+default = []
+# Hourly free Bitcoin stamps through the public OpenTimestamps calendars
+# (https, so it needs the TLS stack the Android and iPhone builds have).
+stamp = ["dep:ureq"]
+
+[dependencies]
+anyhow = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+sha3 = "0.11"
+hex = "0.4"
+base64 = "0.22"
+rand = "0.8"
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+joy-witness = { path = "../../vendor/joy-witness" }
+ureq = { version = "2", default-features = false, features = ["tls"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"

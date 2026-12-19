@@ -1,0 +1,20 @@
+[package]
+name = "joy-witness"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Copy of JoyCreate's joy-witness (joycreate-rust 0ddd350): signatures and free Bitcoin timestamps (OpenTimestamps) for Joy receipts, no network or clock"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sha3 = "0.11"
+hex = "0.4"
+base64 = "0.22"
+k256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+
+[dev-dependencies]
+k256 = { version = "0.13", features = ["ecdsa"] }
