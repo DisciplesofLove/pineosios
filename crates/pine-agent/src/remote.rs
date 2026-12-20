@@ -225,6 +225,7 @@ impl RemoteBackend {
             output_tokens: u["completion_tokens"].as_u64().unwrap_or(0),
             ms,
             stopped: false,
+            weights: None,
         }
     }
 }
