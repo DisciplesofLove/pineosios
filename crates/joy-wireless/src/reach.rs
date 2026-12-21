@@ -22,7 +22,9 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn price(&self) -> String { format!("${}/mo", self.price_cents / 100) }
+    pub fn price(&self) -> String {
+        if self.price_cents % 100 == 0 { format!("${}/mo", self.price_cents / 100) } else { format!("${:.2}/mo", self.price_cents as f64 / 100.0) }
+    }
     pub fn data(&self) -> String { self.data_gb.map_or("Unlimited data".into(), |g| format!("{g} GB data")) }
     pub fn summary(&self) -> String { format!("{} ({}, {})", self.name, self.price(), self.data()) }
 }
@@ -44,6 +46,9 @@ pub struct Line {
     pub cycle_ends: String,
     /// Mobile data APN the network wants, when the back end says.
     pub apn: Option<String>,
+    /// Extra high-speed data bought this cycle (top-ups), in GB.
+    #[serde(default)]
+    pub extra_gb: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -73,7 +78,16 @@ pub trait ReachApi: Send {
     fn line(&mut self, iccid: &str) -> Result<Option<Line>>;
     fn activate(&mut self, req: &ActivationRequest) -> Result<Line>;
     fn usage(&mut self, iccid: &str) -> Result<Usage>;
+    /// Buy `gb` more high-speed data for this cycle (a paid add-on).
+    fn topup(&mut self, iccid: &str, gb: u32) -> Result<Line>;
+    /// Move the line to another plan.
+    fn change_plan(&mut self, iccid: &str, plan_id: &str) -> Result<Line>;
 }
+
+/// Price of one GB of top-up data, in US cents (Terry, 2026-12-07).
+pub const TOPUP_CENTS_PER_GB: u32 = 400;
+/// The most top-up data one request can buy.
+pub const TOPUP_MAX_GB: u32 = 20;
 
 /// In-memory Reach with sample plans. Activations are saved to a JSON file
 /// (when given one) so they survive a restart of the daemon.
@@ -101,10 +115,15 @@ impl MockReach {
         let p = |id: &str, name: &str, price_cents, data_gb, hotspot_gb| Plan {
             id: id.into(), name: name.into(), price_cents, data_gb, hotspot_gb, talk_text: "Unlimited talk & text".into(),
         };
+        // The launch lineup Terry approved on 2026-12-07 (joymarketplace /#/wireless).
+        // Plus 30 GB ($35) and Unlimited ($45) are waitlist-only, so not offered here.
+        // Hotspot: assumed to be the plan's own data until Reach says otherwise.
+        let mut data_only = p("joy-data", "Joy Data", 1500, Some(5), 5);
+        data_only.talk_text = "Data only".into();
         vec![
-            p("joy-start", "Joy Start", 1500, Some(5), 0),
-            p("joy-plus", "Joy Plus", 3000, Some(20), 5),
-            p("joy-unlimited", "Joy Unlimited", 4500, None, 15),
+            p("joy-lite", "Joy Lite", 1500, Some(3), 3),
+            p("joy", "Joy", 2500, Some(10), 10),
+            data_only,
         ]
     }
 }
@@ -134,6 +153,7 @@ impl ReachApi for MockReach {
             activated: date::format(self.today),
             cycle_ends: date::format(self.today + 30),
             apn: Some("mock.joy".into()),
+            extra_gb: 0,
         };
         self.lines.insert(iccid, line.clone());
         self.save();
@@ -145,7 +165,7 @@ impl ReachApi for MockReach {
         let start = date::parse(&line.activated).unwrap_or(self.today);
         let days = self.today.saturating_sub(start);
         let in_cycle = days % 30;
-        let cap = line.plan.data_gb.map(|g| g as u64 * 1024);
+        let cap = line.plan.data_gb.map(|g| (g + line.extra_gb) as u64 * 1024);
         let used = 120 + in_cycle as u64 * 410;
         Ok(Usage {
             data_used_mb: cap.map_or(used, |c| used.min(c)),
@@ -155,5 +175,25 @@ impl ReachApi for MockReach {
             cycle_ends: date::format(start + (days / 30 + 1) * 30),
             days_left: 30 - in_cycle,
         })
+    }
+
+    fn topup(&mut self, iccid: &str, gb: u32) -> Result<Line> {
+        if gb == 0 || gb > TOPUP_MAX_GB { return Err(format!("Top-ups are 1 to {TOPUP_MAX_GB} GB at a time.")) }
+        let line = self.lines.get_mut(iccid).filter(|l| l.status == LineStatus::Active).ok_or("this SIM doesn't have Joy Wireless service yet")?;
+        if line.plan.data_gb.is_none() { return Err("Your plan's data is already unlimited.".into()) }
+        line.extra_gb += gb;
+        let l = line.clone();
+        self.save();
+        Ok(l)
+    }
+
+    fn change_plan(&mut self, iccid: &str, plan_id: &str) -> Result<Line> {
+        let plan = Self::sample_plans().into_iter().find(|p| p.id == plan_id).ok_or_else(|| format!("there's no plan called '{plan_id}'"))?;
+        let line = self.lines.get_mut(iccid).filter(|l| l.status == LineStatus::Active).ok_or("this SIM doesn't have Joy Wireless service yet")?;
+        if line.plan.id == plan.id { return Err(format!("You're already on {}.", plan.name)) }
+        line.plan = plan;
+        let l = line.clone();
+        self.save();
+        Ok(l)
     }
 }

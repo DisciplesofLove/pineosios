@@ -99,9 +99,10 @@ async fn refresh(mut state: Signal<ShellState>) {
     match info {
         Ok(i) => {
             s.ai = i["ai"].as_str().unwrap_or("local").to_string();
-            s.ai_online = s.ai != "local";
+            s.ai_online = !s.ai.starts_with("local");
             s.hardware = i["hardware"].as_str().unwrap_or("").to_string();
-            s.carrier = Some(if s.hardware == "sim" { "Simulated".into() } else { "Joy Wireless".into() });
+            // "Joy Wireless" only once it is open; until then the phone is on its own carrier.
+            s.carrier = (s.hardware == "sim" || i["carrier_open"] == true).then(|| if s.hardware == "sim" { "Simulated".into() } else { "Joy Wireless".into() });
             if REFRESH_ERR.swap(false, Ordering::Relaxed) { s.toast = None }
         }
         Err(e) => { REFRESH_ERR.store(true, Ordering::Relaxed); s.toast = Some(e) }

@@ -45,7 +45,7 @@ pub struct ClockView {
 
 const DAY: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-fn parse_days(a: &Value) -> Vec<u8> {
+pub(crate) fn parse_days(a: &Value) -> Vec<u8> {
     if let Some(arr) = a.get("days").and_then(Value::as_array) {
         return arr.iter().filter_map(|d| d.as_u64().map(|x| x as u8).or_else(|| d.as_str().and_then(day_index))).filter(|d| *d < 7).collect();
     }
@@ -63,7 +63,7 @@ fn day_index(s: &str) -> Option<u8> {
     ["mo", "tu", "we", "th", "fr", "sa", "su"].iter().position(|d| s.starts_with(d)).map(|i| i as u8)
 }
 
-fn repeat_label(days: &[u8]) -> String {
+pub(crate) fn repeat_label(days: &[u8]) -> String {
     match days {
         [] => "Once".into(),
         [0, 1, 2, 3, 4] => "Weekdays".into(),
@@ -74,7 +74,7 @@ fn repeat_label(days: &[u8]) -> String {
 }
 
 /// Next time (ms) this alarm should ring, after `now_ms`.
-fn next_ring(time: NaiveTime, days: &[u8], now_ms: i64) -> i64 {
+pub(crate) fn next_ring(time: NaiveTime, days: &[u8], now_ms: i64) -> i64 {
     let now = Local.timestamp_millis_opt(now_ms).single().unwrap_or_else(Local::now);
     for ahead in 0..8 {
         let date = now.date_naive() + chrono::Duration::days(ahead);

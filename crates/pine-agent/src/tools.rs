@@ -32,17 +32,41 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec { name: "carrier.plan", description: "The user's Joy Wireless phone plan: plan name, phone number, data used and left this cycle, minutes, texts, renewal date, signal and VoLTE. Use for any question about data, plan, bill cycle or service", parameters: obj(json!({}), &[]), sensitive: false },
         ToolSpec { name: "carrier.plans", description: "Joy Wireless plans the user can pick, with prices", parameters: obj(json!({}), &[]), sensitive: false },
         ToolSpec { name: "carrier.sim", description: "Read the SIM card (its ICCID number) and whether it has Joy Wireless service", parameters: obj(json!({}), &[]), sensitive: false },
-        ToolSpec { name: "carrier.activate", description: "Start Joy Wireless service on the SIM with a plan (this starts a paid plan)", parameters: obj(json!({ "plan": { "type": "string", "description": "plan id or name: joy-start, joy-plus, joy-unlimited" }, "iccid": { "type": "string", "description": "SIM number, only if the user typed one" }, "zip": { "type": "string", "description": "ZIP code for a local number" } }), &["plan"]), sensitive: true },
+        ToolSpec { name: "carrier.activate", description: "Start Joy Wireless service on the SIM with a plan (this starts a paid plan)", parameters: obj(json!({ "plan": { "type": "string", "description": "plan id or name: joy-lite (3 GB, $15), joy (10 GB, $25), joy-data (5 GB data only, $15)" }, "iccid": { "type": "string", "description": "SIM number, only if the user typed one" }, "zip": { "type": "string", "description": "ZIP code for a local number" } }), &["plan"]), sensitive: true },
         ToolSpec { name: "carrier.setup", description: "Apply Joy Wireless mobile data (APN) and VoLTE settings to the modem; use when data or calls don't work", parameters: obj(json!({}), &[]), sensitive: false },
         // The phone link (link.rs): JoyCreate on the owner's PC.
         ToolSpec { name: "pc.look", description: "Look something up in JoyCreate on the owner's PC with one of its look-only actions: crm_find {query} (search the CRM's people), crm_contact {contact} (everything about one person: details, deals, follow-ups, the latest calls with transcripts and messages), crm_calls {contact}, crm_inbox, crm_followups, crm_brief, crm_deals, phone_status. Use for questions about the owner's customers, leads and business", parameters: obj(json!({ "action": s, "args": { "type": "object" } }), &["action"]), sensitive: false },
-        ToolSpec { name: "pc.do", description: "Hand a job to the owner's PC, where Joy can use the desktop: write and send email, reschedule or book meetings, make documents, slides, sites, images or videos, research on the web, work with files and apps on the PC. Use it whenever the request needs the computer or more than a quick answer; describe the whole job in job, in the owner's words. The PC asks the owner before anything is sent or anyone is called. Then tell the owner briefly that you're doing it on their PC", parameters: obj(json!({ "job": s }), &["job"]), sensitive: false },
+        ToolSpec { name: "pc.do", description: "Hand a job to the owner's PC, where Joy can use the desktop: write and send email, reschedule or book meetings, make documents, slides, sites, images or videos, build an app in App Builder (it then shows up in the Joy Store on this phone), research on the web, work with files and apps on the PC. Use it whenever the request needs the computer or more than a quick answer; describe the whole job in job, in the owner's words. The PC asks the owner before anything is sent or anyone is called. Then tell the owner briefly that you're doing it on their PC", parameters: obj(json!({ "job": s }), &["job"]), sensitive: false },
         ToolSpec { name: "log.list", description: "The phone's call and text log, newest first (kind: sms, call or transcript; number narrows it)", parameters: obj(json!({ "kind": s, "number": s }), &[]), sensitive: false },
         ToolSpec { name: "log.transcript", description: "Keep what was said on a phone call (the most recent call unless number is given), so it reaches the CRM", parameters: obj(json!({ "text": s, "number": s, "summary": s }), &["text"]), sensitive: false },
         ToolSpec { name: "phone.answer", description: "Pick up the call that is ringing now", parameters: obj(json!({}), &[]), sensitive: true },
         ToolSpec { name: "phone.calls", description: "The calls going on now (ringing, active, held) with who is calling", parameters: obj(json!({}), &[]), sensitive: false },
         ToolSpec { name: "location.get", description: "Where the phone is now, from its GPS (latitude, longitude, accuracy in metres)", parameters: obj(json!({}), &[]), sensitive: false },
         ToolSpec { name: "carrier.network", description: "Mobile network status: operator, signal, LTE, VoLTE", parameters: obj(json!({}), &[]), sensitive: false },
+        ToolSpec { name: "carrier.topup", description: "Buy extra high-speed data for this Joy Wireless cycle (a paid add-on, $4 per GB)", parameters: obj(json!({ "gb": { "type": "integer", "description": "how many GB, 1 to 20" } }), &["gb"]), sensitive: true },
+        ToolSpec { name: "carrier.change", description: "Move the Joy Wireless line to another plan (changes the monthly price); see carrier.plans for the choices", parameters: obj(json!({ "plan": { "type": "string", "description": "plan id or name" } }), &["plan"]), sensitive: true },
+        // A plan the owner sees before a long job (the phone asks "Go ahead?").
+        ToolSpec { name: "plan.show", description: "Show the owner your plan before a long job (three or more steps, or anything inside another app) and wait for their go. steps: one short step per line, in order", parameters: obj(json!({ "title": { "type": "string", "description": "the job in a few words" }, "steps": { "type": "string", "description": "one step per line" } }), &["steps"]), sensitive: true },
+        // Joy inside the phone's other apps (Android): read what's on screen, tap, type.
+        ToolSpec { name: "screen.read", description: "Read the app that is on screen now: its name and every item, numbered, with which ones can be tapped or typed in. Open the app first (store.launch). Works only in apps the owner let Joy use", parameters: obj(json!({}), &[]), sensitive: false },
+        ToolSpec { name: "screen.tap", description: "Tap an item on screen, by its number from the latest screen.read (or its exact words). Read the screen again after, to see what changed", parameters: obj(json!({ "item": { "type": "integer" }, "text": s }), &[]), sensitive: false },
+        ToolSpec { name: "screen.type", description: "Type text into a box on screen (item number from screen.read; omit for the box that has the cursor)", parameters: obj(json!({ "text": s, "item": { "type": "integer" } }), &["text"]), sensitive: false },
+        ToolSpec { name: "screen.scroll", description: "Scroll the screen: down (more below) or up", parameters: obj(json!({ "direction": s }), &[]), sensitive: false },
+        ToolSpec { name: "screen.back", description: "Press Back", parameters: obj(json!({}), &[]), sensitive: false },
+        ToolSpec { name: "hands.allow", description: "Let Joy read and tap in one of the phone's apps from now on (the owner says yes first)", parameters: obj(json!({ "app": s }), &["app"]), sensitive: true },
+        ToolSpec { name: "hands.list", description: "The apps Joy may read and tap in, and whether the phone's accessibility switch for Joy is on", parameters: obj(json!({}), &[]), sensitive: false },
+        ToolSpec { name: "hands.setup", description: "Open the phone's settings screen where the owner turns on Joy in other apps (needed once, before screen.* tools work)", parameters: obj(json!({}), &[]), sensitive: false },
+        ToolSpec { name: "hands.forbid", description: "Stop Joy from reading and tapping in an app", parameters: obj(json!({ "app": s }), &["app"]), sensitive: false },
+        // What Joy remembers (kept on the phone only).
+        ToolSpec { name: "memory.remember", description: "Remember something the owner tells you about themselves, a person, a place or a habit, to use later. kind: me, person, place or routine. name: who or what it's about (Mom, home, gym). fact: the thing to remember, in a short sentence", parameters: obj(json!({ "kind": s, "name": s, "fact": s }), &["name", "fact"]), sensitive: false },
+        ToolSpec { name: "memory.here", description: "Remember where the phone is now as a named place (home, work, gym), so 'when I get home' routines and directions work", parameters: obj(json!({ "name": s }), &["name"]), sensitive: false },
+        ToolSpec { name: "memory.recall", description: "What you remember about someone or something (empty query lists everything)", parameters: obj(json!({ "query": s }), &[]), sensitive: false },
+        ToolSpec { name: "memory.forget", description: "Forget what you remember about someone or something, or one fact by id", parameters: obj(json!({ "query": s, "id": { "type": "integer" } }), &[]), sensitive: false },
+        // Things Joy does on her own, when the owner set them up.
+        ToolSpec { name: "routines.add", description: "Set up something to do on its own. when: a time ('every day 7am', 'weekdays 8:30am', 'every friday 5pm', 'tomorrow 9am'), a place ('when I get home', 'when I leave work'), a message ('when Mom texts'), or words the owner will say ('when I say heading home'). do: what to do then, as the owner would ask you", parameters: obj(json!({ "when": s, "do": s, "name": { "type": "string", "description": "a short name, optional" } }), &["when", "do"]), sensitive: false },
+        ToolSpec { name: "routines.list", description: "The routines and skills the owner set up", parameters: obj(json!({}), &[]), sensitive: false },
+        ToolSpec { name: "routines.remove", description: "Delete a routine or skill by name or id", parameters: obj(json!({ "name": s, "id": { "type": "integer" } }), &[]), sensitive: false },
+        ToolSpec { name: "routines.pause", description: "Pause a routine (on=false) or turn it back on (on=true)", parameters: obj(json!({ "name": s, "id": { "type": "integer" }, "on": { "type": "boolean" } }), &[]), sensitive: false },
     ]
     .into_iter()
     // Built-in apps (crates/pine-apps): notes, clock, calendar, contacts, calculator, weather, browser, files.
@@ -60,7 +84,34 @@ pub fn describe(c: &ToolCall) -> String {
         "wifi.connect" => format!("join Wi-Fi {}", a("ssid")),
         "notify.post" => format!("set a reminder: {}", a("body")),
         "carrier.activate" => format!("start Joy Wireless on this SIM with the {} plan", a("plan")),
+        "carrier.topup" => {
+            let gb = c.args.get("gb").and_then(|g| g.as_u64().or_else(|| g.as_str().and_then(|s| s.trim().trim_end_matches("GB").trim().parse().ok()))).unwrap_or(0);
+            format!("buy {gb} GB of extra data for ${} on Joy Wireless", gb * 4)
+        }
+        "carrier.change" => format!("move your Joy Wireless line to the {} plan", a("plan")),
+        "hands.allow" => format!("let Joy read and tap in {} for you from now on", a("app")),
+        "screen.tap" => match c.args.get("text").and_then(Value::as_str) {
+            Some(t) => format!("tap \"{t}\""),
+            None => format!("tap item {}", c.args.get("item").map(|v| v.to_string()).unwrap_or("?".into())),
+        },
+        "plan.show" => {
+            let steps: Vec<String> = plan_steps(&c.args).iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect();
+            let title = c.args.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+            format!("{}\n{}\nGo ahead?", title.map(|t| format!("Here's my plan for {t}:")).unwrap_or_else(|| "Here's my plan:".into()), steps.join("\n"))
+        }
         _ if crate::apps::describe(c).is_some() => crate::apps::describe(c).unwrap(),
         other => format!("run {other}"),
     }
+}
+
+/// The steps of a `plan.show` call, one per line or as a list, without
+/// numbers or bullets the model put in front.
+pub fn plan_steps(args: &Value) -> Vec<String> {
+    let lines: Vec<String> = match args.get("steps") {
+        Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+        Some(Value::String(s)) => s.lines().map(String::from).collect(),
+        _ => vec![],
+    };
+    lines.iter().map(|l| l.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | '-' | '*' | '•')).trim().to_string())
+        .filter(|l| !l.is_empty()).take(12).collect()
 }

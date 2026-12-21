@@ -97,6 +97,12 @@ pub fn start(platform: Option<Arc<dyn Platform>>, runtime_dir: Option<PathBuf>) 
             let rt = loop { match RT.get() { Some(rt) => break rt, None => std::thread::sleep(std::time::Duration::from_millis(200)) } };
             match rt.call(service, method, params) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
         });
+        // Routines (Joy acting on her own): their news reaches the screen and, on Android,
+        // the notifications through joy_ui atom_alerts.
+        system::start_routine_watch(|service, method, params| {
+            let rt = loop { match RT.get() { Some(rt) => break rt, None => std::thread::sleep(std::time::Duration::from_millis(200)) } };
+            match rt.call(service, method, params) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
+        });
         #[cfg(feature = "remote")]
         std::thread::spawn(|| loop {
             // Off home Wi-Fi, back on it, PC asleep: follow to the place that answers.
@@ -129,6 +135,23 @@ pub fn runtime() -> Option<&'static Runtime> { RT.get() }
 impl Runtime {
     /// One bus call, the same requests the PinePhone daemon answers.
     pub fn call(&self, service: &str, method: &str, params: Value) -> Response {
+        // The phone's background check for finished ATOM jobs (screen off or locked).
+        if (service, method) == ("joy_ui", "atom_alerts") {
+            let notify = params["notify"].as_bool().unwrap_or(false);
+            let mut ui = self.ui.lock().unwrap_or_else(|e| e.into_inner());
+            let mut r = ui.atom_alerts(notify);
+            // What routines did on their own, or a yes/no they need: a notification each.
+            let news = ui.routine_news(self);
+            if notify && !news.is_empty() {
+                if let Some(list) = r["finished"].as_array_mut() {
+                    for n in news {
+                        let title = if n["confirm"] == true { format!("{}: Joy needs your OK", n["name"].as_str().unwrap_or("Joy")) } else { n["name"].as_str().unwrap_or("Joy").to_string() };
+                        list.push(serde_json::json!({ "id": n["id"], "title": title, "text": n["text"] }));
+                    }
+                }
+            }
+            return Response::Ok { result: r };
+        }
         let req = Request { service: service.into(), method: method.into(), params };
         self.sys.lock().unwrap().handle(&req)
     }

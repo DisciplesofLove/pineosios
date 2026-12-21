@@ -50,6 +50,8 @@
     const n = root.querySelector('.p-number');
     if (!n) { dial = ''; return; }
     if (dial) n.textContent = dial;
+    // All digits deleted: the hint comes back here (a redraw is skipped while a finger is down).
+    else if (!n.querySelector('.p-hint')) n.innerHTML = '<span class="p-hint">' + (root.querySelector('.p-call.end') ? 'In call' : 'Enter a number') + '</span>';
     const call = root.querySelector('.p-call:not(.end)');
     if (call) call.disabled = !dial;
   }
@@ -212,6 +214,53 @@
 
   // "All apps" drawer: the phone's own app icons, fetched once each, and the search box.
   const icons = {}, siteIcons = {};
+  // An app's logo over its tile's letter or symbol.
+  function paintIcon(el, src) {
+    if (!src) return;
+    const st = el.style;
+    st.setProperty('background-image', 'url("' + src.replace(/"/g, '%22') + '")', 'important');
+    st.setProperty('background-size', 'cover', 'important'); st.setProperty('background-position', 'center', 'important');
+    st.setProperty('background-repeat', 'no-repeat', 'important'); st.setProperty('background-color', 'transparent', 'important');
+    el.classList.add('has');
+  }
+  // Sites whose logo the phone is still asked for (host -> address), all in one ask.
+  let siteAsk = {}, siteAskT = 0, siteRound = 0;
+  const siteFound = (host, src) => {
+    siteIcons[host] = src;
+    root.querySelectorAll('i[data-site]').forEach(x => {
+      let h = ''; try { h = new URL(x.dataset.site).host; } catch (_) {}
+      if (h === host && !x.classList.contains('has') && !(x.dataset.icon && icons[x.dataset.icon])) paintIcon(x, src);
+    });
+  };
+  // Without the phone's help (a build with no internet): the site's usual icon files.
+  const siteGuess = host => {
+    const tries = [`https://${host}/apple-touch-icon.png`, `https://${host}/favicon.ico`];
+    const next = () => {
+      const src = tries.shift();
+      if (!src) return setTimeout(() => { if (!siteIcons[host]) delete siteIcons[host]; }, 600000);
+      const img = new Image();
+      img.onload = () => { if (img.naturalWidth >= 16) siteFound(host, src); else next(); };
+      img.onerror = next;
+      img.src = src;
+    };
+    next();
+  };
+  function askSites() {
+    const ask = siteAsk; siteAsk = {};
+    const hosts = Object.keys(ask); if (!hosts.length) return;
+    if (!(window.pine && window.pine.blob)) return hosts.forEach(siteGuess);
+    window.pine.blob({ what: 'siteicons', urls: hosts.map(h => ask[h]) }).then(r => {
+      const got = (r && r.icons) || {}, wait = [];
+      hosts.forEach(h => {
+        const v = got[ask[h]];
+        if (typeof v === 'string' && v.startsWith('data:image/')) siteFound(h, v);
+        else if (v === 'wait' && siteRound < 6) wait.push(h);
+        else siteGuess(h);
+      });
+      if (wait.length) { wait.forEach(h => { siteAsk[h] = ask[h]; }); siteRound++; clearTimeout(siteAskT); siteAskT = setTimeout(askSites, 1500 * siteRound); }
+      else siteRound = 0;
+    }).catch(() => hosts.forEach(siteGuess));
+  }
   let sharedEnd = false; // a request started from the rundown: the caret goes after it
   let shared = null;     // text another app shared with Joy, waiting for the message box
   function drawer() {
@@ -226,25 +275,24 @@
       const tip = d.querySelector('.pm-dtip'); if (tip) tip.hidden = !!q;
       const get = d.querySelector('.pm-getapp'); if (get) get.textContent = q && !shown ? 'Get "' + (drafts['pm-appsearch'] || '').trim() + '" from Google Play' : 'Get more apps from Google Play';
     }
-    // A website's own icon (its touch icon, else favicon), asked of that site only, once per site.
+    // A website app's own logo. The phone looks on the site's page for the icons it names
+    // (touch icons, its app manifest), keeps the best one and hands it over as data; while it
+    // looks, ask again in a little while. Without that (a build with no internet), the page
+    // tries the site's /apple-touch-icon.png and /favicon.ico itself.
+    const paintHost = (host, src) => root.querySelectorAll('i[data-site]').forEach(x => {
+      let h = ''; try { h = new URL(x.dataset.site).host; } catch (_) {}
+      if (h === host && !x.classList.contains('has') && !(x.dataset.icon && icons[x.dataset.icon])) paint(x, src);
+    });
     function siteIcon(el) {
       let host = ''; try { host = new URL(el.dataset.site).host; } catch (_) { return; }
       if (!host) return;
       const p = el.dataset.icon;
-      const fill = () => { if (!el.classList.contains('has') && !(p && icons[p]) && siteIcons[host]) paint(el, siteIcons[host]); };
-      if (host in siteIcons) return fill();
+      if (host in siteIcons) { if (!el.classList.contains('has') && !(p && icons[p]) && siteIcons[host]) paint(el, siteIcons[host]); return; }
       siteIcons[host] = '';
-      const tries = [`https://${host}/apple-touch-icon.png`, `https://${host}/favicon.ico`];
-      const next = () => {
-        const src = tries.shift(); if (!src) { setTimeout(() => { if (!siteIcons[host]) delete siteIcons[host]; }, 600000); return; }
-        const img = new Image();
-        img.onload = () => { if (img.naturalWidth >= 16) { siteIcons[host] = src; root.querySelectorAll(`i[data-site*="${CSS.escape(host)}"]`).forEach(x => { if (!x.classList.contains('has') && !(x.dataset.icon && icons[x.dataset.icon])) paint(x, src); }); } else next(); };
-        img.onerror = next;
-        img.src = src;
-      };
-      next();
+      siteAsk[host] = el.dataset.site;
+      clearTimeout(siteAskT); siteAskT = setTimeout(askSites, 300);
     }
-    const paint = (el, src) => { if (src) { el.style.setProperty('background-image', 'url(' + src + ')', 'important'); el.classList.add('has'); } };
+    const paint = paintIcon;
     const todo = [];
     // Web apps keep their brand: the icon the phone's own app has (below), else their website's icon.
     root.querySelectorAll('i[data-site]').forEach(el => siteIcon(el));
@@ -589,9 +637,8 @@
       const notes = [...root.querySelectorAll('.p-note')];
       return send({ type: 'dismiss', index: notes.indexOf(b.closest('.p-note')) });
     }
-    if (b.matches('.p-keys .p-key')) { dial += b.textContent.trim(); return showDial(); }
-    if (label === 'Delete') { dial = dial.slice(0, -1); if (!dial) return send({ type: 'refresh' }); return showDial(); }
-    if (label === 'Plus') { dial += '+'; return showDial(); }
+    // The keypad already took this press when the finger went down (below).
+    if (b.matches('.p-dialer .p-key')) { if (Date.now() - (b._down || 0) < 1500) { b._down = 0; return; } return dialKey(b); }
     if (b.matches('.p-call.end')) return send({ type: 'hangup' });
     if (b.matches('.p-call')) { const number = dial; dial = ''; return send({ type: 'dial', number }); }
     if (b.closest('.p-confirm')) {
@@ -617,6 +664,27 @@
       return send(action);
     }
     if (b.matches('.p-net')) return send({ type: 'join_wifi', ssid: b.querySelector('b').textContent });
+  });
+
+  // The phone keypad counts a press the moment the finger lands, like a real dialer.
+  // Waiting for the click made it feel slow, and a click never comes when the
+  // finger slides a little, is held, or the next finger lands before this one lifts:
+  // those were the dropped digits.
+  function dialKey(b) {
+    const label = b.getAttribute('aria-label');
+    if (label === 'Delete') { dial = dial.slice(0, -1); return showDial(); }
+    if (dial.length >= 40) return;
+    dial += label === 'Plus' ? '+' : b.textContent.trim();
+    showDial();
+  }
+  root.addEventListener('pointerdown', e => {
+    if (e.button > 0) return;
+    const b = e.target.closest && e.target.closest('.p-dialer .p-key');
+    if (!b || b.disabled) return;
+    b._down = Date.now();
+    b.classList.add('pm-down'); setTimeout(() => b.classList.remove('pm-down'), 140);
+    if (window.PineAndroid && PineAndroid.haptic) try { PineAndroid.haptic('tap'); } catch (_) {}
+    dialKey(b);
   });
 
   root.addEventListener('input', e => {

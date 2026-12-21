@@ -397,3 +397,6 @@ button.sl-box:active, button.sl-box:focus-visible { outline: 2px dashed rgba(124
 .m-addr input { font: 500 13px ui-monospace, monospace; width: 100%; box-sizing: border-box; min-width: 0; }
 .m-net { display: flex; flex-direction: column; gap: 4px; padding: 12px; margin-top: 10px; border-radius: 14px; font-size: 13px; color: var(--j-ink-2); }
 .m-net b { color: var(--j-ink); }
+/* An app's own logo, painted on by the phone: hide the letter or symbol under it. */
+i.has[data-site], i.has[data-icon] { color: transparent !important; font-size: 0 !important; border-color: transparent !important; box-shadow: none; }
+i.has[data-site] > svg, i.has[data-icon] > svg { visibility: hidden; }

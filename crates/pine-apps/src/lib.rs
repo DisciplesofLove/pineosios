@@ -23,8 +23,10 @@ pub mod messages;
 pub mod net;
 pub mod notes;
 pub mod sheets;
+pub mod siteicon;
 pub mod pdf;
 pub mod pptx;
+pub mod routines;
 pub mod slides;
 pub mod photo;
 pub mod store;
@@ -72,7 +74,9 @@ pub enum View {
 
 /// One search result. Tapping it calls `search.go` with `kind` and `id`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct Hit { pub kind: String, pub id: String, pub title: String, pub sub: String }
+pub struct Hit { pub kind: String, pub id: String, pub title: String, pub sub: String,
+    /// A web app's logo: its Android package and web address.
+    #[serde(default)] pub package: String, #[serde(default)] pub site: String }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SearchView { pub query: String, pub hits: Vec<Hit> }
@@ -385,7 +389,7 @@ impl Apps {
         let ql = q.to_lowercase();
         let mut hits = Vec::new();
         if q.is_empty() { return hits }
-        let hit = |kind: &str, id: String, title: String, sub: String| Hit { kind: kind.into(), id, title, sub };
+        let hit = |kind: &str, id: String, title: String, sub: String| Hit { kind: kind.into(), id, title, sub, ..Default::default() };
         if q.chars().any(|c| c.is_ascii_digit()) && q.chars().any(|c| "+-*/^%×÷√".contains(c)) {
             if let Ok(v) = calc::eval(q) { hits.push(hit("math", q.into(), format!("= {}", calc::format_num(v)), "Calculator".into())) }
         }
@@ -395,7 +399,7 @@ impl Apps {
             }
         }
         for a in self.store.installed.iter().filter(|a| a.name.to_lowercase().contains(&ql)) {
-            hits.push(hit("webapp", a.id.clone(), a.name.clone(), "App".into()));
+            hits.push(Hit { package: a.android.clone().unwrap_or_default(), site: a.url.clone(), ..hit("webapp", a.id.clone(), a.name.clone(), "App".into()) });
         }
         for c in self.contacts.items.iter().filter(|c| c.name.to_lowercase().contains(&ql) || (ql.len() >= 3 && c.phone.replace(' ', "").contains(&ql.replace(' ', "")))).take(4) {
             hits.push(hit("contact", c.id.to_string(), c.name.clone(), if c.phone.is_empty() { "Contact".into() } else { c.phone.clone() }));

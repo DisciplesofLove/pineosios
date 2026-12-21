@@ -45,6 +45,25 @@ fn app_flow_on_a_host_phone() {
     act(r#"{"type":"confirm","yes":true}"#);
     assert!(phone.log.lock().unwrap().iter().any(|l| l == r#"sms.send {"body":"running late","to":"+15551234"}"#));
 
+    // What Joy did: the text is listed (no Undo for a text); a timer Joy starts can be taken back.
+    let list = |rt: &pine_mobile::Runtime| serde_json::to_value(rt.call("activity", "list", Value::Null)).unwrap()["result"].clone();
+    assert_eq!(list(rt)[0]["what"], "Texted +15551234");
+    assert_eq!(list(rt)[0]["can_undo"], false);
+    act(r#"{"type":"ask","text":"set a timer for 5 minutes"}"#);
+    let l = list(rt);
+    assert_eq!(l[0]["what"], "Started a 5 minutes timer", "{l}");
+    assert_eq!(l[0]["can_undo"], true);
+    let timers = |rt: &pine_mobile::Runtime| serde_json::to_value(rt.call("clock", "list", Value::Null)).unwrap()["result"]["timers"].as_array().map_or(0, Vec::len);
+    let before = timers(rt);
+    act(r#"{"type":"open","app":"settings"}"#);
+    let html = rt.ui_page();
+    assert!(html.contains("What Joy did") && html.contains("joy_undo"), "Settings lists it with Undo");
+    act(&format!(r#"{{"type":"joy_undo","id":{}}}"#, l[0]["id"]));
+    assert_eq!(timers(rt), before - 1, "Undo cancelled the timer");
+    assert_eq!(list(rt)[0]["undone"], true);
+    act(r#"{"type":"back"}"#);
+    act(r#"{"type":"open_joy"}"#);
+
     // Dialer.
     act(r#"{"type":"back"}"#);
     let html = act(r#"{"type":"dial","number":"+15550199"}"#);
