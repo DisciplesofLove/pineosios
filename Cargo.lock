@@ -3527,6 +3527,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "joy-witness"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "hex",
+ "k256",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha3",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.85"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5131,6 +5145,7 @@ dependencies = [
  "pine-apps",
  "pine-core",
  "pine-hal",
+ "pine-receipts",
  "serde",
  "serde_json",
  "ureq",
@@ -5192,9 +5207,28 @@ dependencies = [
  "pine-chat",
  "pine-core",
  "pine-hal",
+ "pine-receipts",
  "pine-shell",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pine-receipts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "hex",
+ "joy-witness",
+ "k256",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha3",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]
@@ -5221,6 +5255,7 @@ dependencies = [
  "pine-chat",
  "pine-core",
  "pine-hal",
+ "pine-receipts",
  "serde",
  "serde_json",
 ]

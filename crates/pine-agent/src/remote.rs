@@ -189,12 +189,47 @@ impl RemoteBackend {
     }
 
     fn chat(&self, body: Value) -> Result<Value, String> {
-        agent(180).post(&format!("{}/chat/completions", self.base()))
+        // Sent exactly as fingerprinted for its receipt.
+        let sent = body.to_string();
+        let started = std::time::Instant::now();
+        let resp: Value = agent(180).post(&format!("{}/chat/completions", self.base()))
             .set("Authorization", &format!("Bearer {}", self.key))
-            .send_json(body).map_err(explain)?
-            .into_json().map_err(|e| e.to_string())
+            .set("Content-Type", "application/json")
+            .send_string(&sent).map_err(explain)?
+            .into_json().map_err(|e| e.to_string())?;
+        pine_receipts::issue(&self.receipt(&body, sent.as_bytes(), &resp, started.elapsed().as_millis() as u64));
+        Ok(resp)
+    }
+
+    /// The receipt for one answered chat call: what was sent (a fingerprint
+    /// of the exact bytes), which model answered, a fingerprint of the
+    /// answer (its text, then each tool call, as JoyCreate's are), tokens and time.
+    fn receipt(&self, body: &Value, sent: &[u8], resp: &Value, ms: u64) -> pine_receipts::Call {
+        let msg = &resp["choices"][0]["message"];
+        let mut out = msg["content"].as_str().unwrap_or("").as_bytes().to_vec();
+        for t in msg["tool_calls"].as_array().into_iter().flatten() {
+            let input: Value = t["function"]["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
+            out.extend(json!({ "tool": t["function"]["name"], "input": input }).to_string().into_bytes());
+        }
+        let requested = body["model"].as_str().unwrap_or(&self.model).to_string();
+        let u = &resp["usage"];
+        pine_receipts::Call {
+            model: resp["model"].as_str().filter(|m| !m.is_empty()).unwrap_or(&requested).to_string(),
+            requested,
+            provider: if self.label == "joy-ai" { "JoyCreate".into() } else { "OpenAiCompatible".into() },
+            on_phone: false,
+            kind: None,
+            prompt: pine_receipts::sha(sent),
+            output: pine_receipts::sha(&out),
+            input_tokens: u["prompt_tokens"].as_u64().unwrap_or(0),
+            output_tokens: u["completion_tokens"].as_u64().unwrap_or(0),
+            ms,
+            stopped: false,
+            weights: None,
+        }
     }
 }
+
 
 fn agent(read_secs: u64) -> ureq::Agent {
     ureq::AgentBuilder::new()
@@ -538,6 +573,33 @@ mod tests {
         });
         (url, seen)
     }
+
+    #[test]
+    fn every_answer_from_the_pc_leaves_a_signed_receipt() {
+        let dir = std::env::temp_dir().join(format!("pine-agent-receipts-{}", std::process::id()));
+        pine_receipts::install(&dir).unwrap();
+        let dir = pine_receipts::data_dir().unwrap();
+        let (url, seen) = fake_gateway(vec!["Here's a short reply."]);
+        let b = RemoteBackend::joy(&url, "jc_test", "joy-ai");
+        assert_eq!(b.say("Write a reply.", "Thanks Sam").unwrap(), "Here's a short reply.");
+        let sent = seen.lock().unwrap()[0].to_string();
+        let prompt = hex_of(&pine_receipts::sha(sent.as_bytes()));
+        let k = pine_receipts::recent(&dir, 50).into_iter().find(|k| k.receipt["prompt"]["hash"] == prompt.as_str())
+            .expect("a receipt for the exact request the PC got");
+        assert_eq!(k.receipt["output"]["hash"], hex_of(&pine_receipts::sha(b"Here's a short reply.")).as_str());
+        assert_eq!(k.receipt["model"]["id"], "joy-ai");
+        assert_eq!(k.receipt["run"]["provider"], "JoyCreate");
+        assert_eq!(k.receipt["run"]["device"], "remote");
+        let c = pine_receipts::check(&k.cid, &k.receipt).unwrap();
+        assert!(c.cid_matches && c.issuer_signed, "{c:?}");
+        // A failed call leaves none.
+        let before = pine_receipts::counts(&dir).0;
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert!(RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai").say("s", "u").is_err());
+        assert_eq!(pine_receipts::counts(&dir).0, before);
+    }
+
+    fn hex_of(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 
     struct Phone(Vec<String>);
     impl ToolHost for Phone {

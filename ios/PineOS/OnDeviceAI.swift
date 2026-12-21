@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 #if canImport(FoundationModels)
 import FoundationModels
@@ -17,6 +18,10 @@ enum OnDeviceAI {
     You can't send messages, open apps, browse the web or see their files in this mode; \
     if they ask for that, say it needs their PC or the phone's own buttons. Never invent facts about the owner.
     """
+
+    static func sha256Hex(_ d: Data) -> String {
+        SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
+    }
 
     static func ask(_ prompt: String, history: [[String: Any]]) throws -> Any {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -47,7 +52,9 @@ enum OnDeviceAI {
             }
             let text = try r.get().trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw IOSPlatform.Refusal(message: "The iPhone's own AI had no answer.") }
-            return ["text": text]
+            // For Joy's receipt (crates/pine-receipts): which model ran and a fingerprint of the exact prompt.
+            return ["text": text, "provider": "AppleIntelligence", "model": "apple-on-device",
+                    "prompt_sha256": sha256Hex(Data((instructions + "\n\n" + full).utf8))]
         }
         #endif
         throw IOSPlatform.Refusal(message: "This iPhone doesn't have its own AI (needs iOS 26 with Apple Intelligence).")

@@ -2343,6 +2343,11 @@ impl MobileShell {
             },
             UiAction::HandsSetup => if let Err(e) = ok(rt.call("hands", "setup", json!({}))) { self.toast = Some(e) },
             UiAction::PhoneAi { op } => if let Some(p) = pine_hal::host::installed() {
+                // Removing the phone's AI lets go of its pinned hash too, so a fresh download starts clean.
+                if op == "remove" {
+                    let path = p.call("ai.local", json!({ "op": "status" })).ok().and_then(|s| s["path"].as_str().map(String::from));
+                    if let (Some(h), Some(path)) = (pine_receipts::weights::global(), path) { let _ = h.forget(std::path::Path::new(&path)); }
+                }
                 if let Err(e) = p.call("ai.local", json!({ "op": op })) { self.toast = Some(e) }
             },
             UiAction::NotifAccess => if let Some(p) = pine_hal::host::installed() {
@@ -2592,7 +2597,7 @@ impl MobileShell {
         if settings {
             // The shared shell has no Joy settings; add ours at the top of the page.
             const BODY: &str = "<div class=\"p-page-body\">";
-            if let Some(i) = html.find(BODY) { html.insert_str(i + BODY.len(), &(self.joy_panel() + &activity_panel(rt) + &memory_panel(rt) + &routines_panel(rt) + &hands_panel(rt) + &phone_ai_panel() + &phone_settings_panel() + &self.notif_panel())) }
+            if let Some(i) = html.find(BODY) { html.insert_str(i + BODY.len(), &(self.joy_panel() + &activity_panel(rt) + &receipts_panel(rt) + &memory_panel(rt) + &routines_panel(rt) + &hands_panel(rt) + &phone_ai_panel() + &phone_settings_panel() + &self.notif_panel())) }
         }
         html
     }
@@ -2711,6 +2716,33 @@ fn activity_panel(rt: &Runtime) -> String {
     h
 }
 
+/// "Receipts" in Settings: every AI call Joy makes (through the PC, or the phone's own AI and
+/// voice) gets a signed, content-addressed receipt, stamped on Bitcoin hourly for free
+/// (`receipts.status` / `receipts.list`, kept by pine-receipts). Fingerprints only, never words.
+fn receipts_panel(rt: &Runtime) -> String {
+    let st = ok(rt.call("receipts", "status", json!({}))).unwrap_or(Value::Null);
+    if st["on"] != true { return String::new() }
+    let n = |k: &str| st[k].as_u64().unwrap_or(0);
+    let mut h = format!("<div class=\"pm-form p-glass pm-receipts\"><b>Receipts</b><p class=\"pm-hint\">{}</p>", esc(&format!(
+        "Every answer Joy's AI gives, from your PC or this phone, gets a signed receipt: which model, when, and a fingerprint of the question and answer, never the words. \
+         {} kept · {} stamped on Bitcoin · {} confirmed. Stamps are free and hourly; only a 32-byte fingerprint leaves the phone.",
+        n("kept"), n("stamped"), n("bitcoin"))));
+    let list = ok(rt.call("receipts", "list", json!({ "limit": 3 }))).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let now = pine_apps::store::now_ms();
+    for k in &list {
+        let r = &k["receipt"];
+        let mins = (now - r["ts"].as_i64().unwrap_or(now)).max(0) / 60_000;
+        let when = match mins { 0 => "just now".to_string(), 1..=59 => format!("{mins} min ago"), 60..=1439 => format!("{} h ago", mins / 60), _ => format!("{} d ago", mins / 1440) };
+        let place = if r["run"]["device"] == "phone" { "on this phone" } else { "through your PC" };
+        let cid = k["cid"].as_str().unwrap_or("");
+        let short: String = cid.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+        h.push_str(&format!("<div class=\"pm-place\"><span>{} {place}<br><small>…{}</small></span><small>{}</small></div>",
+            esc(r["model"]["id"].as_str().unwrap_or("")), esc(&short), esc(&when)));
+    }
+    h.push_str("</div>");
+    h
+}
+
 fn send(label: &str, action: Value, cls: &str) -> String {
     format!("<button class=\"{cls}\" data-send=\"{}\">{}</button>", esc(&action.to_string()), esc(label))
 }
@@ -2791,8 +2823,8 @@ fn phone_ai_panel() -> String {
         esc(&json!({ "type": "phone_ai", "op": op }).to_string()), esc(label));
     let mb = st["mb"].as_u64().unwrap_or(550);
     let (text, btns) = match st["state"].as_str().unwrap_or("none") {
-        "ready" => ("On. When your PC can't be reached or is out of credit, Joy answers questions with the AI on this phone. \
-                     It can't do PC jobs, and it's slower and simpler than Joy on your PC. Nothing leaves the phone.".to_string(),
+        "ready" => (format!("On. When your PC can't be reached or is out of credit, Joy answers questions with the AI on this phone. \
+                     It can't do PC jobs, and it's slower and simpler than Joy on your PC. Nothing leaves the phone.{}", weights_line(&st)),
                     btn("remove", &format!("Remove ({mb} MB)"), "")),
         "downloading" => (format!("Downloading… {}%. You can leave this page; it keeps going.", st["percent"].as_u64().unwrap_or(0)),
                           btn("stop", "Stop", "")),
@@ -2805,6 +2837,22 @@ fn phone_ai_panel() -> String {
         }
     };
     format!("<div class=\"pm-form p-glass pm-phoneai\"><b>Phone's own AI</b><p class=\"pm-hint\">{}</p><div class=\"pm-btns\">{btns}</div></div>", esc(&text))
+}
+
+/// One sentence on how the phone's AI file was checked (pine_receipts::weights), like
+/// JoyCreate's model cards: pinned by Hugging Face's SHA-256, or first seen, or refused.
+fn weights_line(st: &Value) -> String {
+    let Some(h) = pine_receipts::weights::global() else { return String::new() };
+    let Some(path) = st["path"].as_str() else { return String::new() };
+    let path = std::path::Path::new(path);
+    if h.refused(path) {
+        return " The AI file on this phone was changed since it was checked, so Joy won't use it. Remove it and download it again.".into();
+    }
+    match h.entry(path) {
+        Some(e) if e.source == "first-seen" => format!(" Fingerprint {}… kept since it was first seen.", &e.sha256[..12]),
+        Some(e) => format!(" Checked: its fingerprint {}… is the one Hugging Face lists.", &e.sha256[..12]),
+        None => String::new(),
+    }
 }
 
 /// "Phone settings" in PineOS Settings: the time and time zone now, and the phone's own

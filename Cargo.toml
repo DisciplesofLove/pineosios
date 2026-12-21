@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pine-core", "crates/pine-hal", "crates/pine-agent", "crates/pineos", "crates/pine-shell", "crates/pine-mobile", "crates/joy-wireless", "crates/pine-apps", "crates/pine-chat", "vendor/joy-p2p", "vendor/joy-chat", "vendor/joy-hyper", "vendor/joy-chat-sync"]
+members = ["crates/pine-core", "crates/pine-hal", "crates/pine-agent", "crates/pineos", "crates/pine-shell", "crates/pine-mobile", "crates/joy-wireless", "crates/pine-apps", "crates/pine-chat", "crates/pine-receipts", "vendor/joy-witness", "vendor/joy-p2p", "vendor/joy-chat", "vendor/joy-hyper", "vendor/joy-chat-sync"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ pine-agent = { path = "crates/pine-agent" }
 joy-wireless = { path = "crates/joy-wireless" }
 pine-apps = { path = "crates/pine-apps" }
 pine-chat = { path = "crates/pine-chat" }
+pine-receipts = { path = "crates/pine-receipts" }
 
 [profile.release]
 opt-level = "s"
