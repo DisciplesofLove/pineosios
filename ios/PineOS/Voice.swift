@@ -176,8 +176,14 @@ final class Voice: NSObject {
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": "joy-voice", "input": say])
+        let sent = (try? JSONSerialization.data(withJSONObject: ["model": "joy-voice", "input": say])) ?? Data()
+        req.httpBody = sent
+        let started = Date()
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               (http.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("audio"), let data, !data.isEmpty {
+                Voice.receipt(sent: sent, audio: data, ms: Int(Date().timeIntervalSince(started) * 1000))
+            }
             DispatchQueue.main.async {
                 guard let self, turn == self.said else { return }
                 let http = resp as? HTTPURLResponse
@@ -192,6 +198,17 @@ final class Voice: NSObject {
                 if !p.play() { self.stopPlayer(); self.phoneSpeak(say) }
             }
         }.resume()
+    }
+
+    /// A signed receipt for Joy's voice, like every other AI call (crates/pine-receipts).
+    /// Off the main thread; never holds up or fails the speech.
+    static func receipt(sent: Data, audio: Data, ms: Int) {
+        DispatchQueue.global(qos: .utility).async {
+            _ = PhoneSync.call("receipts", "record", [
+                "provider": "JoyCreate", "model": "joy-voice", "kind": "speech",
+                "prompt_sha256": OnDeviceAI.sha256Hex(sent), "output_sha256": OnDeviceAI.sha256Hex(audio), "ms": ms,
+            ])
+        }
     }
 
     private func playbackSession() {

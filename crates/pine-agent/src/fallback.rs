@@ -42,8 +42,41 @@ fn phone_ai(history: &[Msg]) -> Option<String> {
         Msg::Assistant { text } => Some(serde_json::json!({ "who": "joy", "text": text })),
         Msg::Tool { .. } | Msg::Known { .. } => None,
     }).collect();
-    let v = host.call("ai.ask", serde_json::json!({ "prompt": text, "history": before })).ok()?;
-    v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from)
+    let args = serde_json::json!({ "prompt": text, "history": before });
+    let started = std::time::Instant::now();
+    let v = host.call("ai.ask", args.clone()).ok()?;
+    let answer = v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from)?;
+    pine_receipts::issue(&phone_ai_receipt(host.name(), &args, &v, started.elapsed().as_millis() as u64));
+    Some(answer)
+}
+
+/// The receipt for one answer from the phone's own AI. The phone says which
+/// model it ran and fingerprints the exact prompt it gave it (with its own
+/// instructions); without that, the question as handed over stands in.
+fn phone_ai_receipt(platform: &str, args: &serde_json::Value, v: &serde_json::Value, ms: u64) -> pine_receipts::Call {
+    let (provider, model) = match platform {
+        "android" => ("MediaPipe", "qwen2.5-0.5b-instruct-q8"),
+        "ios" => ("AppleIntelligence", "apple-on-device"),
+        _ => ("PhoneAI", "on-device"),
+    };
+    let s = |k: &str, or: &str| v[k].as_str().filter(|x| !x.is_empty()).unwrap_or(or).to_string();
+    let prompt = v["prompt_sha256"].as_str().and_then(|h| (0..32).map(|i| h.get(i * 2..i * 2 + 2).and_then(|b| u8::from_str_radix(b, 16).ok())).collect::<Option<Vec<u8>>>())
+        .and_then(|b| b.try_into().ok()).unwrap_or_else(|| pine_receipts::sha(args.to_string().as_bytes()));
+    let model = s("model", model);
+    pine_receipts::Call {
+        requested: model.clone(),
+        model,
+        provider: s("provider", provider),
+        on_phone: true,
+        kind: None,
+        prompt,
+        // The whole answer as the phone gave it, before Joy trims it.
+        output: pine_receipts::sha(v["text"].as_str().unwrap_or("").as_bytes()),
+        input_tokens: v["in"].as_u64().unwrap_or(0),
+        output_tokens: v["out"].as_u64().unwrap_or(0),
+        ms,
+        stopped: false,
+    }
 }
 
 pub struct Fallback {
@@ -274,6 +307,21 @@ mod tests {
         assert_eq!(t, NEEDS_CREDIT);
         assert!(f.out_of_credit());
         assert_eq!(f.name(), "local:credit");
+    }
+
+    #[test]
+    fn the_phones_own_ai_gets_a_receipt_with_what_the_phone_ran() {
+        let args = json!({ "prompt": "hi", "history": [] });
+        // Android says nothing extra: its model by platform, the question as handed over.
+        let r = phone_ai_receipt("android", &args, &json!({ "text": "Hello!" }), 800);
+        assert_eq!((r.provider.as_str(), r.model.as_str(), r.on_phone, r.ms), ("MediaPipe", "qwen2.5-0.5b-instruct-q8", true, 800));
+        assert_eq!(r.prompt, pine_receipts::sha(args.to_string().as_bytes()));
+        assert_eq!(r.output, pine_receipts::sha(b"Hello!"));
+        // The phone fingerprinted the exact prompt it ran and named its model.
+        let h = "ab".repeat(32);
+        let r = phone_ai_receipt("ios", &args, &json!({ "text": "Hi", "model": "apple-foundation-3b", "prompt_sha256": h }), 1);
+        assert_eq!((r.provider.as_str(), r.model.as_str()), ("AppleIntelligence", "apple-foundation-3b"));
+        assert_eq!(r.prompt, [0xab; 32]);
     }
 
     #[test]

@@ -19,5 +19,6 @@ serde_json.workspace = true
 pine-core.workspace = true
 pine-hal.workspace = true
 pine-apps.workspace = true
+pine-receipts.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 ureq = { version = "2", default-features = false, features = ["json"], optional = true }
