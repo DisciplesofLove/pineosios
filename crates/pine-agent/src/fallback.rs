@@ -31,9 +31,42 @@ pub const PHONE_AI_CREDIT_NOTE: &str = "Joy's AI on your PC is out of credit, so
 /// The PC can't answer: it can't be reached, or its AI is out of credit.
 fn falls_back(err: &str) -> bool { is_unreachable(err) || is_out_of_credit(err) }
 
+/// What the phone's own AI gave.
+enum PhoneAi {
+    Answer(String),
+    /// Its weights file didn't match its pinned hash: Joy won't use it.
+    Refused(String),
+    None,
+}
+
 /// The phone's on-device language model, when it has one (platform call
 /// `ai.ask`). Only words: it can't use the phone's tools.
-fn phone_ai(history: &[Msg]) -> Option<String> {
+fn phone_ai(history: &[Msg]) -> PhoneAi {
+    // The weights file is checked by hash before every load, as JoyCreate
+    // does on the PC (pine_receipts::weights); a mismatch refuses it.
+    let weights = match phone_weights() {
+        Ok(w) => w,
+        Err(e) => return PhoneAi::Refused(e),
+    };
+    match ask_phone_ai(history, weights) {
+        Some(a) => PhoneAi::Answer(a),
+        None => PhoneAi::None,
+    }
+}
+
+/// The phone's own AI file, checked by hash. Android keeps one (`ai.local`
+/// status gives its `path` once it is downloaded); Apple Intelligence on the
+/// iPhone is part of iOS, sealed and checked by Apple, so it has none here.
+fn phone_weights() -> Result<Option<pine_receipts::Weights>, String> {
+    let Some(host) = pine_hal::host::installed() else { return Ok(None) };
+    if host.name() != "android" { return Ok(None) }
+    let Ok(st) = host.call("ai.local", serde_json::json!({ "op": "status" })) else { return Ok(None) };
+    let Some(path) = st["path"].as_str().filter(|p| !p.is_empty()) else { return Ok(None) };
+    let model = st["id"].as_str().unwrap_or("qwen2.5-0.5b-instruct-q8");
+    pine_receipts::weights::check_file(std::path::Path::new(path), Some(model), st["sha256"].as_str()).map_err(|e| e.to_string())
+}
+
+fn ask_phone_ai(history: &[Msg], weights: Option<pine_receipts::Weights>) -> Option<String> {
     let host = pine_hal::host::installed()?;
     let at = history.iter().rposition(|m| matches!(m, Msg::User { .. }))?;
     let Msg::User { text } = &history[at] else { return None };
@@ -46,7 +79,9 @@ fn phone_ai(history: &[Msg]) -> Option<String> {
     let started = std::time::Instant::now();
     let v = host.call("ai.ask", args.clone()).ok()?;
     let answer = v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from)?;
-    pine_receipts::issue(&phone_ai_receipt(host.name(), &args, &v, started.elapsed().as_millis() as u64));
+    let mut call = phone_ai_receipt(host.name(), &args, &v, started.elapsed().as_millis() as u64);
+    call.weights = weights;
+    pine_receipts::issue(&call);
     Some(answer)
 }
 
@@ -76,6 +111,7 @@ fn phone_ai_receipt(platform: &str, args: &serde_json::Value, v: &serde_json::Va
         output_tokens: v["out"].as_u64().unwrap_or(0),
         ms,
         stopped: false,
+        weights: None,
     }
 }
 
@@ -120,9 +156,10 @@ impl Fallback {
             // Not one of the offline helper's jobs: the phone's own AI
             // (Apple Intelligence on iPhone) answers if it has one.
             Step::Reply(t) if t == HELP => match phone_ai(history) {
-                Some(a) if !self.told => { self.told = true; Step::Reply(format!("{phone_ai_note} {a}")) }
-                Some(a) => Step::Reply(a),
-                None => Step::Reply(needs_pc.into()),
+                PhoneAi::Answer(a) if !self.told => { self.told = true; Step::Reply(format!("{phone_ai_note} {a}")) }
+                PhoneAi::Answer(a) => Step::Reply(a),
+                PhoneAi::Refused(why) => Step::Reply(why),
+                PhoneAi::None => Step::Reply(needs_pc.into()),
             },
             Step::Reply(t) if !self.told => { self.told = true; Step::Reply(format!("{offline_note} {t}")) }
             step => step,

@@ -2343,6 +2343,11 @@ impl MobileShell {
             },
             UiAction::HandsSetup => if let Err(e) = ok(rt.call("hands", "setup", json!({}))) { self.toast = Some(e) },
             UiAction::PhoneAi { op } => if let Some(p) = pine_hal::host::installed() {
+                // Removing the phone's AI lets go of its pinned hash too, so a fresh download starts clean.
+                if op == "remove" {
+                    let path = p.call("ai.local", json!({ "op": "status" })).ok().and_then(|s| s["path"].as_str().map(String::from));
+                    if let (Some(h), Some(path)) = (pine_receipts::weights::global(), path) { let _ = h.forget(std::path::Path::new(&path)); }
+                }
                 if let Err(e) = p.call("ai.local", json!({ "op": op })) { self.toast = Some(e) }
             },
             UiAction::NotifAccess => if let Some(p) = pine_hal::host::installed() {
@@ -2818,8 +2823,8 @@ fn phone_ai_panel() -> String {
         esc(&json!({ "type": "phone_ai", "op": op }).to_string()), esc(label));
     let mb = st["mb"].as_u64().unwrap_or(550);
     let (text, btns) = match st["state"].as_str().unwrap_or("none") {
-        "ready" => ("On. When your PC can't be reached or is out of credit, Joy answers questions with the AI on this phone. \
-                     It can't do PC jobs, and it's slower and simpler than Joy on your PC. Nothing leaves the phone.".to_string(),
+        "ready" => (format!("On. When your PC can't be reached or is out of credit, Joy answers questions with the AI on this phone. \
+                     It can't do PC jobs, and it's slower and simpler than Joy on your PC. Nothing leaves the phone.{}", weights_line(&st)),
                     btn("remove", &format!("Remove ({mb} MB)"), "")),
         "downloading" => (format!("Downloading… {}%. You can leave this page; it keeps going.", st["percent"].as_u64().unwrap_or(0)),
                           btn("stop", "Stop", "")),
@@ -2832,6 +2837,22 @@ fn phone_ai_panel() -> String {
         }
     };
     format!("<div class=\"pm-form p-glass pm-phoneai\"><b>Phone's own AI</b><p class=\"pm-hint\">{}</p><div class=\"pm-btns\">{btns}</div></div>", esc(&text))
+}
+
+/// One sentence on how the phone's AI file was checked (pine_receipts::weights), like
+/// JoyCreate's model cards: pinned by Hugging Face's SHA-256, or first seen, or refused.
+fn weights_line(st: &Value) -> String {
+    let Some(h) = pine_receipts::weights::global() else { return String::new() };
+    let Some(path) = st["path"].as_str() else { return String::new() };
+    let path = std::path::Path::new(path);
+    if h.refused(path) {
+        return " The AI file on this phone was changed since it was checked, so Joy won't use it. Remove it and download it again.".into();
+    }
+    match h.entry(path) {
+        Some(e) if e.source == "first-seen" => format!(" Fingerprint {}… kept since it was first seen.", &e.sha256[..12]),
+        Some(e) => format!(" Checked: its fingerprint {}… is the one Hugging Face lists.", &e.sha256[..12]),
+        None => String::new(),
+    }
 }
 
 /// "Phone settings" in PineOS Settings: the time and time zone now, and the phone's own

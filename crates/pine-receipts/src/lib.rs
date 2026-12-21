@@ -20,8 +20,10 @@
 //!   timers of its own. Nothing leaves the phone but the hourly 32 bytes.
 
 mod ipld;
+pub mod weights;
 mod witness;
 
+pub use weights::Weights;
 pub use witness::{proof_for, stamp_new, upgrade, Batch, EVERY_SECS};
 
 use anyhow::{bail, Context, Result};
@@ -66,6 +68,9 @@ pub struct Call {
     pub ms: u64,
     /// The call failed or was cut short after it started answering.
     pub stopped: bool,
+    /// The weights file that answered, when it is on this phone and was
+    /// checked by hash (see [`weights`]).
+    pub weights: Option<Weights>,
 }
 
 /// One kept receipt: its CID and the record itself.
@@ -168,12 +173,21 @@ pub fn build(call: &Call, issuer: &str, payer: &str, ts_ms: u64) -> Value {
     if let Some(k) = &call.kind {
         run.insert("kind".into(), json!(k));
     }
+    // As JoyCreate's joy-receipts: the weights that answered, when they are on
+    // this phone, as `model.sha256` and how they were checked as `run.weights`.
+    // Without them the receipt is exactly what it was (the CID vector holds).
+    let mut model = Map::new();
+    model.insert("id".into(), json!(call.model));
+    if let Some(w) = &call.weights {
+        model.insert("sha256".into(), json!(w.sha256));
+        run.insert("weights".into(), json!(w.status));
+    }
     json!({
         "v": 1,
         "type": "inference-receipt",
         "issuer": issuer,
         "payer": payer,
-        "model": { "id": call.model },
+        "model": Value::Object(model),
         // Create's task receipts put the answer's fingerprint here too.
         "data": { "hash": output },
         "prompt": { "hash": hex::encode(call.prompt) },
@@ -379,7 +393,7 @@ pub fn issuer() -> Option<String> {
 /// * `get {cid}` → `{cid, receipt, check, ots, bitcoin}` (`ots` is the
 ///   receipt's own OpenTimestamps proof, base64, once it is stamped)
 /// * `record {provider, model, requested, prompt_sha256, output_sha256, ms,
-///   in, out, on_phone, kind}` → `{cid}`: a call the native app made itself
+///   in, out, on_phone, kind, weights_sha256, weights}` → `{cid}`: a call the native app made itself
 ///   (Joy's voice, the phone's own AI when it answers outside Rust).
 pub fn handle(method: &str, a: &Value) -> Result<Value, String> {
     let dir = data_dir();
@@ -423,6 +437,11 @@ pub fn handle(method: &str, a: &Value) -> Result<Value, String> {
                 output_tokens: a["out"].as_u64().unwrap_or(0),
                 ms: a["ms"].as_u64().unwrap_or(0),
                 stopped: a["stopped"] == true,
+                // Only a hash the phone checked itself (bus `models.check`) belongs here.
+                weights: a["weights_sha256"].as_str().and_then(weights::clean).map(|sha256| Weights {
+                    sha256,
+                    status: if a["weights"] == "first-seen" { "first-seen" } else { "checked" },
+                }),
             };
             if call.provider.is_empty() || call.model.is_empty() {
                 return Err("missing 'provider' or 'model'".into());
