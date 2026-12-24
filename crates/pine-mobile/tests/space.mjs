@@ -67,8 +67,10 @@ const sentBefore = sent.length;
 await page.mouse.move(250, 420); await page.mouse.down(); await page.mouse.move(150, 430, { steps: 8 }); await page.mouse.up();
 await page.waitForTimeout(700);
 const after = await page.locator('.pm-spacepage .p-app[data-app=clock]').boundingBox();
-check(Math.abs(before.x - after.x) > 20, 'dragging turns the space');
-check(sent.slice(sentBefore).every(a => a.type === 'refresh'), 'a drag opens nothing');
+// (Either way: with large text an app that swings round can end up mostly lower, not sideways.)
+check(Math.hypot(before.x - after.x, before.y - after.y) > 20, 'dragging turns the space');
+// (The screen may fetch app logos in the background meanwhile: that is a blob.)
+check(sent.slice(sentBefore).every(a => a.type === 'refresh' || a.type === 'blob'), `a drag opens nothing ${JSON.stringify(sent.slice(sentBefore).filter(a => a.type !== 'refresh' && a.type !== 'blob'))}`);
 check(await page.isHidden('.pm-shint'), 'the hint goes after the first drag');
 await shot('space-turned');
 
@@ -112,9 +114,21 @@ check(true, 'All apps opens the drawer');
 await page.click('.pm-dclose'); await settle();
 
 // Take an app off the home screen, then put it back from All apps.
+// Bring an app in front of the finger before a press: turn the space to it, wait until it stops, and
+// make sure it is really the thing under that point. On a slow machine the turn can start late, so
+// the app looked still while it was under the header and the press landed on the header instead.
+const reach = async sel => {
+  let bx = null;
+  for (let tries = 0; tries < 4; tries++) {
+    await page.evaluate(s => { const b = document.querySelector(s); if (b && b.dataset.key) window.pineSpace.face(b.dataset.key); }, sel); await page.waitForTimeout(450 * slow);
+    bx = await stillBox(sel + ' > i');
+    const onTop = bx && await page.evaluate(([s, x, y]) => { const e = document.elementFromPoint(x, y), b = document.querySelector(s); return !!(e && b && b.contains(e)); }, [sel, bx.x + bx.width / 2, bx.y + bx.height / 2]);
+    if (onTop) break;
+  }
+  return bx;
+};
 const hold = async sel => {
-  await page.evaluate(s => { const b = document.querySelector(s); if (b && b.dataset.key) window.pineSpace.face(b.dataset.key); }, sel); await page.waitForTimeout(450 * slow);
-  const bx = await stillBox(sel + ' > i');
+  const bx = await reach(sel);
   await page.mouse.move(bx.x + bx.width / 2, bx.y + bx.height / 2); await page.mouse.down(); await page.waitForTimeout(750); await page.mouse.up(); await settle();
   if (!(await page.isVisible('.pm-send'))) console.log('HOLD-DEBUG', sel, JSON.stringify(sent.slice(-4)), await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e && (e.className + ' ' + (e.closest('[data-key]') || {}).dataset?.key); }, [bx.x + bx.width / 2, bx.y + bx.height / 2]));
 };
@@ -171,8 +185,7 @@ check(!(await page.locator('.pm-door:visible').count()), 'moving it back removes
 // Press and hold, then drag: the app goes where it is dropped and stays there.
 const mid = sel => page.locator(sel).evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
 const drag = async (sel, to, shotName) => {
-  await page.evaluate(s => { const b = document.querySelector(s); if (b && b.dataset.key) window.pineSpace.face(b.dataset.key); }, sel); await page.waitForTimeout(450 * slow);
-  await stillBox(sel + ' > i');
+  await reach(sel);
   const from = await mid(sel + ' > i');
   if (typeof to === 'function') to = await to();
   await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.waitForTimeout(750);
@@ -183,9 +196,17 @@ const drag = async (sel, to, shotName) => {
   return lifted;
 };
 const n0 = sent.length;
-check(await drag('.pm-spacepage .p-app[data-app=notes]', { x: 110, y: 500 }, 'space-drag'), 'holding an app lifts it');
+// The most open ground on the screen (on top of another app it would make a group).
+let open = null;
+const openGround = async () => open = await page.evaluate(() => {
+  const all = [...document.querySelectorAll('.pm-spacepage .p-app.pm-st:not(.pm-elsewhere) > i, .pm-door:not(.pm-elsewhere), .pm-sbot, .pm-sbot .pm-blabel')].map(b => { const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  let to = null, best = 0;
+  for (let y = 220; y <= 510; y += 10) for (let x = 60; x <= 300; x += 10) { const d = Math.min(...all.map(o => Math.hypot(o[0] - x, o[1] - y))); if (d > best) { best = d; to = { x, y }; } }
+  return to;
+});
+check(await drag('.pm-spacepage .p-app[data-app=notes]', openGround, 'space-drag'), 'holding an app lifts it');
 { const at = await mid('.pm-spacepage .p-app[data-app=notes]');
-  check(Math.hypot(at.x - 110, at.y - 500) < 60 && !(await page.isVisible('.pm-msheet')), `it lands where it is dropped (${Math.round(at.x)},${Math.round(at.y)}), no menu`);
+  check(Math.hypot(at.x - open.x, at.y - open.y) < 60 && !(await page.isVisible('.pm-msheet')), `it lands where it is dropped (${Math.round(at.x)},${Math.round(at.y)}), no menu, aimed at ${Math.round(open.x)},${Math.round(open.y)}`);
   check(sent.slice(n0).some(a => a.type === 'home_spots' && a.spots['app:notes']), 'its place is saved');
   await page.waitForTimeout(3300);
   const again = await mid('.pm-spacepage .p-app[data-app=notes]');
@@ -227,11 +248,15 @@ await shot('space-travel');
 await askJoy('go home'); await page.waitForTimeout(1200);
 check((await page.textContent('.pm-stab[data-tab=space]')) === 'Home' && (await page.getAttribute('.p-screen', 'data-world')) === 'galaxy', '"go home" goes Home');
 check(await page.isVisible('.pm-door >> text=Travel'), 'Home has a door to Travel, in its colors');
+// What the space shows, printed when a check below fails (they have failed on some machines only).
+const seen = async what => console.log('SPACE-DEBUG', what, JSON.stringify(sent.filter(a => a.type !== 'refresh').slice(-4)), await page.evaluate(() => JSON.stringify([(document.querySelector('.pm-stab[data-tab=space]') || {}).textContent, !!document.querySelector('.p-sheet'), [...document.querySelectorAll('.p-msg')].slice(-2).map(m => m.textContent), (document.querySelector('.p-toast') || {}).textContent, ...['calc', 'notes'].map(k => { const b = document.querySelector(`.pm-spacepage .p-app[data-app=${k}]`); return b && [k, b.dataset.screen, b.className, b.style.cssText]; })])));
 await askJoy('move the calculator to my travel screen'); await page.waitForTimeout(1500);
 check((await page.textContent('.pm-stab[data-tab=space]')) === 'Travel' && await page.isVisible('.pm-spacepage .p-app[data-app=calc]'), '"move the calculator to my travel screen" moves it and shows it');
+if (process.exitCode) await seen('move');
 await askJoy('put notes next to the calculator'); await page.waitForTimeout(1800);
 { const a = await mid('.pm-spacepage .p-app[data-app=notes]'), b = await mid('.pm-spacepage .p-app[data-app=calc]');
   check(await page.isVisible('.pm-spacepage .p-app[data-app=notes]') && Math.hypot(a.x - b.x, a.y - b.y) < 200, '"put notes next to the calculator" puts it right beside it'); }
+if (process.exitCode) await seen('near');
 await askJoy('make this screen neon'); await page.waitForTimeout(900);
 check((await page.getAttribute('.p-screen', 'data-world')) === 'neon', '"make this screen neon" changes its world');
 await shot('space-neon');
