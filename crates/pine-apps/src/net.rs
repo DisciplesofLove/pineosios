@@ -12,6 +12,17 @@ pub fn get_json(url: &str) -> Result<serde_json::Value, String> {
     Err(format!("This PineOS build has no internet access, so it can't reach {}.", host(url)))
 }
 
+/// For services that take a while to answer (the map search): a longer wait, and a name they can see.
+#[cfg(feature = "net")]
+pub fn get_json_slow(url: &str) -> Result<serde_json::Value, String> {
+    ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(20)).user_agent("JoyPhone (PineOS)").build()
+        .get(url).call().map_err(|e| format!("Couldn't reach {} ({e})", host(url)))?
+        .into_json().map_err(|e| format!("Odd answer from {} ({e})", host(url)))
+}
+
+#[cfg(not(feature = "net"))]
+pub fn get_json_slow(url: &str) -> Result<serde_json::Value, String> { get_json(url) }
+
 fn host(url: &str) -> String { crate::browser::host(url) }
 
 /// Percent-encode for a URL query.

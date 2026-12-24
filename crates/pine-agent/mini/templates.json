@@ -1,0 +1,786 @@
+{
+  "version": 1,
+  "about": "Joy mini: what the small tuned phone model is taught. Each intent gives ways of asking and the one line of JSON it must answer with. tools/joy-mini/make_data.py turns this into training lines; crates/pine-agent/src/mini.rs reads the same head and checks every tool here is a real phone tool.",
+  "head": "Turn the owner's request into one line of JSON for Joy's phone.\n",
+  "slots": {
+    "dur": [
+      "5 minutes",
+      "10 minutes",
+      "15 minutes",
+      "20 minutes",
+      "25 minutes",
+      "30 minutes",
+      "45 minutes",
+      "90 seconds",
+      "30 seconds",
+      "1 hour",
+      "2 hours",
+      "1h 30m",
+      "3 minutes",
+      "8 minutes",
+      "12 minutes",
+      "an hour",
+      "half an hour",
+      "40 minutes",
+      "1 minute",
+      "2 minutes"
+    ],
+    "what": [
+      "pasta",
+      "eggs",
+      "laundry",
+      "tea",
+      "pizza",
+      "rice",
+      "nap",
+      "workout",
+      "parking meter",
+      "cookies",
+      "break",
+      "chicken",
+      "meeting",
+      "bread",
+      "study session"
+    ],
+    "time": [
+      "7am",
+      "7:30am",
+      "6:15 am",
+      "8 pm",
+      "noon",
+      "5:45am",
+      "9:00",
+      "6 in the morning",
+      "10:30pm",
+      "4pm",
+      "6am",
+      "7:15",
+      "midnight",
+      "11 am",
+      "5:30 pm"
+    ],
+    "days": [
+      "weekdays",
+      "weekends",
+      "every day",
+      "monday",
+      "tuesday and thursday",
+      "saturday",
+      "sunday"
+    ],
+    "alarmwhat": [
+      "gym",
+      "work",
+      "school run",
+      "medicine",
+      "flight",
+      "church",
+      "the dentist",
+      "the bus",
+      "my shift",
+      "the school run",
+      "walk the dog",
+      "the meeting",
+      "yoga class"
+    ],
+    "expr": [
+      "15% of 80",
+      "12 * 9",
+      "144 / 12",
+      "2 + 2",
+      "sqrt(81)",
+      "18% of 64.50",
+      "250 - 37",
+      "3.5 * 12",
+      "1000 / 8",
+      "7 ^ 2",
+      "200 - 15%",
+      "80 + 10%",
+      "60 - 25%",
+      "49.99 - 20%",
+      "120 + 8%",
+      "35% of 240",
+      "300 - 5%",
+      "1500 + 7.5%",
+      "90 - 10%",
+      "45 + 67 + 12",
+      "20% of 150",
+      "52 * 7",
+      "24 * 60",
+      "12 * 12 * 12",
+      "400 * 3",
+      "9 * 9",
+      "100 - 15%",
+      "365 * 24",
+      "250 - 30%",
+      "64 + 12%"
+    ],
+    "city": [
+      "Phoenix",
+      "Chicago",
+      "New York",
+      "Denver",
+      "Miami",
+      "Seattle",
+      "Casa Grande",
+      "Toledo",
+      "Los Angeles",
+      "Dallas",
+      "Atlanta",
+      "Boston",
+      "London",
+      "Tucson",
+      "Las Vegas"
+    ],
+    "placename": [
+      "home",
+      "work",
+      "the gym",
+      "school",
+      "mom's house",
+      "the office",
+      "church",
+      "the lake house",
+      "the shop",
+      "grandma's",
+      "the studio",
+      "the park",
+      "my desk",
+      "the cabin",
+      "the farm",
+      "dad's place"
+    ],
+    "name": [
+      "Mom",
+      "Sam",
+      "Ana",
+      "Dad",
+      "Chris",
+      "Dr. Lee",
+      "Maria",
+      "my boss",
+      "Jordan",
+      "the landlord"
+    ],
+    "topic": [
+      "the budget",
+      "black holes",
+      "our road trip",
+      "the new phone plan",
+      "photosynthesis",
+      "next week's launch",
+      "the lease",
+      "my resume",
+      "taxes",
+      "the Roman empire"
+    ]
+  },
+  "intents": [
+    {
+      "tool": "clock.timer",
+      "args": {
+        "duration": "{dur}"
+      },
+      "say": [
+        "set a timer for {dur}",
+        "timer for {dur}",
+        "start a {dur} timer",
+        "{dur} timer",
+        "count down {dur}",
+        "can you set a timer for {dur}",
+        "put {dur} on the clock",
+        "time me for {dur}",
+        "give me a {dur} timer please",
+        "start a timer {dur}",
+        "i need a timer for {dur}",
+        "set timer {dur}",
+        "remind me in {dur}",
+        "tell me when {dur} is up",
+        "let me know in {dur}"
+      ]
+    },
+    {
+      "tool": "clock.timer",
+      "args": {
+        "duration": "{dur}",
+        "label": "{what}"
+      },
+      "say": [
+        "set a {dur} timer for {what}",
+        "timer for {dur} for the {what}",
+        "{dur} timer for {what}",
+        "start a {what} timer for {dur}",
+        "time the {what} for {dur}",
+        "set a timer for {dur} called {what}"
+      ]
+    },
+    {
+      "tool": "clock.alarm",
+      "args": {
+        "time": "{time}"
+      },
+      "say": [
+        "set an alarm for {time}",
+        "wake me up at {time}",
+        "alarm at {time}",
+        "alarm for {time}",
+        "wake me at {time}",
+        "set my alarm to {time}",
+        "i need to be up at {time}",
+        "get me up at {time}",
+        "{time} alarm",
+        "can you wake me at {time}",
+        "i have to get up at {time} tomorrow",
+        "wake me at {time} tomorrow",
+        "alarm for {time} tomorrow morning",
+        "make sure i'm up by {time}",
+        "i need an alarm at {time} tonight"
+      ]
+    },
+    {
+      "tool": "clock.alarm",
+      "args": {
+        "time": "{time}",
+        "days": "{days}"
+      },
+      "say": [
+        "set an alarm for {time} on {days}",
+        "wake me up at {time} {days}",
+        "alarm at {time} every {days}",
+        "{days} alarm at {time}",
+        "set a {time} alarm for {days}"
+      ]
+    },
+    {
+      "tool": "clock.alarm",
+      "args": {
+        "time": "{time}",
+        "label": "{alarmwhat}"
+      },
+      "say": [
+        "set an alarm for {time} for {alarmwhat}",
+        "alarm at {time} called {alarmwhat}",
+        "wake me at {time} for {alarmwhat}",
+        "{alarmwhat} alarm at {time}"
+      ]
+    },
+    {
+      "tool": "clock.list",
+      "args": {},
+      "say": [
+        "what alarms do i have",
+        "show my alarms",
+        "list my timers",
+        "what timers are running",
+        "any alarms set",
+        "show alarms and timers",
+        "how long is left on my timer",
+        "do i have an alarm set",
+        "what's on the clock",
+        "my alarms"
+      ]
+    },
+    {
+      "tool": "clock.stopwatch",
+      "args": {
+        "do": "start"
+      },
+      "say": [
+        "start the stopwatch",
+        "start a stopwatch",
+        "stopwatch go",
+        "begin timing",
+        "start stopwatch"
+      ]
+    },
+    {
+      "tool": "clock.stopwatch",
+      "args": {
+        "do": "stop"
+      },
+      "say": [
+        "stop the stopwatch",
+        "stop stopwatch",
+        "pause the stopwatch",
+        "stop timing"
+      ]
+    },
+    {
+      "tool": "clock.stopwatch",
+      "args": {
+        "do": "lap"
+      },
+      "say": [
+        "lap",
+        "mark a lap",
+        "stopwatch lap",
+        "new lap"
+      ]
+    },
+    {
+      "tool": "clock.stopwatch",
+      "args": {
+        "do": "reset"
+      },
+      "say": [
+        "reset the stopwatch",
+        "clear the stopwatch",
+        "stopwatch reset",
+        "zero the stopwatch"
+      ]
+    },
+    {
+      "tool": "power.battery",
+      "args": {},
+      "say": [
+        "how much battery do i have",
+        "battery level",
+        "what's my battery at",
+        "is my phone charging",
+        "how much charge is left",
+        "battery",
+        "check the battery",
+        "am i low on battery",
+        "how's my battery",
+        "battery percent",
+        "do i need to charge",
+        "how much juice is left"
+      ]
+    },
+    {
+      "tool": "calc.eval",
+      "args": {
+        "expression": "{expr}"
+      },
+      "say": [
+        "what's {expr}",
+        "what is {expr}",
+        "calculate {expr}",
+        "{expr}",
+        "work out {expr}",
+        "how much is {expr}",
+        "do the math {expr}",
+        "figure out {expr}",
+        "compute {expr}",
+        "{expr} equals what"
+      ]
+    },
+    {
+      "tool": "weather.now",
+      "args": {},
+      "say": [
+        "what's the weather",
+        "weather",
+        "how's the weather today",
+        "is it going to rain",
+        "do i need a jacket",
+        "what's it like outside",
+        "weather forecast",
+        "will it rain today",
+        "how hot is it",
+        "is it cold out",
+        "what's the forecast this week",
+        "do i need an umbrella"
+      ]
+    },
+    {
+      "tool": "weather.now",
+      "args": {
+        "place": "{city}"
+      },
+      "say": [
+        "what's the weather in {city}",
+        "weather in {city}",
+        "how's the weather in {city}",
+        "is it raining in {city}",
+        "{city} weather",
+        "forecast for {city}",
+        "how hot is it in {city}",
+        "what's it like in {city} today"
+      ]
+    },
+    {
+      "tool": "memory.here",
+      "args": {
+        "name": "{placename}"
+      },
+      "say": [
+        "remember this place as {placename}",
+        "this is {placename}",
+        "save this spot as {placename}",
+        "i'm at {placename} remember it",
+        "mark this location as {placename}",
+        "call this place {placename}"
+      ]
+    },
+    {
+      "pc": 1,
+      "say": [
+        "write an email to {name} about {topic}",
+        "email {name} about {topic}",
+        "text {name} that i'm running late",
+        "call {name}",
+        "send {name} a message about {topic}",
+        "reschedule my meeting with {name}",
+        "book a meeting with {name}",
+        "explain {topic}",
+        "tell me about {topic}",
+        "why is the sky blue",
+        "tell me a joke",
+        "make a slide deck about {topic}",
+        "write a document about {topic}",
+        "summarize my inbox",
+        "what's on my calendar tomorrow",
+        "how do i fix a flat tire",
+        "who won the game last night",
+        "build me an app for {topic}",
+        "find {name} in my contacts",
+        "what did {name} say about {topic}",
+        "make a website for {topic}",
+        "translate hello into spanish",
+        "how are you",
+        "what can you do",
+        "send this photo to {name} on whatsapp",
+        "pay my phone bill",
+        "buy more data",
+        "order a pizza",
+        "play some music",
+        "navigate to {city}",
+        "what's the news",
+        "draft a reply to {name}",
+        "help me plan {topic}",
+        "what should i cook tonight",
+        "open the bank app",
+        "turn that into a pdf",
+        "thanks",
+        "never mind",
+        "good morning joy",
+        "turn off wifi",
+        "connect to the wifi",
+        "what wifi am i on",
+        "turn on bluetooth",
+        "turn the volume up",
+        "turn on the flashlight",
+        "set the brightness lower",
+        "put the phone on silent",
+        "turn on airplane mode",
+        "how much data do i have left",
+        "what's my data usage",
+        "how many minutes do i have",
+        "when is my bill due",
+        "what plan am i on",
+        "how's my signal",
+        "delete my alarms",
+        "cancel my alarm",
+        "turn off the {time} alarm",
+        "stop the timer",
+        "cancel the timer",
+        "change my alarm to {time}",
+        "snooze",
+        "delete the {what} timer",
+        "how far is {city}",
+        "how far is the sun",
+        "how tall is mount everest",
+        "how long is the flight to {city}",
+        "what time is it in {city}",
+        "how many people live in {city}",
+        "how old is {name}",
+        "when is {name}'s birthday",
+        "send {name} fifty dollars",
+        "wire {name} 20 dollars",
+        "venmo {name}",
+        "how much money do i have",
+        "what's the price of gas",
+        "convert 50 dollars to euros",
+        "what's 20 dollars in pesos",
+        "remind me to call {name}",
+        "add milk to my list",
+        "take a note about {topic}",
+        "what's on my list",
+        "add a meeting with {name} at {time}",
+        "what day is it",
+        "what time is it",
+        "is {name} free tomorrow",
+        "where is {name}",
+        "directions to {city}",
+        "find a restaurant near me",
+        "what's the score",
+        "read my texts",
+        "who called me",
+        "charge my phone",
+        "why is my battery draining",
+        "is the weather app broken",
+        "what's a battery",
+        "how do timers work",
+        "what is a percent"
+      ]
+    }
+  ],
+  "fresh": [
+    {
+      "say": "could you pop a timer on for 12 minutes",
+      "tool": "clock.timer",
+      "args": {
+        "duration": "12 minutes"
+      }
+    },
+    {
+      "say": "i want a 7 minute countdown",
+      "tool": "clock.timer",
+      "args": {
+        "duration": "7 minutes"
+      }
+    },
+    {
+      "say": "ping me in 25 minutes",
+      "tool": "clock.timer",
+      "args": {
+        "duration": "25 minutes"
+      }
+    },
+    {
+      "say": "let me know when 3 minutes are up",
+      "tool": "clock.timer",
+      "args": {
+        "duration": "3 minutes"
+      }
+    },
+    {
+      "say": "buzz me at 6:45am",
+      "tool": "clock.alarm",
+      "args": {
+        "time": "6:45am"
+      }
+    },
+    {
+      "say": "i have to get up at 5am tomorrow",
+      "tool": "clock.alarm",
+      "args": {
+        "time": "5am"
+      }
+    },
+    {
+      "say": "make sure i'm awake by 8:15",
+      "tool": "clock.alarm",
+      "args": {
+        "time": "8:15"
+      }
+    },
+    {
+      "say": "which alarms are on",
+      "tool": "clock.list",
+      "args": {}
+    },
+    {
+      "say": "is there a timer going",
+      "tool": "clock.list",
+      "args": {}
+    },
+    {
+      "say": "kick off the stopwatch",
+      "tool": "clock.stopwatch",
+      "args": {
+        "do": "start"
+      }
+    },
+    {
+      "say": "halt the stopwatch",
+      "tool": "clock.stopwatch",
+      "args": {
+        "do": "stop"
+      }
+    },
+    {
+      "say": "how charged is my phone",
+      "tool": "power.battery",
+      "args": {}
+    },
+    {
+      "say": "is the phone about to die",
+      "tool": "power.battery",
+      "args": {}
+    },
+    {
+      "say": "what percent battery is left",
+      "tool": "power.battery",
+      "args": {}
+    },
+    {
+      "say": "what does 48 * 5 come to",
+      "tool": "calc.eval",
+      "args": {
+        "expression": "48 * 5"
+      }
+    },
+    {
+      "say": "take 20% off 75",
+      "tool": "calc.eval",
+      "args": {
+        "expression": "75 - 20%"
+      }
+    },
+    {
+      "say": "add up 19 + 23 + 8",
+      "tool": "calc.eval",
+      "args": {
+        "expression": "19 + 23 + 8"
+      }
+    },
+    {
+      "say": "should i bring a coat",
+      "tool": "weather.now",
+      "args": {}
+    },
+    {
+      "say": "is it nice out",
+      "tool": "weather.now",
+      "args": {}
+    },
+    {
+      "say": "what's the temperature in Houston",
+      "tool": "weather.now",
+      "args": {
+        "place": "Houston"
+      }
+    },
+    {
+      "say": "will it snow in Detroit",
+      "tool": "weather.now",
+      "args": {
+        "place": "Detroit"
+      }
+    },
+    {
+      "say": "remember where i am as the dentist",
+      "tool": "memory.here",
+      "args": {
+        "name": "the dentist"
+      }
+    },
+    {
+      "say": "shoot Ana a text saying hi",
+      "pc": 1
+    },
+    {
+      "say": "ring Dad",
+      "pc": 1
+    },
+    {
+      "say": "what's a good name for a dog",
+      "pc": 1
+    },
+    {
+      "say": "put together a flyer for the bake sale",
+      "pc": 1
+    },
+    {
+      "say": "move my 3pm to thursday",
+      "pc": 1
+    },
+    {
+      "say": "read me my latest emails",
+      "pc": 1
+    },
+    {
+      "say": "how far is the moon",
+      "pc": 1
+    },
+    {
+      "say": "wire Sam fifty dollars",
+      "pc": 1
+    },
+    {
+      "say": "post this on facebook",
+      "pc": 1
+    },
+    {
+      "say": "what's my data balance",
+      "pc": 1
+    },
+    {
+      "say": "switch to the bigger phone plan",
+      "pc": 1
+    },
+    {
+      "say": "hi there",
+      "pc": 1
+    },
+    {
+      "say": "spell necessary",
+      "pc": 1
+    },
+    {
+      "say": "delete all my alarms",
+      "pc": 1
+    },
+    {
+      "say": "turn on the wifi",
+      "pc": 1
+    },
+    {
+      "say": "who is calling me",
+      "pc": 1
+    },
+    {
+      "say": "switch bluetooth off",
+      "pc": 1
+    },
+    {
+      "say": "how big is the ocean",
+      "pc": 1
+    },
+    {
+      "say": "get rid of my 7am alarm",
+      "pc": 1
+    },
+    {
+      "say": "how much of my plan have i used",
+      "pc": 1
+    },
+    {
+      "say": "hand Maria ten bucks",
+      "pc": 1
+    },
+    {
+      "say": "dim the screen",
+      "pc": 1
+    },
+    {
+      "say": "is my flight on time",
+      "pc": 1
+    },
+    {
+      "say": "what's 9 * 14",
+      "tool": "calc.eval",
+      "args": {
+        "expression": "9 * 14"
+      }
+    },
+    {
+      "say": "knock 10% off 60",
+      "tool": "calc.eval",
+      "args": {
+        "expression": "60 - 10%"
+      }
+    },
+    {
+      "say": "is it windy in Reno",
+      "tool": "weather.now",
+      "args": {
+        "place": "Reno"
+      }
+    },
+    {
+      "say": "is my battery okay",
+      "tool": "power.battery",
+      "args": {}
+    },
+    {
+      "say": "give me 50 seconds on a timer",
+      "tool": "clock.timer",
+      "args": {
+        "duration": "50 seconds"
+      }
+    }
+  ]
+}

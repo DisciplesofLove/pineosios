@@ -249,7 +249,7 @@ fn Home(state: ShellState) -> Element {
                 for &(id, label, path) in &ICONS[4..] { AppIcon { key: "{id}", id, label, path } }
                 for t in state.tiles.iter() {
                     button { key: "w{t.id}", class: "p-app web", "data-call": "store.launch", "data-args": serde_json::json!({ "id": t.id }).to_string(),
-                        i { style: "--h: {t.hue}", "data-icon": "{t.package}", "data-site": "{t.site}", "{t.letter}" }
+                        i { class: logo(&t.site, &t.icon).1, style: "--h: {t.hue}{logo(&t.site, &t.icon).0}", "data-icon": "{t.package}", "data-site": "{t.site}", "{t.letter}" }
                         span { "{t.name}" }
                     }
                 }
@@ -459,3 +459,25 @@ mod tests {
         assert!(html.contains("--j-void"), "Aurora tokens included");
     }
 }
+
+/// An app's own logo as (style to add, class) for its tile. On the phones the
+/// page paints logos itself (bridge.js); the PinePhone's window has no such
+/// helper, so there they are part of the tile.
+#[cfg(feature = "unix-bus")]
+pub(crate) fn logo(site: &str, icon: &str) -> (String, &'static str) {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static SEEN: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let src = seen.get_or_insert_with(HashMap::new).entry(format!("{site}|{icon}")).or_insert_with(|| {
+        if icon.is_empty() { return pine_apps::logos::for_site(site) }
+        let b = std::fs::read(icon).ok()?;
+        pine_apps::siteicon::sniff(&b).map(|mime| format!("data:{mime};base64,{}", pine_apps::b64::encode(&b)))
+    });
+    match src {
+        Some(s) => (format!("; background: transparent url({s}) center / cover no-repeat !important"), "has"),
+        None => (String::new(), ""),
+    }
+}
+#[cfg(not(feature = "unix-bus"))]
+pub(crate) fn logo(_: &str, _: &str) -> (&'static str, &'static str) { ("", "") }
