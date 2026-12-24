@@ -582,7 +582,7 @@ fn SearchPage(v: SearchView) -> Element {
 fn StoreCard(a: pine_apps::market::StoreRow) -> Element {
     rsx! {
         div { class: "a-store-card p-glass",
-            i { class: "a-tile-icon", style: "--h: {a.hue}", "data-icon": "{a.package}", "data-site": "{a.site}", "{a.letter}" }
+            i { class: "a-tile-icon {crate::logo(&a.site, \"\").1}", style: "--h: {a.hue}{crate::logo(&a.site, \"\").0}", "data-icon": "{a.package}", "data-site": "{a.site}", "{a.letter}" }
             div { class: "grow",
                 b { "{a.name}" }
                 small { if a.developer.is_empty() { "{a.category}" } else { "{a.category} · {a.developer}" } }

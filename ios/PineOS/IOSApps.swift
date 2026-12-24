@@ -15,7 +15,7 @@ extension IOSPlatform {
     /// Apple's own apps are listed always; others only when installed.
     static let apps: [App] = [
         ("Camera", "camera", "", true),
-        ("Maps", "maps://", "com.google.android.apps.maps", true),
+        ("Maps", "maps://", "", true),
         ("Music", "music://", "", true),
         ("Photos", "photos-redirect://", "", true),
         ("Calendar (iPhone)", "calshow://", "", true),
@@ -42,8 +42,15 @@ extension IOSPlatform {
         ("X", "twitter://", "com.twitter.android", false),
         ("TikTok", "snssdk1233://", "com.zhiliaoapp.musically", false),
         ("Snapchat", "snapchat://", "com.snapchat.android", false),
-        ("Google Maps", "comgooglemaps://", "", false),
+        ("Google Maps", "comgooglemaps://", "com.google.android.apps.maps", false),
         ("Gmail", "googlegmail://", "com.google.android.gm", false),
+        ("Google", "google://", "com.google.android.googlequicksearchbox", false),
+        ("Google Drive", "googledrive://", "com.google.android.apps.docs", false),
+        ("Google Docs", "googledocs://", "com.google.android.apps.docs.editors.docs", false),
+        ("Google Photos", "googlephotos://", "com.google.android.apps.photos", false),
+        ("Google Calendar", "googlecalendar://", "com.google.android.calendar", false),
+        ("YouTube Music", "youtubemusic://", "com.google.android.apps.youtube.music", false),
+        ("Threads", "barcelona://", "com.instagram.barcelona", false),
         ("Chrome", "googlechrome://", "com.android.chrome", false),
         ("Netflix", "nflx://", "com.netflix.mediaclient", false),
         ("Uber", "uber://", "com.ubercab", false),
@@ -122,6 +129,10 @@ extension IOSPlatform {
             guard openLink(s) else { throw Refusal(message: "Nothing on this iPhone opens that link.") }
             return ["opened": true]
         }
+        // A Joy Store app's front page: the app itself when it's on this iPhone.
+        // Front pages often aren't links the app claims, so ask for it by its own scheme.
+        if u.path.isEmpty || u.path == "/", let package, !package.isEmpty,
+           let app = apps.first(where: { $0.android == package }), openLink(app.link) { return ["opened": true] }
         // http pages inside the home network (JoyCreate's made files) and plain web pages.
         if openLink(s, appOnly: true) { return ["opened": true] }
         try main {

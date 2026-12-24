@@ -10,8 +10,9 @@
 
 pub mod apps;
 mod local;
+pub mod mini;
 #[cfg(feature = "remote")]
-mod fallback;
+pub mod fallback;
 #[cfg(feature = "remote")]
 pub mod link;
 #[cfg(feature = "remote")]

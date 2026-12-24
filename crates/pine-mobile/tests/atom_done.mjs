@@ -13,6 +13,8 @@ const http = createRequire(import.meta.url)('node:http');
 
 const [host, shots] = process.argv.slice(2);
 // A stand-in for JoyCreate's gateway: the job is running the first time the phone asks, done after.
+// The price list stays unfinished until Joy is closed (see the background check below).
+let priceDone = false;
 let asks = 0, started = [], shared = [], gets = [];
 // A tiny Word file (stored zip) for Open to fetch.
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -60,7 +62,7 @@ const gateway = http.createServer((req, res) => {
     if (req.method === 'POST' && req.url.endsWith('/v1/share')) { shared.push(JSON.parse(body)); return res.end(JSON.stringify({ id: 'abc', name: 'Flyer.docx', link: 'joyshare-FLYERLINK' })); }
     if (req.method === 'POST' && req.url.endsWith('/v1/share/get')) { gets.push(JSON.parse(body).link); return res.end(JSON.stringify({ id: 's1', status: 'running' })); }
     if (req.url.endsWith('/v1/share/s1')) return res.end(JSON.stringify({ id: 's1', status: 'done', summary: 'Got Tulips.docx (8 KB) with Joy Share.', made: [{ kind: 'document', name: 'Tulips.docx', open: '/made/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Tulips.docx' }] }));
-    if (req.url.endsWith('/atom/tasks/run-7')) return res.end(JSON.stringify({ id: 'run-7', status: 'done', summary: 'Made the price list.', made: [] }));
+    if (req.url.endsWith('/atom/tasks/run-7')) return res.end(JSON.stringify({ id: 'run-7', status: priceDone ? 'done' : 'running', summary: priceDone ? 'Made the price list.' : '', made: [] }));
     if (req.url.endsWith('/atom/tasks/run-5')) return res.end(JSON.stringify({ id: 'run-5', status: 'done', summary: 'Made the menu.', made: [{ kind: 'document', name: 'Menu.docx', open: '/made/11111111111111111111111111111111/Menu.docx' }] }));
     if (req.url.endsWith('/atom/tasks/run-6')) return res.end(JSON.stringify({ id: 'run-6', status: 'done', summary: 'Made the hours sign.', made: [{ kind: 'document', name: 'Hours.docx', open: '/made/22222222222222222222222222222222/Hours.docx' }] }));
     if (req.url.endsWith('/atom/tasks/run-3')) return res.end(JSON.stringify({ id: 'run-3', status: 'done', summary: 'Made a flyer and a logo for the shop, and a post for tomorrow.', waiting_on: null,
@@ -259,8 +261,11 @@ await shot('mobile-open-trouble');
   const bus = async (b, params) => { proc.stdin.write(JSON.stringify({ bus: b, params }) + '\n'); return await next(); };
   await send({ type: 'back' }); await page.waitForTimeout(200);
   await send({ type: 'ask', text: 'Ask ATOM to make a price list' }); await send({ type: 'back' });
+  // Finished only now: had it finished while Joy was still open, her chat would have said so,
+  // and rightly no notification would come (a refresh can land between the two steps above).
+  priceDone = true;
   let got = [];
-  for (let i = 0; i < 30 && !got.length; i++) { await page.waitForTimeout(700); const r = await bus('joy_ui.atom_alerts', { notify: true }); got = r.result?.finished || []; }
+  for (let i = 0; i < 60 && !got.length; i++) { await page.waitForTimeout(700); const r = await bus('joy_ui.atom_alerts', { notify: true }); got = r.result?.finished || []; }
   check(got.length === 1 && /price list/.test(got[0].title), `the background check finds the finished job for a notification (${JSON.stringify(got)})`);
   const again = await bus('joy_ui.atom_alerts', { notify: true });
   check((again.result?.finished || []).length === 0, 'and only once');

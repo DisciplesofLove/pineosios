@@ -54,7 +54,9 @@ pub struct Tile { pub id: String, pub name: String, pub letter: String, pub hue:
     /// The app's Android package, when it has one: the phone shows that app's own icon when it is installed.
     #[serde(default)] pub package: String,
     /// The app's web address: its site's own icon stands in when the phone doesn't have the app.
-    #[serde(default)] pub site: String }
+    #[serde(default)] pub site: String,
+    /// A picture file with the app's own icon (Android apps on the PinePhone).
+    #[serde(default)] pub icon: String }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct StoreRow { pub id: String, pub name: String, pub about: String, pub category: String, pub developer: String, pub letter: String, pub hue: u16, pub installed: bool, pub joy: Vec<String>,
@@ -81,12 +83,39 @@ pub fn builtin() -> Vec<StoreApp> {
             w.actions[0].hint = Some("Opened your WhatsApp chat with {name}. Tap the phone or camera icon there to call.".into());
             w
         },
+        app("tiktok", "TikTok", "https://www.tiktok.com/", "Social", "Short videos.", Some("com.zhiliaoapp.musically"),
+            &[("search", "Search videos and people", "https://www.tiktok.com/search?q={q}")]),
+        app("instagram", "Instagram", "https://www.instagram.com/", "Social", "Photos, reels and stories.", Some("com.instagram.android"),
+            &[("profile", "Open someone's page by username", "https://www.instagram.com/{q}/")]),
+        app("facebook", "Facebook", "https://www.facebook.com/", "Social", "Friends, groups and Marketplace.", Some("com.facebook.katana"),
+            &[("search", "Search people, pages and groups", "https://www.facebook.com/search/top?q={q}")]),
+        app("messenger", "Messenger", "https://www.messenger.com/", "Chat", "Facebook messages and calls.", Some("com.facebook.orca"), &[]),
+        app("snapchat", "Snapchat", "https://www.snapchat.com/", "Social", "Snaps, chat and stories.", Some("com.snapchat.android"), &[]),
+        app("x", "X", "https://x.com/", "Social", "Posts and news, formerly Twitter.", Some("com.twitter.android"),
+            &[("search", "Search posts", "https://x.com/search?q={q}")]),
         app("maps", "Maps", "https://www.openstreetmap.org", "Travel", "OpenStreetMap: find places and directions.", None,
             &[("find", "Find a place", "https://www.openstreetmap.org/search?query={q}")]),
         app("wikipedia", "Wikipedia", "https://en.m.wikipedia.org", "Reference", "The free encyclopedia.", None,
             &[("look up", "Look something up", "https://en.m.wikipedia.org/wiki/Special:Search?search={q}")]),
         app("youtube", "YouTube", "https://m.youtube.com", "Video", "Watch and search videos.", Some("com.google.android.youtube"),
             &[("search", "Search videos", "https://m.youtube.com/results?search_query={q}")]),
+        app("google", "Google", "https://www.google.com/", "Google", "Search the web.", Some("com.google.android.googlequicksearchbox"),
+            &[("search", "Search the web", "https://www.google.com/search?q={q}")]),
+        app("gmail", "Gmail", "https://mail.google.com/", "Google", "Your Google email.", Some("com.google.android.gm"), &[]),
+        app("google-maps", "Google Maps", "https://maps.google.com/", "Google", "Places, traffic and directions.", Some("com.google.android.apps.maps"),
+            &[("find", "Find a place", "https://www.google.com/maps/search/?api=1&query={q}")]),
+        app("google-drive", "Google Drive", "https://drive.google.com/", "Google", "Your files in Google.", Some("com.google.android.apps.docs"), &[]),
+        app("google-docs", "Google Docs", "https://docs.google.com/", "Google", "Write and share documents.", Some("com.google.android.apps.docs.editors.docs"), &[]),
+        app("google-photos", "Google Photos", "https://photos.google.com/", "Google", "Your photos and albums.", Some("com.google.android.apps.photos"), &[]),
+        app("google-calendar", "Google Calendar", "https://calendar.google.com/", "Google", "Your Google events.", Some("com.google.android.calendar"), &[]),
+        app("google-meet", "Google Meet", "https://meet.google.com/", "Google", "Video calls.", Some("com.google.android.apps.tachyon"), &[]),
+        app("netflix", "Netflix", "https://www.netflix.com/", "Video", "Shows and movies.", Some("com.netflix.mediaclient"), &[]),
+        app("amazon", "Amazon", "https://www.amazon.com/", "Shopping", "Shop and track orders.", Some("com.amazon.mShop.android.shopping"),
+            &[("search", "Search products", "https://www.amazon.com/s?k={q}")]),
+        app("uber", "Uber", "https://m.uber.com/", "Travel", "Get a ride.", Some("com.ubercab"), &[]),
+        app("reddit", "Reddit", "https://www.reddit.com/", "Social", "Communities and discussions.", Some("com.reddit.frontpage"),
+            &[("search", "Search posts", "https://www.reddit.com/search/?q={q}")]),
+        app("discord", "Discord", "https://discord.com/app", "Chat", "Servers, voice and chat.", Some("com.discord"), &[]),
         app("element", "Element", "https://app.element.io", "Chat", "Matrix chat: open, encrypted messaging.", Some("im.vector.app"), &[]),
         app("mail", "Proton Mail", "https://mail.proton.me", "Mail", "Private email.", Some("ch.protonmail.android"), &[]),
         app("music", "Spotify", "https://open.spotify.com", "Music", "Music and podcasts.", Some("com.spotify.music"),
@@ -96,6 +125,15 @@ pub fn builtin() -> Vec<StoreApp> {
         app("github", "GitHub", "https://github.com", "Developer", "Code and projects.", Some("com.github.android"),
             &[("search", "Search projects", "https://github.com/search?q={q}")]),
     ]
+}
+
+/// The built-in catalog, made once.
+pub fn catalog() -> &'static [StoreApp] { BUILTIN.get_or_init(builtin) }
+
+/// The Android package of a built-in catalog app, by exact name or id, for its page in Google Play.
+pub fn package_for(name: &str) -> Option<String> {
+    let w = name.trim().to_lowercase();
+    BUILTIN.get_or_init(builtin).iter().find(|a| a.id == w || a.name.to_lowercase() == w).and_then(|a| a.android.clone())
 }
 
 fn slug(name: &str) -> String {
@@ -141,7 +179,7 @@ impl Store {
     pub fn is_installed(&self, id: &str) -> bool { self.installed.iter().any(|a| a.id == id) }
 
     pub fn tiles(&self) -> Vec<Tile> {
-        self.installed.iter().map(|a| Tile { id: a.id.clone(), name: a.name.clone(), letter: a.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), hue: hue(&a.id), package: a.android.clone().unwrap_or_default(), site: a.url.clone() }).collect()
+        self.installed.iter().map(|a| Tile { id: a.id.clone(), name: a.name.clone(), letter: a.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(), hue: hue(&a.id), package: a.android.clone().unwrap_or_default(), site: a.url.clone(), icon: String::new() }).collect()
     }
 
     fn row(&self, a: &StoreApp) -> StoreRow {

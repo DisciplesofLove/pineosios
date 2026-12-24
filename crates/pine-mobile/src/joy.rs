@@ -143,6 +143,9 @@ impl JoyConfig {
 
     /// Hand the settings to the agent (read when the system service starts).
     pub fn apply(&self) {
+        // Where a request may go when the place in use doesn't answer.
+        #[cfg(feature = "remote")]
+        pine_agent::fallback::set_places(if self.connected() { self.candidates().into_iter().map(|(u, k)| (u.trim_end_matches('/').to_string(), k)).collect() } else { Vec::new() });
         for (k, v) in [("JOY_GATEWAY_URL", &self.url), ("JOY_GATEWAY_KEY", &self.key), ("JOY_MODEL", &self.model)] {
             if self.connected() && !v.is_empty() { std::env::set_var(k, v) } else { std::env::remove_var(k) }
         }
@@ -190,6 +193,18 @@ pub fn atom_start(request: &str) -> Result<String, String> {
 }
 #[cfg(not(feature = "remote"))]
 pub fn atom_start(_request: &str) -> Result<String, String> { Err("This build of PineOS doesn't include the JoyCreate connection.".into()) }
+
+/// The job never got to the PC, so it can be kept and sent later (not when the PC may have it already).
+#[cfg(feature = "remote")]
+pub fn never_reached(err: &str) -> bool {
+    // The cloud standing in for the PC may not take desktop jobs: those wait for the PC.
+    pine_agent::fallback::never_reached(err) || on_cloud() && !pine_agent::fallback::may_have_it(err)
+}
+#[cfg(not(feature = "remote"))]
+pub fn never_reached(_err: &str) -> bool { false }
+
+/// Joy is on the cloud right now, not on the owner's PC.
+pub fn on_cloud() -> bool { JoyConfig::load().current_place().is_some_and(|p| p.kind == "cloud") }
 
 /// The connected gateway's address without `/v1` (made files and app sites live there), if any.
 pub fn gateway_base() -> Option<String> {

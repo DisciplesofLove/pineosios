@@ -12,8 +12,14 @@ use serde_json::{json, Value};
 mod activity;
 #[path = "hands.rs"]
 pub mod hands;
+#[path = "phone_apps.rs"]
+pub mod phone_apps;
 #[path = "memory.rs"]
 pub mod memory;
+#[path = "autopilot.rs"]
+pub mod autopilot;
+#[path = "later.rs"]
+pub mod later;
 
 use pine_apps::routines::{Routines, Run};
 
@@ -25,6 +31,10 @@ pub struct Devices {
     memory: memory::Memory,
     /// What Joy does on her own: routines and taught skills (Stages 4 and 5).
     routines: Routines,
+    /// Joy answering calls, texts and email while the owner can't (off until they turn it on).
+    autopilot: autopilot::Autopilot,
+    /// Asked while the PC was out of reach, to do when it is back.
+    later: later::Later,
 }
 
 /// The owner's choices for calls and location (kept in `phone-settings.json`).
@@ -89,19 +99,24 @@ impl System {
         let hands = pine_apps::store::load(apps.data_dir(), "joy-hands");
         let memory = pine_apps::store::load(apps.data_dir(), "joy-memory");
         let routines = pine_apps::store::load(apps.data_dir(), "joy-routines");
+        let autopilot = pine_apps::store::load(apps.data_dir(), "joy-autopilot");
+        let later = pine_apps::store::load(apps.data_dir(), "joy-later");
         // A signed IPLD receipt for every AI call from here on (see pine-receipts).
         if let Err(e) = pine_receipts::install(apps.data_dir()) { eprintln!("pineos: no inference receipts: {e:#}") }
         // Model weights on the phone checked by hash on download and before every load (as JoyCreate).
         if let Err(e) = pine_receipts::weights::install(apps.data_dir()) { eprintln!("pineos: no model hash checks: {e:#}") }
         System {
-            devices: Devices { hal, notes: NotificationCenter::default(), carrier: joy_wireless::Carrier::from_env(), apps, watch: CallWatch::default(), settings, last_place: None, hands, memory, routines },
+            devices: Devices { hal, notes: NotificationCenter::default(), carrier: joy_wireless::Carrier::from_env(), apps, watch: CallWatch::default(), settings, last_place: None, hands, memory, routines, autopilot, later },
             agent: Agent::new(pick_backend()), activity, news: Vec::new(), queued: Vec::new(), placed_at: 0,
         }
     }
 
     /// Ask Joy, with what she remembers that bears on it.
-    fn ask(&mut self, text: &str) -> Result<pine_agent::Outcome, String> {
-        let known = self.devices.memory.relevant(text);
+    fn ask(&mut self, text: &str) -> Result<pine_agent::Outcome, String> { self.ask_with(text, "") }
+
+    /// `ask`, with a note about the request itself (when it was asked, for a saved one).
+    fn ask_with(&mut self, text: &str, note: &str) -> Result<pine_agent::Outcome, String> {
+        let known = format!("{note}\n{}", self.devices.memory.relevant(text));
         let mut host = Recorder { dev: &mut self.devices, log: &mut self.activity, changed: false };
         let out = self.agent.ask_knowing(text, &known, &mut host);
         if host.changed { let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-activity", &self.activity); }
@@ -116,7 +131,9 @@ impl System {
         let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-routines", &self.devices.routines);
         while !self.agent.waiting() && !self.queued.is_empty() {
             let run = self.queued.remove(0);
-            let (text, confirm) = match self.ask(&run.what) {
+            let out = self.ask(&run.what);
+            self.keep_pc_jobs(&out);
+            let (text, confirm) = match out {
                 Ok(pine_agent::Outcome::Reply { text, .. }) => (text, false),
                 Ok(pine_agent::Outcome::NeedsConfirmation { prompt, .. }) => (prompt, true),
                 Err(e) => (format!("I couldn't do \"{}\": {e}", run.name), false),
@@ -126,6 +143,55 @@ impl System {
             self.news.push(json!({ "id": format!("routine:{}:{}", run.id, pine_apps::store::now_ms()), "name": run.name, "text": text, "confirm": confirm }));
         }
         self.news.truncate(20);
+    }
+
+    /// Jobs Joy handed to the PC (tool pc.do) in a request nobody was looking at (a routine,
+    /// a saved request): the phone app starts them with the saved ones (pine-mobile later_tick).
+    fn keep_pc_jobs(&mut self, out: &Result<pine_agent::Outcome, String>) {
+        let Ok(pine_agent::Outcome::Reply { actions, .. }) = out else { return };
+        for job in actions.iter().filter(|a| a.name == "pc.do").filter_map(|a| a.args["job"].as_str()) {
+            let _ = self.devices.keep_later(job, true);
+        }
+    }
+
+    /// The PC answers again: ask what the owner asked meanwhile. Stops when Joy needs a yes
+    /// or no, or the PC is lost again; what's left stays saved. `lost`: it was lost again.
+    fn run_later(&mut self) -> Value {
+        let mut ran = 0;
+        let ids: Vec<u64> = self.devices.later.items.iter().filter(|j| !j.pc).map(|j| j.id).collect();
+        for id in ids {
+            if self.agent.waiting() { break }
+            let Some(job) = self.devices.later.items.iter().find(|j| j.id == id).cloned() else { continue };
+            let out = self.ask_with(&job.text, &job.note());
+            // Answered by the offline side: the PC went away again, so it isn't done.
+            if self.agent.backend_name().starts_with("local") { return json!({ "ran": ran, "lost": true }) }
+            self.keep_pc_jobs(&out);
+            let (text, confirm) = match out {
+                Ok(pine_agent::Outcome::Reply { text, .. }) => (text, false),
+                Ok(pine_agent::Outcome::NeedsConfirmation { prompt, .. }) => (prompt, true),
+                Err(e) => {
+                    let tries = job.tries + 1;
+                    if tries < later::TRIES {
+                        if let Some(j) = self.devices.later.items.iter_mut().find(|j| j.id == id) { j.tries = tries }
+                        self.devices.save_later();
+                        return json!({ "ran": ran, "lost": true });
+                    }
+                    (format!("I tried this {tries} times and it didn't work, so I stopped. {e}"), false)
+                }
+            };
+            self.devices.later.remove(id);
+            self.devices.save_later();
+            self.tell(&job.name(), &format!("later:{id}"), &text, confirm);
+            ran += 1;
+        }
+        json!({ "ran": ran, "lost": false })
+    }
+
+    /// News for the owner: a notification, and a line in Joy's chat.
+    fn tell(&mut self, name: &str, id: &str, text: &str, confirm: bool) {
+        let title = if confirm { format!("{name}: Joy needs your OK") } else { name.to_string() };
+        self.devices.notes.post("Joy", &title, text, if confirm { Urgency::Critical } else { Urgency::Normal });
+        self.news.push(json!({ "id": id, "name": name, "text": text, "confirm": confirm }));
     }
 
     /// The routine watch (every 20 s or so): time routines, and arrive/leave
@@ -210,6 +276,18 @@ impl System {
                 }
                 _ => Ok(json!(std::mem::take(&mut self.news))),
             }
+        } else if req.service == "later" && matches!(req.method.as_str(), "run" | "take" | "tell") {
+            // The phone app, once the PC answers (pine-mobile later_tick).
+            match req.method.as_str() {
+                "run" => Ok(self.run_later()),
+                // The next job for the PC, off the list before it is sent so it can't go twice.
+                "take" => {
+                    let job = self.devices.later.items.iter().find(|j| j.pc).cloned();
+                    if let Some(j) = &job { self.devices.later.remove(j.id); self.devices.save_later(); }
+                    Ok(json!({ "job": job }))
+                }
+                _ => { self.tell(req.params["name"].as_str().unwrap_or("Joy"), "later", req.params["text"].as_str().unwrap_or(""), false); Ok(Value::Null) }
+            }
         } else if req.service == "models" {
             // Model weights checked by hash: pin (after a download), check (before a load), forget, status.
             pine_receipts::weights::handle(&req.method, &req.params)
@@ -233,6 +311,15 @@ impl System {
         } else {
             let call = ToolCall { name: format!("{}.{}", req.service, req.method), args: req.params.clone() };
             let r = self.devices.execute(&call);
+            // What autopilot sent is in "What Joy did", like anything else Joy does.
+            if let Some(v) = r.as_ref().ok().filter(|v| call.name.starts_with("autopilot.") && v["answered"].is_string()) {
+                self.activity.note(&ToolCall { name: "autopilot.reply".into(), args: v.clone() }, &Ok(json!({})));
+                let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-activity", &self.activity);
+            }
+            for (title, text) in std::mem::take(&mut self.devices.autopilot.news) {
+                self.devices.notes.post("Joy", &title, &text, Urgency::Critical);
+                self.news.push(json!({ "id": format!("autopilot:{}", pine_apps::store::now_ms()), "name": title, "text": text, "confirm": false }));
+            }
             if r.is_ok() && call.name == "messages.send" {
                 self.devices.joy_reads_note(&call.args);
             }
@@ -243,6 +330,16 @@ impl System {
 }
 
 impl Devices {
+    fn save_later(&self) { let _ = pine_apps::store::save(self.apps.data_dir(), "joy-later", &self.later); }
+
+    fn keep_later(&mut self, text: &str, pc: bool) -> Result<Value, String> {
+        let before = self.later.clone();
+        let job = self.later.save(text, pc, pine_apps::store::now_ms())?;
+        // Only "saved" when it really is.
+        if let Err(e) = pine_apps::store::save(self.apps.data_dir(), "joy-later", &self.later) { self.later = before; return Err(e) }
+        Ok(json!({ "saved": true, "id": job.id, "note": "The phone does this by itself when the PC is back. Don't do it unless the owner asks again." }))
+    }
+
     /// A note in Note to self that asks for something Joy can do on the
     /// phone ("add milk to my grocery list", "remind me at 5 to call Sam")
     /// gets done, and Joy answers under it. Plain notes are left alone.
@@ -383,6 +480,7 @@ impl ToolHost for Devices {
                 if !n.ends_with(".list") && !n.ends_with(".view") { pine_apps::store::save(self.apps.data_dir(), "joy-routines", &self.routines)? }
                 r
             }
+            n if n.starts_with("autopilot.") => self.autopilot_call(&n["autopilot.".len()..], a)?,
             // Joy in other apps (hands.rs; the phone side is JoyHands.kt on Android).
             "hands.list" => {
                 let st = pine_hal::host::installed().map(|p| p.call("hands.status", json!({}))).transpose().ok().flatten();
@@ -474,9 +572,44 @@ impl ToolHost for Devices {
                 }
                 r
             }
+            // The web, for Joy to read: DuckDuckGo's results, and the words on one page (pine_apps::web).
+            "web.search" => {
+                let q = arg(a, "query")?;
+                pine_apps::web::answer(q, &pine_apps::web::search(q, 6)?)
+            }
+            "web.read" => pine_apps::web::read(arg(a, "url")?)?,
+            // Places from the map, around the phone or a named city (pine_apps::places).
+            "places.find" => {
+                let what = arg(a, "what")?;
+                let near = a.get("near").and_then(Value::as_str).map(str::trim)
+                    .filter(|n| !n.is_empty() && !["me", "here", "nearby", "near me", "my location", "current location"].contains(&n.to_lowercase().as_str()));
+                let open_only = a.get("open_now").is_some_and(|v| v == &json!(true) || v.as_str() == Some("true"));
+                let here = h.modem.location().ok().map(|l| (l.lat, l.lon))
+                    .or_else(|| self.last_place.as_ref().and_then(|p| Some((p["lat"].as_f64()?, p["lon"].as_f64()?))));
+                let (lat, lon, label, local) = match near {
+                    Some(n) => {
+                        let p = pine_apps::weather::geocode(n)?;
+                        // "Open now" is by the phone's clock, so only for places in about the same part of the world.
+                        let local = here.is_none_or(|(a, b)| pine_apps::places::miles(a, b, p.lat, p.lon) < 300.0);
+                        (p.lat, p.lon, format!("near {}", p.name), local)
+                    }
+                    None => match (here, self.apps.weather.place.clone()) {
+                        (Some((lat, lon)), _) => (lat, lon, "near you".to_string(), true),
+                        // No GPS fix: the city Weather is set to.
+                        (None, Some(p)) => (p.lat, p.lon, format!("near {}", p.name), true),
+                        (None, None) => return Err("I can't tell where the phone is. Turn on Location for Joy, or name the city, like \"Chinese food in Casa Grande\".".into()),
+                    },
+                };
+                let when = local.then(pine_apps::places::now_local);
+                let (found, ask) = pine_apps::places::find(what, lat, lon, open_only && local, when, 5)?;
+                pine_apps::places::answer(&found, &ask, &label, open_only && local)
+            }
             n if pine_apps::handles(n.split('.').next().unwrap_or("")) => {
                 let (svc, method) = n.split_once('.').unwrap_or((n, ""));
+                // Any app the owner wants, not only the Joy Store's (phone_apps.rs).
+                if svc == "store" { if let Some(r) = phone_apps::before(&self.apps.store, method, a, h.backend)? { return Ok(r) } }
                 let mut r = self.apps.handle(svc, method, a)?;
+                if svc == "store" { phone_apps::after(&self.apps.store, method, a, &mut r, h.backend) }
                 if let Some(url) = r["launch"].as_str().map(String::from) {
                     r["opened"] = json!(open_browser(&url, r["package"].as_str(), h.backend)?);
                 }
@@ -485,6 +618,21 @@ impl ToolHost for Devices {
             }
             // The phone app starts the job on the PC once Joy has answered (pine-mobile ui.rs agent()).
             "pc.do" => json!({ "handed_to_pc": arg(a, "job")?, "note": "The PC has the job and will report back. Tell the owner briefly that you're doing it on their PC." }),
+            "later.save" => self.keep_later(arg(a, "text")?, a["pc"] == true)?,
+            "later.list" => self.later.list(),
+            "later.drop" => {
+                let text = if a["all"] == true {
+                    let n = self.later.items.len();
+                    self.later.items.clear();
+                    match n { 0 => "Nothing was saved.".to_string(), 1 => "OK, I won't do that one.".into(), n => format!("OK, I won't do any of those {n}.") }
+                } else {
+                    let id = a["id"].as_u64().ok_or("missing 'id' (or all=true)")?;
+                    let j = self.later.remove(id).ok_or("That one is already done or off the list.")?;
+                    format!("OK, I won't do this: {}", j.text)
+                };
+                self.save_later();
+                json!({ "text": text })
+            }
             "pc.look" => pc_look(arg(a, "action")?, a.get("args").cloned().unwrap_or(json!({})))?,
             "notify.list" => serde_json::to_value(self.notes.list()).unwrap(),
             "notify.dismiss" => json!({ "dismissed": self.notes.dismiss(a["id"].as_u64().ok_or("missing 'id'")?) }),
@@ -594,6 +742,153 @@ impl Devices {
             self.apps.with_log(|l| l.push(e));
         }
         Ok(json!({ "events": events }))
+    }
+}
+
+impl Devices {
+    fn autopilot_save(&self) { let _ = pine_apps::store::save(self.apps.data_dir(), "joy-autopilot", &self.autopilot); }
+
+    /// Tells the phone autopilot went on or off, so Android shows (or takes away) its notice.
+    fn autopilot_shown(&self) {
+        let until = autopilot::until_text(self.autopilot.until);
+        let text = if until.is_empty() { "Until you turn it off.".to_string() } else { format!("Until {}.", until.trim_start_matches("at ")) };
+        if let Some(p) = pine_hal::host::installed() { let _ = p.call("autopilot.state", json!({ "on": self.autopilot.on(), "text": text })); }
+    }
+
+    fn contact_for(&self, from: &str) -> Option<autopilot::Contact> {
+        let name = self.apps.name_for(from);
+        // Spaces, dots and emoji around a name differ from app to app.
+        let plain = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        let want = plain(if name.is_empty() { from } else { &name });
+        if want.is_empty() { return None }
+        let mut hits = self.apps.contacts.items.iter().filter(|c| plain(&c.name) == want);
+        let c = hits.next()?;
+        // Two people with one name: nobody can say which one this is.
+        if hits.next().is_some() && name.is_empty() { return Some(autopilot::Contact { name: c.name.clone(), ..Default::default() }) }
+        Some(autopilot::Contact { name: c.name.clone(), phone: c.phone.clone(), email: c.email.clone() })
+    }
+
+    /// The bus methods of autopilot (autopilot.rs). `due`, `finish`, `mailed` are its own
+    /// watch's; `ring` comes from the phone when a call comes in.
+    fn autopilot_call(&mut self, method: &str, a: &Value) -> Result<Value, String> {
+        let now = pine_apps::store::now_ms();
+        if let Some(report) = self.autopilot.expired(now) {
+            self.autopilot.news.push(("Autopilot is off".into(), report));
+            self.autopilot_save();
+            self.autopilot_shown();
+        }
+        let id = a["id"].as_u64().unwrap_or(0);
+        Ok(match method {
+            "status" => {
+                let access = pine_hal::host::installed().filter(|p| p.name() == "android").map(|p| p.call("notifications.list", Value::Null).is_ok_and(|v| v["enabled"] == true && v["connected"] != false));
+                let mut v = self.autopilot.status();
+                v["works_here"] = json!(access.is_some() || std::env::var_os("PINEOS_TEST_NOTES").is_some());
+                v["access"] = json!(access.unwrap_or(true));
+                v
+            }
+            "set" => { self.autopilot.set(a); self.autopilot_save(); self.autopilot.status() }
+            "on" => {
+                if !self.autopilot_works() { return Err("Autopilot works on Android phones. iPhone doesn't let an app answer your calls, texts or email.".into()) }
+                let until = autopilot::parse_until(a["until"].as_str().unwrap_or(""), chrono::Local::now())?;
+                self.autopilot.set(a);
+                self.autopilot.turn_on(until, now);
+                self.autopilot_save();
+                self.autopilot_shown();
+                self.autopilot_call("status", &Value::Null)?
+            }
+            "off" => {
+                let was = self.autopilot.on();
+                let report = self.autopilot.turn_off();
+                self.autopilot_save();
+                self.autopilot_shown();
+                json!({ "on": false, "was_on": was, "report": report })
+            }
+            // Notifications for "Joy is handling" on the rundown, once each.
+            "hand" => json!(std::mem::take(&mut self.autopilot.hand)),
+            "due" => {
+                if !self.autopilot.on() || !(self.autopilot.texts || self.autopilot.email) { return Ok(json!([])) }
+                let list = match pine_hal::host::installed() {
+                    // With the ones that already left the shade: someone opened or swiped them away.
+                    Some(p) => p.call("notifications.list", json!({ "kept": true }))?,
+                    // No phone (the test page): a file can stand in for the notification shade.
+                    None => std::env::var("PINEOS_TEST_NOTES").ok().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null),
+                };
+                let msgs: Vec<_> = list["items"].as_array().into_iter().flatten().map(|n| {
+                    let mut m = autopilot::Msg::from_value(n);
+                    m.contact = self.contact_for(&m.from).or_else(|| self.contact_for(&m.phone));
+                    m
+                }).collect();
+                let before = self.autopilot.events.len();
+                let jobs = self.autopilot.take(msgs, now);
+                if self.autopilot.events.len() != before { self.autopilot_save() }
+                json!(jobs.into_iter().map(|(id, rules, message)| json!({ "id": id, "rules": rules, "message": message })).collect::<Vec<_>>())
+            }
+            "finish" => {
+                let answer = a["answer"].as_str().ok_or_else(|| a["error"].as_str().unwrap_or("no answer"));
+                let r = match self.autopilot.answer(id, answer) {
+                    None => json!({}),
+                    Some((autopilot::Route::Mail { to, subject }, body)) => json!({ "mail": { "to": to, "subject": subject, "body": body } }),
+                    Some((route, text)) => {
+                        let mut sent = match &route {
+                            autopilot::Route::Notification(key) => match pine_hal::host::installed() {
+                                Some(p) => p.call("notifications.reply", json!({ "key": key, "text": text })).map(drop),
+                                None => std::env::var("PINEOS_TEST_NOTES").map_err(|_| "replies are sent from a phone".to_string())
+                                    .and_then(|f| { use std::io::Write; std::fs::OpenOptions::new().create(true).append(true).open(format!("{f}.sent")).and_then(|mut f| writeln!(f, "{}", json!({ "key": key, "text": text }))).map_err(|e| e.to_string()) }),
+                            },
+                            autopilot::Route::Sms(to) => self.autopilot_text(to, &text),
+                            autopilot::Route::Mail { .. } => unreachable!(),
+                        };
+                        if let (Err(_), autopilot::Route::Notification(_), Some(autopilot::Route::Sms(to))) = (&sent, &route, self.autopilot.other_way(id)) { sent = self.autopilot_text(&to, &text) }
+                        self.autopilot_sent(id, &text, sent, now)
+                    }
+                };
+                self.autopilot_save();
+                r
+            }
+            "mailed" => {
+                let r = self.autopilot_sent(id, a["body"].as_str().unwrap_or(""), a["error"].as_str().map_or(Ok(()), |e| Err(e.to_string())), now);
+                self.autopilot_save();
+                r
+            }
+            "ring" => {
+                let number = arg(a, "number")?.to_string();
+                let name = self.apps.name_for(&number);
+                let emergency = self.apps.log().items.iter().any(|e| e.kind == "call" && e.direction == "out" && now - e.at < 3_600_000 && autopilot::emergency(&e.number));
+                let r = match self.autopilot.ring(&number, (!name.is_empty()).then_some(name.as_str()), emergency, now) {
+                    autopilot::Ring::Let(why) => json!({ "did": "rang", "why": why }),
+                    // The owner picked up, or the caller gave up, while Joy was deciding.
+                    autopilot::Ring::Decline { .. } if self.hal.modem.call_state() != pine_hal::CallState::Ringing => json!({ "did": "rang", "why": "it had stopped ringing" }),
+                    autopilot::Ring::Decline { text } => {
+                        self.hal.modem.hang_up()?;
+                        let text = text.filter(|t| self.autopilot_text(&number, t).map_err(|e| eprintln!("pineos: autopilot couldn't text a caller: {e}")).is_ok());
+                        self.autopilot.declined(&number, &name, text.as_deref(), now);
+                        let who = if name.is_empty() { number } else { name };
+                        match text { Some(_) => json!({ "did": "declined", "answered": who, "kind": "call" }), None => json!({ "did": "declined" }) }
+                    }
+                };
+                self.autopilot_save();
+                r
+            }
+            m => return Err(format!("unknown autopilot method '{m}'")),
+        })
+    }
+
+    fn autopilot_works(&self) -> bool {
+        pine_hal::host::installed().map_or(std::env::var_os("PINEOS_TEST_NOTES").is_some(), |p| p.name() == "android")
+    }
+
+    fn autopilot_sent(&mut self, id: u64, text: &str, r: Result<(), String>, now: i64) -> Value {
+        let ok = r.is_ok();
+        self.autopilot.sent(id, text, r, now);
+        let e = self.autopilot.events.iter().find(|e| e.id == id);
+        match e { Some(e) if ok => json!({ "answered": e.who, "kind": e.kind }), _ => json!({}) }
+    }
+
+    fn autopilot_text(&mut self, to: &str, body: &str) -> Result<(), String> {
+        self.hal.modem.send_sms(to, body)?;
+        let name = self.apps.name_for(to);
+        self.apps.with_log(|l| l.push(pine_apps::log::Entry { kind: "sms".into(), direction: "out".into(), number: to.into(), name, body: body.into(), ..Default::default() }));
+        Ok(())
     }
 }
 

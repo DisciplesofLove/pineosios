@@ -27,16 +27,21 @@ pub fn tools() -> Vec<ToolSpec> {
         t("contacts.delete", "Delete a contact", obj(json!({ "name": s("name") }), &["name"]), true),
         t("calc.eval", "Calculate: + - * / ^ %, sqrt, sin/cos/tan (degrees), ln, log, pi. '15% of 80' works", obj(json!({ "expression": s("the math") }), &["expression"]), false),
         t("weather.now", "Current weather and the week's forecast, at home or in a named place", obj(json!({ "place": s("city; omit for the user's own") }), &[]), false),
+        t("places.find", "Find real places near the phone or in a named city, from the map: restaurants by cuisine, coffee, pharmacies, gas, groceries, banks, hotels, hospitals, shops, or a business by name. Gives each one's name, distance, address, phone number and whether it is open now. Use it for 'find a Chinese restaurant that's open', 'nearest pharmacy', 'is there a Home Depot near me'. To call one, follow with phone.dial; for the way there, store.run with Maps",
+            obj(json!({ "what": s("what to look for, e.g. 'chinese restaurant', 'pharmacy', 'Walgreens'"), "near": s("a city or area; omit to search around the phone"), "open_now": { "type": "boolean", "description": "true to keep only places known to be open right now" } }), &["what"]), false),
+        t("web.search", "Search the web (DuckDuckGo) and read the results yourself: titles, sites and snippets. Use it for facts, news, prices, reviews, a business's phone number or opening hours, anything you don't know. Add the city for local things ('Golden Wok Casa Grande phone number'). Then answer in your own words",
+            obj(json!({ "query": s("the search words") }), &["query"]), false),
+        t("web.read", "Read the text of one web page, e.g. a result from web.search, when the snippet isn't enough", obj(json!({ "url": s("the page's https address") }), &["url"]), false),
         t("weather.place", "Set the user's home city for weather", obj(json!({ "name": s("city, region") }), &["name"]), false),
-        t("browser.open", "Open a web page or search the web in Chromium", obj(json!({ "url": s("web address or search words") }), &["url"]), false),
+        t("browser.open", "Show the owner a web page or a web search in the browser (you don't see the page; to read results yourself use web.search)", obj(json!({ "url": s("web address or search words") }), &["url"]), false),
         t("files.mkdir", "Make a new folder in Files", obj(json!({ "name": s("folder name") }), &["name"]), false),
         t("files.list", "List files in a folder (empty path = top)", obj(json!({ "path": s("folder, e.g. Documents") }), &[]), false),
         t("files.read", "Read a text file", obj(json!({ "path": s("e.g. Documents/todo.txt") }), &["path"]), false),
         t("apps.today", "The user's day at a glance: weather, today's events, next alarm, pinned notes, battery. Use for 'what's my day', 'good morning', briefings", obj(json!({}), &[]), false),
-        t("store.launch", "Open an installed or Joy Store app by name, e.g. Telegram, Maps, YouTube", obj(json!({ "app": s("app name") }), &["app"]), false),
+        t("store.launch", "Open any app by name: one on the phone (TikTok, Instagram, Facebook, Gmail, games...) or from the Joy Store. If the phone doesn't have it, this opens its page in the app store", obj(json!({ "app": s("app name") }), &["app"]), false),
         t("store.run", "Do something inside a Joy Store app: open a WhatsApp chat with a contact to message or call them, search YouTube, find a place on Maps, look up on Wikipedia, open a Telegram chat by username", obj(json!({ "app": s("app name"), "q": s("the search words, place, username, or the contact's name for WhatsApp"), "text": s("for WhatsApp: a message to put in the chat, ready to send") }), &["app", "q"]), false),
         t("store.catalog", "List Joy Store apps and which are installed", obj(json!({}), &[]), false),
-        t("store.install", "Put a Joy Store app on the home screen", obj(json!({ "app": s("app name") }), &["app"]), false),
+        t("store.install", "Get an app: puts a Joy Store app on the home screen, and opens the app store page of one the phone doesn't have yet (the owner taps Install there)", obj(json!({ "app": s("app name") }), &["app"]), false),
         t("store.remove", "Take an app off the home screen", obj(json!({ "app": s("app name") }), &["app"]), true),
         t("files.write", "Save text to a new file in Documents", obj(json!({ "name": s("file name"), "text": s("contents") }), &["name", "text"]), false),
         t("writer.new", "Make a Word document (.docx) in Writer, saved in Documents and opened on screen. Use for letters, reports, resumes, essays. text is Markdown: '# Heading', '## Subheading', '- bullet', '1. numbered', '> quote', **bold**, *italic*", obj(json!({ "title": s("document name"), "text": s("the whole document in Markdown") }), &["title", "text"]), false),
@@ -131,6 +136,8 @@ pub fn parse(t: &str, lower: &str) -> Option<Step> {
     let l = lower.trim_end_matches(['?', '.', '!']).trim();
     let t = t.trim().trim_end_matches(['?', '.', '!']).trim();
 
+    if let Some(step) = places_rule(t, l) { return Some(step) }
+
     if let Some(q) = after(t, l, &["translate "]) { return call("store.run", json!({ "app": "translate", "q": q })) }
 
     // The day's briefing.
@@ -146,6 +153,14 @@ pub fn parse(t: &str, lower: &str) -> Option<Step> {
     if l.contains("joy store") || l.contains("app store") || l.contains("play store") || l.contains("what apps") || l.contains("which apps") {
         return call("store.catalog", json!({}));
     }
+    // "search tiktok for recipes", "find lofi on facebook"; "google maps" is Google's, not OpenStreetMap.
+    for (app, w) in [("google-maps", "google maps"), ("tiktok", "tiktok"), ("facebook", "facebook"), ("reddit", "reddit"), ("amazon", "amazon")] {
+        if let Some(q) = after(t, l, &[&format!("search {w} for ")]) { return call("store.run", json!({ "app": app, "q": q })) }
+        if let Some(head) = strip_end_opt(t, &[&format!(" on {w}")]) {
+            if let Some(q) = after(head, &head.to_lowercase(), &["search for ", "search ", "find ", "look up "]) { return call("store.run", json!({ "app": app, "q": q })) }
+        }
+    }
+    if ["open google maps", "launch google maps", "google maps"].contains(&l) { return call("store.launch", json!({ "app": "Google Maps" })) }
     for (app, words) in [("whatsapp", &["whatsapp", "whats app"][..]), ("telegram", &["telegram"]), ("youtube", &["youtube"]), ("maps", &["maps", "the map", "openstreetmap"]), ("wikipedia", &["wikipedia"]), ("music", &["spotify"]), ("translate", &["translate"]), ("github", &["github"]), ("element", &["element"]), ("mail", &["proton mail", "my mail", "my email"])] {
         let Some(w) = words.iter().find(|w| l.contains(*w)) else { continue };
         if let Some(rest) = after(t, l, &["remove ", "delete ", "get rid of "]) {
@@ -421,6 +436,48 @@ fn contact_add(rest: &str) -> Option<Step> {
     call("contacts.add", json!({ "name": name, "phone": phone }))
 }
 
+/// "find a chinese restaurant that's open", "nearest pharmacy", "gas near me", "pizza in Tempe":
+/// a search of the map (pine_apps::places). Only when the words point at a place nearby, so
+/// "find my pizza notes" stays with Notes.
+fn places_rule(t: &str, l: &str) -> Option<Step> {
+    let nearish = [" near me", " nearby", " near here", " around here", " close by", " close to me", "nearest ", "closest ", " open now", " open right now",
+        " that's open", " thats open", " that is open", " open near", " open late", " open tonight"].iter().any(|w| l.contains(w));
+    let leads = ["find me ", "find ", "where is ", "where's ", "where can i get ", "where can i find ", "is there ", "are there ", "look for ", "i need ", "show me ", "get me "];
+    let lead = leads.iter().find(|p| l.starts_with(*p));
+    if !nearish && lead.is_none() { return None }
+    // "find coffee shops on Maps", "search pizza on YouTube": the owner named the app.
+    if [" on maps", " on google", " on youtube", " on wikipedia", " on the web", " online", " in maps"].iter().any(|w| l.contains(w)) { return None }
+    let mut what = lead.map(|p| &t[p.len()..]).unwrap_or(t).trim();
+    // "... and call them": the search comes first; the call needs the owner's pick.
+    for cut in [" and call ", " and give ", " and get ", " and tell ", " and show ", " then call ", " so i can "] {
+        if let Some(i) = what.to_lowercase().find(cut) { what = what[..i].trim() }
+    }
+    // "pizza in Tempe", "a pharmacy near downtown Phoenix": a named area.
+    let wl = what.to_lowercase();
+    let mut near = None;
+    for sep in [" in ", " near ", " around ", " close to "] {
+        if let Some(i) = wl.rfind(sep) {
+            let place = what[i + sep.len()..].trim();
+            let pl = place.to_lowercase();
+            if ["me", "here", "by", "my area", "the area", "town", "my house", "my location", "home", "us"].contains(&pl.as_str()) || pl.is_empty() { what = what[..i].trim(); break }
+            if place.chars().next().is_some_and(char::is_alphabetic) && !pl.starts_with("the ") && !pl.starts_with("my ") {
+                near = Some(strip_end(place, &[" that's open", " thats open", " that is open", " open now", " right now", " tonight", " today"]).to_string());
+                what = what[..i].trim();
+                break;
+            }
+        }
+    }
+    let ask = pine_apps::places::understand(what);
+    // Without "near me" and the like, only a kind of place the map knows counts ("find a pharmacy").
+    let other = [" note", " file", " contact", " email", " message", " photo", " document", " alarm", " timer", " event", " my "].iter().any(|w| format!(" {l}").contains(w));
+    if !nearish && near.is_none() && (ask.kind == "place" || other) { return None }
+    if what.is_empty() { return None }
+    let mut args = json!({ "what": what });
+    if let Some(n) = near { args["near"] = json!(n) }
+    if l.contains(" open") && !l.contains(" opening") && !l.contains(" open the ") { args["open_now"] = json!(true) }
+    call("places.find", args)
+}
+
 fn strip_end_opt<'a>(s: &'a str, ends: &[&str]) -> Option<&'a str> {
     let l = s.to_lowercase();
     ends.iter().find(|e| l.ends_with(*e)).and_then(|e| s.get(..s.len() - e.len())).map(str::trim)
@@ -562,6 +619,14 @@ pub fn summarize(name: &str, r: &Value) -> Option<String> {
         }
         "contacts.delete" => format!("Deleted {} from your contacts.", st(&r["deleted"])),
         "weather.now" => st(&r["text"]),
+        "web.search" => st(&r["text"]),
+        "web.read" => { let t = st(&r["text"]); format!("{}: {}", st(&r["title"]), t.chars().take(600).collect::<String>()) }
+        "places.find" => {
+            let mut text = st(&r["text"]);
+            if r["places"].as_array().is_some_and(|p| p.iter().any(|x| !st(&x["dial"]).is_empty())) { text += "\nSay \"call\" and the number to ring one." }
+            else if r["places"].as_array().is_some_and(|p| !p.is_empty()) { text += "\nThe map lists no phone numbers for these. Say \"find\" and the name \"on Maps\" to open its page." }
+            text
+        }
         "weather.place" => format!("Weather is set to {}{}.", st(&r["name"]), if st(&r["region"]).is_empty() { String::new() } else { format!(", {}", st(&r["region"])) }),
         "browser.open" => if r["opened"] == true { format!("Opened {}.", crate_host(&st(&r["launch"]))) } else { format!("Here's the page: {}", st(&r["launch"])) },
         "files.mkdir" => format!("Made the folder {}.", st(&r["made"])),
@@ -573,6 +638,7 @@ pub fn summarize(name: &str, r: &Value) -> Option<String> {
         "files.write" => format!("Saved {}.", st(&r["saved"])),
         "store.launch" | "store.run" if r["opened"] == true && r["hint"].is_string() => st(&r["hint"]),
         "store.launch" | "store.run" => if r["opened"] == true { format!("Opened {}.", st(&r["app"])) } else { format!("{}: {}", st(&r["app"]), st(&r["launch"])) },
+        "store.install" if r["hint"].is_string() => st(&r["hint"]),
         "store.install" => if r["already"] == true { format!("{} is already on your home screen.", st(&r["installed"])) } else { format!("{} is on your home screen now.", st(&r["installed"])) },
         "store.remove" => format!("Removed {}.", st(&r["removed"])),
         "store.catalog" => {
@@ -629,6 +695,15 @@ mod tests {
         assert_eq!(p("what's the weather").1, json!({}));
         assert_eq!(p("will it rain in Austin tomorrow").1["place"], "Austin");
         assert_eq!(p("I live in Austin, TX").0, "weather.place");
+        assert_eq!(p("find me a chinese restaurant open and call them").1, json!({ "what": "a chinese restaurant open", "open_now": true }));
+        assert_eq!(p("nearest pharmacy").1, json!({ "what": "nearest pharmacy" }));
+        assert_eq!(p("gas near me").1, json!({ "what": "gas" }));
+        assert_eq!(p("find pizza in Tempe that's open").1, json!({ "what": "pizza", "near": "Tempe", "open_now": true }));
+        assert_eq!(p("is there a Home Depot near me").1, json!({ "what": "a Home Depot" }));
+        assert_eq!(p("find a coffee shop").0, "places.find");
+        for not_a_place in ["find my pizza notes", "find contact Sam", "find the budget file", "is there an alarm set", "show me my day"] {
+            assert!(!matches!(parse(not_a_place, &not_a_place.to_lowercase()), Some(Step::Call(c)) if c.name == "places.find"), "{not_a_place}");
+        }
         assert_eq!(p("search the web for rust phones").1["url"], "rust phones");
         assert_eq!(p("go to pine64.org").0, "browser.open");
         assert_eq!(p("what's in my documents folder").1["path"], "Documents");
