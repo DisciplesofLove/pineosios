@@ -5,6 +5,27 @@
 (function () {
   // Where the camera is. Kept across redraws (the app sends a new screen every few seconds).
   const cam = { yaw: 0, tilt: 0, zoom: 1.2 };
+  // What is drawn: it follows cam smoothly, and a flick (vel) keeps cam going for a while. Only the
+  // view glides like this; the apps stay on their spots. Kept across redraws, so a flick carries on.
+  const eye = { yaw: 0, tilt: 0, zoom: 1.2, lean: 0 }, vel = { yaw: 0, tilt: 0 };
+  let eyeAt = 0;
+  // One step of that. False once everything has come to rest.
+  function glideEye() {
+    const now = performance.now(), dt = now - eyeAt > 120 ? 16 : now - eyeAt;
+    eyeAt = now;
+    if (vel.yaw || vel.tilt) {
+      cam.yaw += vel.yaw * dt; cam.tilt = Math.max(-1.6, Math.min(1.2, cam.tilt + vel.tilt * dt));
+      const drag = Math.exp(-dt / 480);
+      vel.yaw *= drag; vel.tilt *= drag * drag;
+      if (Math.abs(vel.yaw) < 0.00002 && Math.abs(vel.tilt) < 0.00002) vel.yaw = vel.tilt = 0;
+    }
+    const k = 1 - Math.exp(-dt / 80), lean = Math.max(-0.07, Math.min(0.07, (cam.yaw - eye.yaw) * 0.3));
+    let moving = !!(vel.yaw || vel.tilt);
+    [['yaw', cam.yaw, 0.0004], ['tilt', cam.tilt, 0.001], ['zoom', cam.zoom, 0.0005], ['lean', lean, 0.0003]].forEach(([part, to, near]) => {
+      if (Math.abs(to - eye[part]) < near) eye[part] = to; else { eye[part] += (to - eye[part]) * k; moving = true; }
+    });
+    return moving;
+  }
   let cur = 0;             // which home screen the space shows
   let hinted = false;
   // Each screen's name and world, the character in the middle, and what has been shown once.
@@ -134,27 +155,94 @@
     });
   }
 
-  // Tiles sit on rings around ATOM, a little above the floor, each at its own height.
-  const RINGS = [{ r: 2.2, n: 7 }, { r: 3.4, n: 10 }, { r: 4.6, n: 14 }, { r: 5.7, n: 17 }];
-  // Each home screen is its own space around ATOM; its apps fill rings from the middle out.
-  // A tile the owner put somewhere (by dragging it) stays there; the rest take the
-  // free places on the rings, away from the ones that were put.
-  function spots(screens, saved) {
-    const out = [];
-    screens.forEach((list, screen) => {
-      const put = list.map(b => { const p = saved[b.dataset.key]; return Array.isArray(p) && p.length === 2 && isFinite(p[0]) && isFinite(p[1]) ? p : null; });
-      const taken = put.filter(Boolean);
-      const free = ringsFrom(0, list.length + taken.length * 2, screen).filter(q => taken.every(([x, z]) => Math.hypot(q.x - x, q.z - z) > 1.05));
-      let k = 0;
-      put.forEach((p, n) => {
-        if (p) out.push({ screen, a: Math.atan2(p[0], p[1]), x: p[0], z: p[1], y: 0.4 + 0.18 * Math.sin(n * 1.9) });
-        else out.push(free[k++] || ringsFrom(0, list.length, screen)[n]);
+  // Each home screen is its own space around ATOM. Every app and door has one place on its floor,
+  // and stays there: turning, tilting and zooming only move the camera. So what keeps things from
+  // covering each other is the room between them on the floor (APART), the same from every side.
+  const RINGS = [{ r: 2.45, n: 6 }, { r: 4.05, n: 11 }, { r: 5.5, n: 16 }, { r: 6.9, n: 21 }];
+  const APART = 1.85;
+  // Doors have longer names, so more room. CLOSE: near enough to APART to be left alone.
+  const apart = (p, q) => p.door !== undefined || q.door !== undefined ? APART * 1.25 : APART;
+  const CLOSE = 0.88;
+  // How far out a screen with this many apps and doors goes.
+  const edgeFor = count => { let room = 0; const R = RINGS.find((q, k) => (room += q.n) >= count && k > 0) || RINGS[RINGS.length - 1]; return R.r; };
+  // Not on the character, and not right behind it as the space first opens.
+  const HIDE = 1.5;
+  const clearOfJoy = (x, z) => Math.hypot(x, z) >= 2.15 && !(z < 0 && Math.abs(x) < HIDE && z > -3.6);
+  // The open place on the floor nearest to (x, z), given what else stands there; null when there is none.
+  function openSpot(x, z, others, edge) {
+    let best = null, bd = Infinity;
+    const fits = (px, pz) => Math.hypot(px, pz) <= edge + 0.01 && clearOfJoy(px, pz) && others.every(o => Math.hypot(o.x - px, o.z - pz) >= apart(o, o) * (CLOSE + 0.02));
+    if (fits(x, z)) return { x, z };
+    for (let px = -edge; px <= edge; px += 0.15) for (let pz = -edge; pz <= edge; pz += 0.15) {
+      const d = Math.hypot(px - x, pz - z);
+      if (d < bd && fits(px, pz)) { bd = d; best = { x: px, z: pz }; }
+    }
+    return best;
+  }
+  // Give everything on one floor its room, moving things as little as it takes. Heavier (m) moves less; m = 0 never moves.
+  function makeRoom(items, edge) {
+    // Already apart (as they are once the owner has moved one): leave them exactly where they are.
+    const fine = i => clearOfJoy(i.x, i.z) && Math.hypot(i.x, i.z) <= edge + 0.02 && items.every(o => o === i || Math.hypot(o.x - i.x, o.z - i.z) >= apart(o, i) * CLOSE);
+    const loose = items.filter(i => i.m);
+    if (loose.every(fine)) return true;
+    for (let round = 0; round < 160; round++) {
+      let moved = false;
+      for (let a = 0; a < items.length; a++) for (let b = a + 1; b < items.length; b++) {
+        const p = items[a], q = items[b], need = apart(p, q);
+        if (!p.m && !q.m) continue;
+        let dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz);
+        if (d >= need - 0.03) continue;
+        if (d < 0.01) { dx = Math.sin(a * 2.4 + b); dz = Math.cos(a * 2.4 + b); d = 1; }
+        const push = need - Math.min(d, need) || need, k = !p.m ? 0 : !q.m ? 1 : q.m / (p.m + q.m);
+        p.x += dx / d * push * k; p.z += dz / d * push * k; q.x -= dx / d * push * (1 - k); q.z -= dz / d * push * (1 - k);
+        moved = true;
+      }
+      loose.forEach(i => {
+        let l = Math.hypot(i.x, i.z);
+        if (l < 2.2) { const k = 2.2 / (l || 1); if (l < 0.01) i.z = 2.2; else { i.x *= k; i.z *= k; } moved = moved || l < 2.14; }
+        if (!clearOfJoy(i.x, i.z)) { i.x = i.x < 0 ? -HIDE - 0.01 : HIDE + 0.01; moved = true; }
+        l = Math.hypot(i.x, i.z);
+        if (l > edge) { i.x *= edge / l; i.z *= edge / l; }
       });
+      if (!moved) return true;
+    }
+    // Stuck somewhere: those still too close take the nearest open place.
+    let all = true;
+    loose.slice().sort((p, q) => p.m - q.m).forEach(i => {
+      const others = items.filter(o => o !== i);
+      if (fine(i)) return;
+      const at = openSpot(i.x, i.z, others, edge);
+      if (at) { i.x = at.x; i.z = at.z; } else all = false;
     });
-    return out;
+    return all;
+  }
+  // Where everything stands: an app the owner put somewhere starts from there, the rest from the
+  // free places on the rings. Returns the apps' places (one list for all screens), and each
+  // screen's doors and how far out it goes.
+  function spots(screens, saved) {
+    const out = [], floors = [];
+    screens.forEach((list, screen) => {
+      const others = screens.map((_, n) => n).filter(n => n !== screen), count = list.length + others.length;
+      let edge = edgeFor(count);
+      const put = list.map(b => { const p = saved[b.dataset.key]; return Array.isArray(p) && p.length === 2 && isFinite(p[0]) && isFinite(p[1]) ? p : null; });
+      const lay = () => {
+        const doors = others.map((n, k) => { const a = Math.PI + (k - (others.length - 1) / 2) * Math.min(1, 5.6 / others.length); return { door: n, x: Math.sin(a) * edge, z: Math.cos(a) * edge, m: 0 }; });
+        const taken = put.filter(Boolean).map(([x, z]) => ({ x, z })).concat(doors);
+        const free = ringsFrom(0, list.length + taken.length * 2).filter(q => taken.every(t => Math.hypot(q.x - t.x, q.z - t.z) > APART * 0.8));
+        let k = 0;
+        const apps = put.map((p, n) => { const q = p ? { x: p[0], z: p[1] } : free[k++] || ringsFrom(0, list.length)[n]; return { x: q.x, z: q.z, m: p ? 4 : 1 }; });
+        return { apps, doors };
+      };
+      let floor = lay();
+      while (!makeRoom(floor.apps.concat(floor.doors), edge) && edge < 9) { edge += 0.6; floor = lay(); }
+      floor.apps.forEach((p, n) => out.push({ screen, a: Math.atan2(p.x, p.z), x: p.x, z: p.z, y: 0.42 + 0.2 * Math.sin(n * 1.9) }));
+      const at = []; floor.doors.forEach(d => { at[d.door] = { door: d.door, x: d.x, y: 0, z: d.z }; });
+      floors.push({ edge, doors: at });
+    });
+    return { where: out, floors };
   }
   const screenName = n => names[n] || (n === 0 ? 'Home' : 'Screen ' + (n + 1));
-  function ringsFrom(ring, count, screen) {
+  function ringsFrom(ring, count) {
     const out = [];
     let left = count;
     for (; left > 0; ring++) {
@@ -162,7 +250,7 @@
       const n = Math.min(left, R.n), turn = ring === 0 ? Math.PI / 6 : ring * 0.45;
       for (let k = 0; k < n; k++) {
         const a = turn + (k / n) * Math.PI * 2;
-        out.push({ screen, a, x: Math.sin(a) * r, z: Math.cos(a) * r, y: 0.3 + ring * 0.12 + 0.18 * Math.sin(k * 1.9 + ring * 1.3) });
+        out.push({ x: Math.sin(a) * r, z: Math.cos(a) * r });
       }
       left -= n;
     }
@@ -173,7 +261,7 @@
   // lens() projects with a focal length of 1 around (0, 0); camera() sizes that so the
   // farthest ring fits between the top bar and the ask bar, whichever way it is turned.
   function lens(zoom, tilt, yaw) {
-    const D = 2.6 / zoom, H = (6.6 + tilt * 1.5) / zoom, look = 0.1;
+    const D = 2.6 / zoom, H = (6.8 + tilt * 1.6) / zoom, look = 0.1;
     const L = Math.hypot(H - look, D), sa = (H - look) / L, ca = D / L;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const fn = p => {
@@ -187,24 +275,28 @@
   }
   function camera(w, h, reach) {
     // The outer ring, all the way round: its widest and its nearest and farthest points.
-    const base = lens(1, 0, 0);
+    const base = lens(1.2, 0, 0);
     let minX = 0, maxX = 0, minY = 0, maxY = 0;
     for (let k = 0; k < 48; k++) {
       const a = (k / 48) * Math.PI * 2, q = base({ x: Math.sin(a) * reach, y: 0.45, z: Math.cos(a) * reach });
       minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
     }
     const top = 128, bottom = Math.max(top + 200, h - 220);
+    // A phone is taller than it is wide: the space stretches a little to use the height.
     const f = Math.min((w / 2 - 52) / Math.max(0.01, maxX, -minX), (bottom - top) / Math.max(0.01, maxY - minY));
-    const cx = w / 2, cy = (top + bottom) / 2 - f * (maxY + minY) / 2;
-    const P = lens(cam.zoom, Math.max(-1.6, Math.min(1.2, cam.tilt + par.t)), cam.yaw + par.y);
+    const fy = Math.min(f * 1.45, (bottom - top - 40) / Math.max(0.01, maxY - minY) / 1.12);
+    const cx = w / 2, cy = (top + bottom) / 2 - fy * (maxY + minY) / 2;
+    const P = lens(eye.zoom, Math.max(-1.6, Math.min(1.2, eye.tilt + par.t)), eye.yaw + par.y);
     // How big a tile is: about 0.8 of a floor unit across, so tiles keep their spacing
     // however much the space had to shrink to fit.
     const unit = f * base({ x: 0, y: 0.45, z: 0 }).s / base({ x: 0, y: 0.45, z: 0 }).depth / base({ x: 0, y: 0.45, z: 0 }).s;
-    const size = Math.max(0.5, Math.min(1.2, unit * 1.05 / 56));
-    const fn = p => { const q = P(p); return { x: cx + f * q.x, y: cy + f * q.y, s: q.s * size, depth: q.depth }; };
+    const size = Math.max(0.5, Math.min(1.2, unit * 1.12 / 56));
+    // It leans into a turn, like a plane.
+    const lc = Math.cos(eye.lean), ls = Math.sin(eye.lean);
+    const fn = p => { const q = P(p), x = f * q.x, y = fy * q.y; return { x: cx + x * lc - y * ls, y: cy + x * ls + y * lc, s: q.s * size, depth: q.depth }; };
     // The other way: the point at height y0 under a spot on the screen (null above the horizon).
     fn.back = (sx, sy, y0) => {
-      const x = (sx - cx) / f, y = (sy - cy) / f;
+      const x = ((sx - cx) * lc + (sy - cy) * ls) / f, y = ((sy - cy) * lc - (sx - cx) * ls) / fy;
       const k = P.k, py = y0 - k.H, den = y * k.ca + k.sa;
       if (den <= 0.02) return null;
       const pz = py * (k.ca - y * k.sa) / den, depth = -(py * k.sa + pz * k.ca);
@@ -220,7 +312,8 @@
     const r = v => { const t = Math.sin(n * 127.1 + v * 311.7) * 43758.5453; return t - Math.floor(t); };
     return { x: r(1), y: r(2) * 0.8, s: 0.4 + r(3) * 1.3, a: 0.25 + r(4) * 0.6 };
   });
-  function floor(cv, P, W, hr) {
+  let starYaw = 0;
+  function floor(cv, P, W, hr, standing) {
     W = W || WORLDS.galaxy;
     if (hr === undefined) hr = hourNow();
     const ph = phase(hr), starK = { night: 1.25, dawn: 0.6, dusk: 0.7, day: 0.3 }[ph];
@@ -229,11 +322,15 @@
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    const drift = cam.yaw * 18;
+    // Bigger stars are nearer: they go by faster as the space turns, with a streak when it is quick.
+    const rush = (eye.yaw - starYaw) * 2.2; starYaw = eye.yaw;
+    g.strokeStyle = g.fillStyle = W.star; g.lineCap = 'round';
     for (const s of STARS) {
-      const x = ((s.x * w + drift) % w + w) % w;
-      g.globalAlpha = Math.min(1, s.a * starK); g.fillStyle = W.star;
-      g.beginPath(); g.arc(x, s.y * h, s.s, 0, 7); g.fill();
+      const speed = 26 + s.s * s.s * 62, span = w + 60, x = (((s.x * span + eye.yaw * speed) % span) + span) % span - 30;
+      const y = s.y * h - eye.tilt * s.s * 9 + (s.y * h - h * 0.4) * (eye.zoom - 1.2) * s.s * 0.16, tail = Math.max(-42, Math.min(42, rush * speed));
+      g.globalAlpha = Math.min(1, s.a * starK);
+      g.beginPath();
+      if (Math.abs(tail) > 2) { g.lineWidth = s.s * 1.6; g.moveTo(x, y); g.lineTo(x - tail, y); g.stroke(); } else { g.arc(x, y, s.s, 0, 7); g.fill(); }
     }
     g.globalAlpha = 1;
     // The sun crosses the sky in the day; the moon at night.
@@ -274,14 +371,23 @@
       grad.addColorStop(0, `rgba(${W.ring},.22)`); grad.addColorStop(1, `rgba(${W.ring},0)`);
       g.strokeStyle = grad; g.beginPath(); g.moveTo(q1.x, q1.y); g.lineTo(q2.x, q2.y); g.stroke();
     }
-    ring(6.6, `rgba(${W.ring},.10)`, 1);
-    ring(5.7, `rgba(${W.ring},.14)`, 1);
-    ring(4.6, `rgba(${W.ring},.2)`, 1);
-    ring(3.4, `rgba(${W.ring2},.24)`, 1.2);
-    ring(2.2, `rgba(${W.ring},.34)`, 1.4);
+    ring(6.9, `rgba(${W.ring},.10)`, 1);
+    ring(5.5, `rgba(${W.ring},.14)`, 1);
+    ring(4.05, `rgba(${W.ring2},.24)`, 1.2);
+    ring(2.45, `rgba(${W.ring},.34)`, 1.4);
     // The pad in the middle: a glowing ring on the floor.
     ring(0.55, `rgba(${W.ring2},.55)`, 2);
     ring(0.42, `rgba(${W.ring},.35)`, 6);
+    // A pool of light on the floor under every app: it shows where each one stands.
+    (standing || []).forEach(p => {
+      const q = P({ x: p.x, y: 0, z: p.z }), R = 0.5;
+      if (q.depth < 0.8) return;
+      const e = P({ x: p.x, y: 0, z: p.z + 0.4 }), rx = 30 * q.s, ry = Math.max(3, Math.min(rx, Math.abs(e.y - q.y) / 0.4 * R));
+      g.save(); g.translate(q.x, q.y); g.scale(1, ry / rx);
+      const pool = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+      pool.addColorStop(0, `rgba(${W.ring},.34)`); pool.addColorStop(0.6, `rgba(${W.ring},.12)`); pool.addColorStop(1, `rgba(${W.ring},0)`);
+      g.fillStyle = pool; g.beginPath(); g.arc(0, 0, rx, 0, 7); g.fill(); g.restore();
+    });
   }
 
 
@@ -292,7 +398,7 @@
   function sunAt(w, h, hr) {
     const day = hr >= 6 && hr < 20, t = day ? (hr - 6) / 14 : ((hr + 4) % 24) / 10;
     const k = Math.max(0, Math.min(1, t)), span = w + 160;
-    const x = (((w * (0.12 + 0.76 * k) + cam.yaw * 30) % span) + span) % span - 80;
+    const x = (((w * (0.12 + 0.76 * k) + eye.yaw * 30) % span) + span) % span - 80;
     return { sun: day, x, y: 150 + (1 - Math.sin(Math.PI * k)) * 110 };
   }
   // The weather in the space: "make it snow" for a while, else the weather app's line.
@@ -816,7 +922,7 @@
     r.dataset.avatar = avatarId;
     r.dataset.dress = dressKey;
     r.innerHTML = (window.pineAvatars ? pineAvatars.svg(avatarId, outfit) : '') +
-      '<span class="pm-say" aria-live="polite"></span><span class="pm-zzz" aria-hidden="true">z<i>z</i><b>z</b></span><span class="pm-blabel">Tap to talk · 2 taps to type</span>';
+      '<span class="pm-say" aria-live="polite"></span><span class="pm-zzz" aria-hidden="true">z<i>z</i><b>z</b></span><span class="pm-blabel">Tap to talk</span>';
     return r;
   }
 
@@ -879,8 +985,8 @@
       f.appendChild(img); b.appendChild(f);
       gardenPic(id).then(u => { if (u) img.src = u; });
       page.appendChild(b);
-      const a = (k / Math.max(1, all.length)) * Math.PI * 2 + 0.4;
-      return { el: b, a, y: 1.7 + (k % 3) * 0.35 };
+      const a = Math.PI + (k % 2 ? -1 : 1) * (0.42 + Math.floor(k / 2) * Math.min(0.5, 5.4 / Math.max(1, all.length)));
+      return { el: b, a, y: 1.2 + (k % 3) * 0.25 };
     });
     const kinds = new Set();
     tiles.forEach(b => {
@@ -910,7 +1016,7 @@
     const hint = document.createElement('p'); hint.className = 'pm-shint'; hint.hidden = hinted;
     hint.textContent = 'Drag to look · pinch to zoom · hold an app to move it';
     page.appendChild(hint);
-    const where = spots(screens, saved);
+    const { where, floors } = spots(screens, saved);
     tiles.forEach((b, n) => { b.dataset.screen = where[n].screen; });
     if (opts.cue && opts.cue.tidy && opts.cue.seq > played) glideUntil = Date.now() + 900;
     // Gliding: each tile starts where it was drawn last time, and slides to its new place.
@@ -932,21 +1038,17 @@
       d.setAttribute('aria-label', 'Go to ' + screenName(n));
       const frame = document.createElement('span'); frame.className = 'pm-door-frame'; frame.appendChild(document.createElement('i'));
       const b = document.createElement('b'); b.textContent = screenName(n);
-      const sm = document.createElement('small'); sm.textContent = (list.length === 1 ? '1 app' : list.length + ' apps') + ' · Step through ›';
+      const sm = document.createElement('small'); sm.textContent = (list.length === 1 ? '1 app' : list.length + ' apps') + ' ›';
       d.appendChild(frame); d.appendChild(b); d.appendChild(sm);
       page.appendChild(d);
       return d;
     });
     let reach = 2, doorAt = [];
+    // What stands on this floor besides app n: the other apps and the doors.
+    const standing = n => where.filter((p, m) => m !== n && p.screen === cur).concat(doorAt.filter(Boolean));
     function layout() {
-      const mine = where.filter(p => p.screen === cur);
-      reach = Math.max(2.2, ...mine.map(p => Math.hypot(p.x, p.z)));
-      const others = doors.map((_, n) => n).filter(n => n !== cur);
-      doorAt = [];
-      others.forEach((n, k) => {
-        const a = Math.PI + (k - (others.length - 1) / 2) * 0.75, r = reach + 1.1;
-        doorAt[n] = { x: Math.sin(a) * r, y: 0, z: Math.cos(a) * r };
-      });
+      reach = floors[cur].edge;
+      doorAt = floors[cur].doors;
       tiles.forEach((b, n) => b.classList.toggle('pm-elsewhere', where[n].screen !== cur));
       photos.forEach(p => p.el.classList.toggle('pm-elsewhere', cur !== 0));
       doors.forEach((d, n) => d.classList.toggle('pm-elsewhere', n === cur));
@@ -954,10 +1056,26 @@
     }
     layout();
 
+    // The size of each name, measured (phones with large text have larger names); again when the font arrives.
+    let sizes = new Map();
+    const sizeOf = e => {
+      if (!e) return { w: 0, h: 0 };
+      let q = sizes.get(e);
+      const t = e.textContent;   // the words can change (Joy falls asleep): measure again
+      if (!q || q.t !== t) { q = { t, w: e.offsetWidth, h: e.offsetHeight }; if (q.w) sizes.set(e, q); }
+      return q;
+    };
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { sizes = new Map(); if (page.isConnected) later(); });
+    // A name's size on the screen is `size`, however much its app is scaled (s); what is under it moves to fit.
+    const steady = (el, s, name, size) => {
+      const k = (size || 1) / s, v = k.toFixed(3);
+      if (el._ls !== v) { el._ls = v; el.style.setProperty('--ls', v); el.style.setProperty('--ld', (sizeOf(name).h * (k - 1)).toFixed(1) + 'px'); }
+    };
+
     function place() {
       const w = page.clientWidth, h = page.clientHeight;
       if (!w || !h) return;
-      const P = camera(w, h, reach + (doors.length > 1 ? 1.1 : 0));
+      const gliding = glideEye(), P = camera(w, h, reach);
       lastP = P;
       const wk = worldOf(cur), W = WORLDS[wk];
       if (page.dataset.world !== wk) {
@@ -968,10 +1086,12 @@
       }
       const hr = hourNow(), ph = phase(hr);
       if (page.dataset.sky !== ph) page.dataset.sky = ph;
-      floor(cv, P, W, hr);
+      floor(cv, P, W, hr, where.filter((p, n) => p.screen === cur && !(lift && lift.n === n)));
       const a = P({ x: botAt.x, y: 0.05, z: botAt.z });
-      const bs = Math.max(0.5, Math.min(1.8, a.s * 1.05 * Math.sqrt(cam.zoom)));
-      bot.style.transform = `translate3d(${a.x}px,${a.y}px,0) translate(-50%,-90%) scale(${bs})`;
+      const botSize = q => Math.max(0.66, Math.min(1.8, q.s * 0.92 * Math.sqrt(eye.zoom)));
+      const bs = botSize(a), blabel = bot.querySelector('.pm-ftime') || bot.querySelector('.pm-blabel');
+      bot.style.transform = `translate3d(${a.x}px,${a.y}px,0) translate(-50%,-72%) scale(${bs})`;
+      steady(bot, bs, blabel, Math.min(1, 22 / (sizeOf(blabel).h || 22)));
       if (page.classList.contains('pm-focus')) { page.style.setProperty('--bx', a.x.toFixed(0) + 'px'); page.style.setProperty('--by', (a.y - 50 * bs).toFixed(0) + 'px'); }
       bot.style.zIndex = walking ? Math.round(1000 - a.depth * 100) + 1 : 1500;
       if (pc && pcLine) {
@@ -981,53 +1101,72 @@
         pcLine.querySelectorAll('path').forEach(p => p.setAttribute('d', d));
       }
       if (host) {
-        const q = P({ x: 0, y: 0.05, z: 0 }), hs = Math.max(0.5, Math.min(1.8, q.s * 1.05 * Math.sqrt(cam.zoom)));
-        host.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-90%) scale(${hs})`;
+        const q = P({ x: 0, y: 0.05, z: 0 }), hs = botSize(q);
+        host.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-72%) scale(${hs})`;
+        steady(host, hs, host.querySelector('.pm-blabel'));
         host.style.zIndex = Math.round(1000 - q.depth * 100) + 2;
       }
-      if (cur === 0) photos.forEach(p => {
-        const r = Math.max(1.6, reach * 0.62), q = P({ x: Math.sin(p.a) * r, y: p.y, z: Math.cos(p.a) * r });
-        if (q.depth < 0.8) { p.el.style.visibility = 'hidden'; return; }
-        p.el.style.visibility = '';
-        const sc = Math.max(0.35, Math.min(1.3, q.s * Math.sqrt(cam.zoom)));
-        p.el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${sc})`;
-        p.el.style.zIndex = Math.round(1000 - q.depth * 100) - 1;
-      });
-      doors.forEach((d, n) => {
-        if (n === cur || !doorAt[n]) return;
-        const q = P(doorAt[n]);
-        if (q.depth < 0.8) { d.style.visibility = 'hidden'; return; }
-        d.style.visibility = '';
-        const s = Math.max(0.4, Math.min(1.5, q.s * Math.sqrt(cam.zoom)));
-        d.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-88%) scale(${s})`;
-        d.style.zIndex = Math.round(1000 - q.depth * 100);
-      });
+      // Each app and door is drawn where it stands; the camera is all that moves.
+      const seen = [];
+      const draw = (el, q, name, door) => {
+        if (q.depth < 0.8) { el.style.visibility = 'hidden'; return false; }
+        el.style.visibility = '';
+        // Coming toward you they grow, going away they shrink; names less so, to stay readable.
+        const near = q.s * Math.sqrt(eye.zoom), s = Math.max(door ? 0.5 : 0.52, Math.min(1.8, near));
+        // (Large text grows less up close.)
+        const n = sizeOf(name), size = Math.max(Math.min(0.82, 17 / (n.h || 17)), Math.min(Math.max(1, Math.min(1.25, 24 / (n.h || 20))), Math.pow(near, 0.6)));
+        steady(el, s, name, size);
+        el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,${door ? '-88%' : '-28px'}) scale(${s})`;
+        el.style.zIndex = Math.round(1000 - q.depth * 100);
+        const f = sizeOf(door ? el.querySelector('.pm-door-frame') : null), all = sizeOf(el).h, half = n.w * size / 2, i = 28 * s;
+        const top = door ? q.y + (f.h + 2 - 0.88 * all) * s : q.y + 31 * s;
+        seen.push({ el, name, door, depth: q.depth, icon: door ? [q.x - f.w / 2 * s, top - f.h * s, q.x + f.w / 2 * s, top] : [q.x - i, q.y - i, q.x + i, q.y + i], words: [q.x - half + 5, top + 2, q.x + half - 5, top + n.h * size - 2] });
+        return s;
+      };
+      doors.forEach((d, n) => { if (n !== cur && doorAt[n]) draw(d, P(doorAt[n]), d.querySelector('b'), true); });
       tiles.forEach((b, n) => {
         if (where[n].screen !== cur || (lift && lift.n === n)) return;
-        const q = P(where[n]);
-        if (q.depth < 0.8) { b.style.visibility = 'hidden'; return; }
-        b.style.visibility = '';
-        const s = Math.max(0.4, Math.min(1.6, q.s * Math.sqrt(cam.zoom)));
-        b.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${s})`;
+        const q = P(where[n]), s = draw(b, q, b.querySelector('span'), false);
+        if (!s) return;
         if (b.dataset.key) prevPos.set(b.dataset.key, b.style.transform);
-        b.style.zIndex = Math.round(1000 - q.depth * 100);
-        b.classList.toggle('pm-far', s < 0.8);   // far away: just the name, so it doesn't crowd
-        b.style.opacity = Math.max(0.55, Math.min(1, 1.9 * q.s - 0.75)).toFixed(2);
+        b.classList.toggle('pm-far', s < 1.15);   // far away: just the name, so it doesn't crowd
+        b.style.opacity = Math.max(0.8, Math.min(1, 1.3 * q.s - 0.1)).toFixed(2);
       });
+      // A name that something nearer passes in front of fades out until it is clear again.
+      const covers = (a, c) => Math.min(a[2], c[2]) - Math.max(a[0], c[0]) > 3 && Math.min(a[3], c[3]) - Math.max(a[1], c[1]) > 3;
+      seen.push({ depth: a.depth, icon: [a.x - 41 * bs, a.y - 98 * bs, a.x + 41 * bs, a.y + 12 * bs] });
+      { const l = sizeOf(blabel), k = Math.min(1, 22 / (l.h || 22)); seen.push({ depth: 0, icon: [a.x - l.w * k / 2, a.y + 12 * bs, a.x + l.w * k / 2, a.y + 14 * bs + l.h * k + 4] }); }
+      seen.sort((p, q) => p.depth - q.depth).forEach((p, n) => {
+        if (!p.name) return;
+        const hush = seen.slice(0, n).some(q => covers(q.icon, p.words) || (q.words && !q.hush && covers(q.words, p.words)));
+        p.hush = hush;
+        p.el.classList.toggle('pm-hush', hush);
+      });
+      // Garden photos float just outside the ring of apps, high enough to stay above the ask bar in front.
+      if (cur === 0) photos.forEach(p => {
+        const r = reach + 0.4, q = P({ x: Math.sin(p.a) * r, y: p.y, z: Math.cos(p.a) * r });
+        if (q.depth < 0.8) { p.el.style.visibility = 'hidden'; return; }
+        p.el.style.visibility = '';
+        const sc = Math.max(0.35, Math.min(1.3, q.s * Math.sqrt(eye.zoom)));
+        p.el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${sc})`;
+        p.el.style.zIndex = Math.max(1, Math.round(1000 - q.depth * 100));
+      });
+      if (gliding) later();
     }
     let frame = 0, lastP = null, lift = null;
     const later = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
 
     // Drag to look, pinch to zoom; a drag never opens what it started on.
     const fingers = new Map();
-    let moved = false, pinch = null, spin = 0, last = 0, coast = 0;
+    let moved = false, pinch = null, last = 0, coast = 0;
     let holdT = 0, rub = null, held = null;
+    const flick = { yaw: 0, tilt: 0 };
     const unhold = () => { clearTimeout(holdT); holdT = 0; held = null; };
     page.addEventListener('pointerdown', e => {
       // The first finger down: no other is (a lift lost in a redraw must not leave a ghost finger).
       if (e.isPrimary) fingers.clear();
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (fingers.size === 1) { moved = false; spin = 0; cancelAnimationFrame(coast); clearTimeout(faceLater); }
+      if (fingers.size === 1) { moved = false; vel.yaw = vel.tilt = 0; cancelAnimationFrame(coast); clearTimeout(faceLater); }
       if (fingers.size === 2) { unhold(); const [p, q] = [...fingers.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y), zoom: cam.zoom }; }
       // Press and hold the character: the studio (avatar, world, name).
       if (visiting && e.target.closest && e.target.closest('.pm-host, .pm-visit-app')) return;
@@ -1049,7 +1188,7 @@
     function pickUp(n, id, x, y) {
       const b = tiles[n], r = page.getBoundingClientRect();
       lift = { n, id, x, y, x0: x, y0: y, far: false, door: null, ox: r.left, oy: r.top, edge: 0 };
-      moved = true; cancelAnimationFrame(coast);
+      moved = true; vel.yaw = vel.tilt = 0; cancelAnimationFrame(coast);
       b.classList.add('pm-lifted'); page.classList.add('pm-lifting');
       try { page.setPointerCapture(id); } catch (_) {}
       try { navigator.vibrate && navigator.vibrate(18); } catch (_) {}
@@ -1059,7 +1198,7 @@
     function follow() {
       if (!lift) return;
       const b = tiles[lift.n];
-      b.style.transform = `translate3d(${lift.x - lift.ox}px,${lift.y - lift.oy}px,0) translate(-50%,-50%) scale(1.3)`;
+      b.style.transform = `translate3d(${lift.x - lift.ox}px,${lift.y - lift.oy}px,0) translate(-50%,-28px) scale(1.3)`;
       b.style.zIndex = 3000; b.style.opacity = 1; b.style.visibility = '';
       lift.door = null;
       doors.forEach((d, k) => {
@@ -1122,19 +1261,10 @@
       }
       const g = lastP && lastP.back(L.x - L.ox, L.y - L.oy, 0.4);
       if (g) {
-        let r = Math.hypot(g.x, g.z), a = Math.atan2(g.x, g.z);
-        r = Math.max(1.15, Math.min(6.2, r));
-        let x = Math.sin(a) * r, z = Math.cos(a) * r;
-        // Not right on top of another app: nudge it out of the way.
-        for (let t = 0; t < 3; t++) tiles.forEach((o, m) => {
-          if (m === L.n || where[m].screen !== cur) return;
-          const dx = x - where[m].x, dz = z - where[m].z, d = Math.hypot(dx, dz);
-          if (d >= 0.85) return;
-          const ux = d > 0.01 ? dx / d : Math.sin(a + 1.6), uz = d > 0.01 ? dz / d : Math.cos(a + 1.6);
-          x = where[m].x + ux * 0.85; z = where[m].z + uz * 0.85;
-        });
-        where[L.n] = Object.assign({}, where[L.n], { x, z, a: Math.atan2(x, z) });
-        reach = Math.max(2.2, ...where.filter(p => p.screen === cur).map(p => Math.hypot(p.x, p.z)));
+        // It stays there, or right beside it if something is in the way. Nothing else moves.
+        const r = Math.max(2.2, Math.min(reach, Math.hypot(g.x, g.z))), a = Math.atan2(g.x, g.z);
+        const at = openSpot(Math.sin(a) * r, Math.cos(a) * r, standing(L.n), reach);
+        if (at) where[L.n] = Object.assign({}, where[L.n], { x: at.x, z: at.z, a: Math.atan2(at.x, at.z) });
         layout();
       }
       place();
@@ -1178,8 +1308,11 @@
       if (!moved && Math.hypot(dx, dy) < 10) return;
       if (!moved) { moved = true; if (!hinted) { hinted = true; hint.hidden = true; } }
       f.x = e.clientX; f.y = e.clientY;
-      const now = performance.now();
-      spin = Math.max(-0.06, Math.min(0.06, (dx * 0.0065) / Math.max(8, now - last) * 16)); last = now;
+      const now = e.timeStamp;   // when the finger moved, even if a busy phone gets to it late
+      // How fast the finger goes (radians a millisecond), smoothed: letting go carries it on.
+      const dt = Math.max(8, now - last), mix = now - last > 80 ? 1 : 0.4; last = now;
+      flick.yaw += (Math.max(-0.006, Math.min(0.006, -dx * 0.0065 / dt)) - flick.yaw) * mix;
+      flick.tilt += (Math.max(-0.002, Math.min(0.002, dy * 0.003 / dt)) - flick.tilt) * mix;
       cam.yaw -= dx * 0.0065;
       cam.tilt = Math.max(-1.6, Math.min(1.2, cam.tilt + dy * 0.006));
       later();
@@ -1201,8 +1334,7 @@
       if (fingers.size < 2) pinch = null;
       if (fingers.size || !moved) return;
       // Let go while moving: the space keeps turning a little.
-      const glide = () => { spin *= 0.92; cam.yaw -= spin; place(); if (Math.abs(spin) > 0.0005) coast = requestAnimationFrame(glide); };
-      if (Math.abs(spin) > 0.002) coast = requestAnimationFrame(glide);
+      if (e.timeStamp - last < 80 && e.type === 'pointerup') { vel.yaw = flick.yaw; vel.tilt = flick.tilt; later(); }
     };
     ['pointerup', 'pointercancel'].forEach(n => page.addEventListener(n, up));
     page.addEventListener('click', e => { if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); } }, true);
@@ -1235,7 +1367,7 @@
     let going = false, goAnim = 0, faceLater = 0;
     page._go = n => {
       if (n === cur || n < 0 || n >= doors.length || going) return;
-      going = true; goTarget = n; cancelAnimationFrame(coast); cancelAnimationFrame(goAnim);
+      going = true; goTarget = n; cancelAnimationFrame(coast); cancelAnimationFrame(goAnim); vel.yaw = vel.tilt = 0;
       const z0 = cam.zoom, t0 = performance.now();
       page.classList.add('pm-going');
       const out = now => {
@@ -1243,7 +1375,7 @@
         const t = Math.min(1, (now - t0) / 220);
         cam.zoom = z0 * (1 + t * 1.2); place();
         if (t < 1) { goAnim = requestAnimationFrame(out); return; }
-        cur = n; goTarget = null; layout(); cam.yaw = 0; cam.tilt = 0;
+        cur = n; goTarget = null; layout(); cam.yaw = eye.yaw = starYaw = 0; cam.tilt = eye.tilt = 0; cam.zoom = eye.zoom = 0.6;
         const t1 = performance.now();
         const back = now2 => {
           const u = Math.min(1, (now2 - t1) / 320), e = 1 - Math.pow(1 - u, 3);
@@ -1268,12 +1400,13 @@
       if (going) { faceLater = setTimeout(() => page._face(key), 120); return tiles.some(b => b.dataset.key === key); }
       const n = tiles.findIndex(b => b.dataset.key === key);
       if (n < 0) return false;
-      cancelAnimationFrame(coast);
+      cancelAnimationFrame(coast); vel.yaw = vel.tilt = 0;
       if (where[n].screen !== cur) { cur = where[n].screen; layout(); }
-      const from = cam.yaw, full = Math.PI * 2;
+      // Zoomed far in, it would be off the screen: come back out far enough to see it.
+      const from = cam.yaw, full = Math.PI * 2, z0 = cam.zoom, z1 = Math.min(z0, 1.25);
       let to = where[n].a; to = from + ((((to - from) % full) + full * 1.5) % full - full / 2);
       const t0 = performance.now();
-      const step = now => { const t = Math.min(1, (now - t0) / 320), e = 1 - Math.pow(1 - t, 3); cam.yaw = from + (to - from) * e; cam.tilt = cam.tilt * (1 - e); place(); if (t < 1) coast = requestAnimationFrame(step); };
+      const step = now => { const t = Math.min(1, (now - t0) / 320), e = 1 - Math.pow(1 - t, 3); cam.yaw = from + (to - from) * e; cam.tilt = cam.tilt * (1 - e); cam.zoom = z0 + (z1 - z0) * e; place(); if (t < 1) coast = requestAnimationFrame(step); };
       coast = requestAnimationFrame(step);
       return true;
     };
@@ -1291,13 +1424,7 @@
       if (!page.isConnected) return;
       const n = tiles.findIndex(b => b.dataset.key === key), m = tiles.findIndex(b => b.dataset.key === other);
       if (n < 0 || m < 0 || where[n].screen !== where[m].screen) return;
-      const o = where[m], ro = Math.hypot(o.x, o.z) || 1;
-      const cands = [];
-      for (const dr of [0, 0.9, -0.9]) for (const da of [0.95, -0.95, 1.6, -1.6]) {
-        const r = Math.max(1.2, ro + dr), a = Math.atan2(o.x, o.z) + (dr ? 0 : da / r);
-        cands.push({ x: Math.sin(a) * r, z: Math.cos(a) * r });
-      }
-      const free = cands.find(c => tiles.every((b, q) => q === n || where[q].screen !== o.screen || Math.hypot(where[q].x - c.x, where[q].z - c.z) > 0.8)) || cands[0];
+      const o = where[m], free = openSpot(o.x, o.z, standing(n), reach) || where[n];
       where[n] = Object.assign({}, where[n], { x: free.x, z: free.z, a: Math.atan2(free.x, free.z) });
       const keep = {};
       tiles.forEach((b, q) => { if (where[q].screen === o.screen && b.dataset.key) keep[b.dataset.key] = [+where[q].x.toFixed(2), +where[q].z.toFixed(2)]; });
@@ -1332,12 +1459,12 @@
       const sleepy = night && Date.now() - lastTouch > 20000 && !walking;
       if (sleepy !== bot.classList.contains('pm-doze')) {
         bot.classList.toggle('pm-doze', sleepy);
-        const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = sleepy ? 'Sleeping · tap to talk' : 'Tap to talk · 2 taps to type';
+        const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = sleepy ? 'Zzz · tap to talk' : 'Tap to talk'; later();
       }
       setTimeout(doze, sleepy ? 3000 : 10000);
     };
     setTimeout(doze, 1000);
-    page.addEventListener('pointerdown', () => { if (bot.classList.contains('pm-doze')) { bot.classList.remove('pm-doze'); const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = 'Tap to talk · 2 taps to type'; say('Oh! I\'m awake.', 1400); } }, true);
+    page.addEventListener('pointerdown', () => { if (bot.classList.contains('pm-doze')) { bot.classList.remove('pm-doze'); const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = 'Tap to talk'; later(); say('Oh! I\'m awake.', 1400); } }, true);
 
     // What the app asked to show once: go to a screen, face an app, a new spot, a wave, a walk.
     const cue = opts.cue;
@@ -1356,11 +1483,13 @@
       if (cue.weather) { sky.force = cue.weather; sky.forceUntil = Date.now() + 90000; }
       const toast = document.querySelector('.p-toast'), said = toast ? toast.textContent.trim() : '';
       if (said && !cue.hello && !cue.walk && !cue.dance && !cue.morning && !cue.visit && cue.focus === undefined) setTimeout(() => { if (!walking && !(botEl.classList.contains('pm-saying') && botEl.classList.contains('pm-long'))) say(said, 2600); }, 700);
+      // The app can redraw before these run, so they go to whichever space is showing by then.
+      const now = () => live() || page;
       requestAnimationFrame(() => {
-        if (typeof cue.go === 'number' && cue.go !== cur && cue.go < doors.length) page._go(cue.go);
-        if (cue.near) setTimeout(() => page._near(cue.near[0], cue.near[1]), 600);
-        if (cue.face) setTimeout(() => page._face(cue.face), cue.go !== undefined ? 650 : 0);
-        if (cue.hello) setTimeout(() => page._hello(said), 300);
+        if (typeof cue.go === 'number' && cue.go !== cur && cue.go < doors.length) now()._go(cue.go);
+        if (cue.near) setTimeout(() => now()._near(cue.near[0], cue.near[1]), 600);
+        if (cue.face) setTimeout(() => now()._face(cue.face), cue.go !== undefined ? 650 : 0);
+        if (cue.hello) setTimeout(() => now()._hello(said), 300);
       });
       if (cue.walk) pendingWalk = cue.walk;
     }
@@ -1531,7 +1660,7 @@
     thinking: on => { if (!botEl) return; botEl.classList.toggle('pm-thinking', !!on); clearTimeout(botEl._think); if (on) botEl._think = setTimeout(() => botEl.classList.remove('pm-thinking'), 20000); },
     me: () => ({ avatar: avatarId, outfit }),
     // For tests and demos: { hour, weather } ("snow", "rain"...; null puts back the real ones).
-    debug: o => { if ('hour' in o) sky.hour = o.hour; if ('weather' in o) { sky.force = o.weather; sky.forceUntil = o.weather ? Date.now() + 3600000 : 0; } const p = live(); if (p && p._place) p._place(); return { sky: phase(hourNow()), weather: weatherKind() }; },
+    debug: o => { if ('hour' in o) sky.hour = o.hour; if ('weather' in o) { sky.force = o.weather; sky.forceUntil = o.weather ? Date.now() + 3600000 : 0; } const p = live(); if (p && p._place) p._place(); return { sky: phase(hourNow()), weather: weatherKind(), yaw: eye.yaw }; },
     shake: () => shook(),
     plane: key => plane(key),
     plant: () => plant(),
