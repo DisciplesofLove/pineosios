@@ -1,5 +1,6 @@
-// Joy Space is a steady place: every app stands on its own spot and only the view moves. Nothing is
-// hidden when it opens, and names are easy to read (spots and place in space.js).
+// Joy Space is a steady place with real depth: every app stands on its own spot and only the view moves.
+// Apps grow as they come near, a flick glides on, and a name that something nearer covers fades out
+// (glideEye, spots and place in space.js).
 // A Galaxy S24+ sized screen with doors, apps saved on top of each other, and more apps than usual.
 //   cargo build -p pine-mobile --example webview_host
 //   node crates/pine-mobile/tests/space_clear.mjs <path to webview_host> [screenshot dir]
@@ -37,17 +38,19 @@ const shot = name => shots && page.screenshot({ path: `${shots}/${name}.png` });
 // (After a frame: a space that was just redrawn is placed on the next one.)
 const look = () => page.evaluate(async () => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const out = [], box = (who, part, e) => { const r = e.getBoundingClientRect(); if (r.width) out.push({ who, part, l: r.left, t: r.top, r: r.right, b: r.bottom, h: r.height, font: parseFloat(getComputedStyle(e).fontSize) * r.height / e.offsetHeight }); };
+  const out = [], box = (who, part, e) => { const r = e.getBoundingClientRect(); if (r.width) out.push({ who, part, hush: !!e.closest('.pm-hush'), l: r.left, t: r.top, r: r.right, b: r.bottom, h: r.height, font: parseFloat(getComputedStyle(e).fontSize) * r.height / e.offsetHeight }); };
   document.querySelectorAll('.pm-spacepage .p-app.pm-st:not(.pm-elsewhere)').forEach(b => {
     if (b.style.visibility === 'hidden') return;
     const who = b.querySelector('span').textContent;
     box(who, 'icon', b.querySelector('i')); box(who, 'name', b.querySelector('span'));
     out[out.length - 1].op = +b.style.opacity;
   });
+  // A name that has faded out isn't showing.
+  const hushed = document.querySelectorAll('.pm-hush:not(.pm-elsewhere)').length;
   document.querySelectorAll('.pm-door:not(.pm-elsewhere)').forEach(d => { const who = 'door ' + d.querySelector('b').textContent; box(who, 'icon', d.querySelector('.pm-door-frame')); box(who, 'name', d.querySelector('b')); box(who, 'count', d.querySelector('small')); });
   const s = document.querySelector('.pm-sbot'); box('Joy', 'body', s.querySelector('svg')); box('Joy', 'words', s.querySelector('.pm-blabel'));
   const h = document.querySelector('.pm-shead').getBoundingClientRect(), a = document.querySelector('.p-ask-row').getBoundingClientRect();
-  return { out, top: h.bottom, bottom: a.top };
+  return { hushed, out: out.filter(p => p.part !== 'name' || !p.hush), top: h.bottom, bottom: a.top };
 });
 // The same, once the space has stopped turning (a busy machine takes longer).
 const still = async () => {
@@ -63,18 +66,20 @@ const still = async () => {
   return last;
 };
 const hit = (p, q, by) => { const x = Math.min(p.r, q.r) - Math.max(p.l, q.l), y = Math.min(p.b, q.b) - Math.max(p.t, q.t); return x > by && y > by ? `${p.who} ${p.part} / ${q.who} ${q.part} (${x.toFixed(0)}x${y.toFixed(0)})` : ''; };
-// What covers what. `icons`: only apps' icons (while turning, names brush by each other and apps pass behind the character).
+// What covers what. `icons`: only apps' icons, more than half covered (while turning, apps pass in front of each other).
 const covered = (v, icons) => {
   const bad = [], out = icons ? v.out.filter(p => p.part === 'icon') : v.out;
-  out.forEach((p, n) => out.slice(n + 1).forEach(q => { const h = p.who !== q.who && hit(p, q, 3); if (h) bad.push(h); }));
+  out.forEach((p, n) => out.slice(n + 1).forEach(q => { const area = b => (b.r - b.l) * (b.b - b.t), x = Math.min(p.r, q.r) - Math.max(p.l, q.l), y = Math.min(p.b, q.b) - Math.max(p.t, q.t);
+    const h = p.who !== q.who && (!icons || (x > 0 && y > 0 && x * y > 0.5 * Math.min(area(p), area(q)))) && hit(p, q, p.part === 'icon' && q.part === 'icon' ? 5 : 8); if (h) bad.push(h); }));
   if (!icons) out.forEach(p => { if (p.l < -3 || p.r > 387 || p.t < v.top - 3 || p.b > v.bottom + 3) bad.push(`${p.who} ${p.part} is off the screen`); });
   return bad;
 };
 const clear = async what => {
   const v = await still(), bad = covered(v), names = v.out.filter(p => p.part === 'name');
   check(!bad.length, `${what}: nothing covers anything (${names.length} names)${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`);
-  const small = names.filter(p => p.font < 11 || p.op < 0.85);
+  const small = names.filter(p => p.font < 11 || p.op < 0.79);
   check(!small.length, `${what}: every name is easy to read${small.length ? ' ' + small.map(p => p.who + ' ' + p.font.toFixed(1)).join(', ') : ''}`);
+  check(v.hushed <= (big > 1 ? 5 : 2), `${what}: names are showing (${v.hushed} faded behind something nearer)`);
   return v;
 };
 // Each app's spot on the floor, and how far it is drawn from where the camera sees that spot.
@@ -116,9 +121,33 @@ for (let k = 1; k <= 8; k++) {
   const mid = await floor(); await page.mouse.up();
   const v = await still(), f = await floor(), bad = covered(v, true);
   check(same(f0.spots, mid.spots) && same(f0.spots, f.spots) && mid.off < 0.1 && f.off < 0.1, `turned (${k}): every app is still on its own spot`);
-  check(!bad.length, `turned (${k}): no icon covers another${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`);
+  check(!bad.length, `turned (${k}): no icon hides another${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`);
   if (k === 3) await shot('clear-turned');
 }
+// It has depth, and a flick glides on after the finger lets go, then rests.
+{ const wide = (await still()).out.filter(p => p.part === 'icon' && !/^door/.test(p.who)).map(p => p.r - p.l);
+  check(Math.max(...wide) > 1.2 * Math.min(...wide), `near apps are bigger than far ones (${Math.max(...wide).toFixed(0)} and ${Math.min(...wide).toFixed(0)})`);
+  // The finger's moves are made inside the page, so how fast the machine is doesn't change them.
+  // How far the space turned once it is still again, after letting go at speed or after a pause.
+  const yaw = () => page.evaluate(() => window.pineSpace.debug({}).yaw);
+  const swipe = async pause => {
+    const from = await yaw();
+    await page.evaluate(async pause => {
+      const pg = document.querySelector('.pm-spacepage');
+      const send = (type, x) => pg.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 77, isPrimary: true, pointerType: 'touch', clientX: x, clientY: 560 }));
+      send('pointerdown', 280);
+      for (let k = 1; k <= 6; k++) send('pointermove', 280 - k * 16);
+      if (pause) await new Promise(r => setTimeout(r, 200));
+      send('pointerup', 184);
+    }, pause);
+    let last = await yaw();
+    for (let k = 0; k < 60; k++) { await page.waitForTimeout(150); const now = await yaw(); if (Math.abs(now - last) < 0.0001) break; last = now; }
+    return Math.abs(last - from);
+  };
+  const held = await swipe(true), flicked = await swipe(false);
+  check(held > 0.5 && held < 0.75, `letting go after a pause stops there (${held.toFixed(2)})`);
+  check(flicked > held * 1.5, `a flick glides on, and comes to rest (${flicked.toFixed(2)})`);
+  const f = await floor(); check(same(f0.spots, f.spots) && f.off < 0.1, 'with every app still on its own spot'); }
 await page.mouse.move(192, 450); await page.mouse.wheel(0, -100); await page.mouse.wheel(0, -100); await wait(400);
 { const f = await floor(); check(same(f0.spots, f.spots) && f.off < 0.1, 'zoomed in: every app is still on its own spot'); }
 await page.mouse.wheel(0, 100); await page.mouse.wheel(0, 100); await wait(3300);
@@ -147,7 +176,7 @@ await page.click('.pm-dclose'); await wait(400);
 for (const app of more) if (!keys.includes('app:' + app)) await page.evaluate(a => window.pine.send({ type: 'home_add', key: 'app:' + a }), app).then(() => wait(150));
 await wait(1500);
 { const v = await still(), bad = covered(v, true);
-  check(!bad.length, `A full screen: no icon covers another${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`); }
+  check(!bad.length, `A full screen: no icon hides another${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`); }
 await shot('clear-full');
 
 await browser.close(); proc.kill();

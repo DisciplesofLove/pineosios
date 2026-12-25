@@ -5,6 +5,27 @@
 (function () {
   // Where the camera is. Kept across redraws (the app sends a new screen every few seconds).
   const cam = { yaw: 0, tilt: 0, zoom: 1.2 };
+  // What is drawn: it follows cam smoothly, and a flick (vel) keeps cam going for a while. Only the
+  // view glides like this; the apps stay on their spots. Kept across redraws, so a flick carries on.
+  const eye = { yaw: 0, tilt: 0, zoom: 1.2, lean: 0 }, vel = { yaw: 0, tilt: 0 };
+  let eyeAt = 0;
+  // One step of that. False once everything has come to rest.
+  function glideEye() {
+    const now = performance.now(), dt = now - eyeAt > 120 ? 16 : now - eyeAt;
+    eyeAt = now;
+    if (vel.yaw || vel.tilt) {
+      cam.yaw += vel.yaw * dt; cam.tilt = Math.max(-1.6, Math.min(1.2, cam.tilt + vel.tilt * dt));
+      const drag = Math.exp(-dt / 480);
+      vel.yaw *= drag; vel.tilt *= drag * drag;
+      if (Math.abs(vel.yaw) < 0.00002 && Math.abs(vel.tilt) < 0.00002) vel.yaw = vel.tilt = 0;
+    }
+    const k = 1 - Math.exp(-dt / 80), lean = Math.max(-0.07, Math.min(0.07, (cam.yaw - eye.yaw) * 0.3));
+    let moving = !!(vel.yaw || vel.tilt);
+    [['yaw', cam.yaw, 0.0004], ['tilt', cam.tilt, 0.001], ['zoom', cam.zoom, 0.0005], ['lean', lean, 0.0003]].forEach(([part, to, near]) => {
+      if (Math.abs(to - eye[part]) < near) eye[part] = to; else { eye[part] += (to - eye[part]) * k; moving = true; }
+    });
+    return moving;
+  }
   let cur = 0;             // which home screen the space shows
   let hinted = false;
   // Each screen's name and world, the character in the middle, and what has been shown once.
@@ -137,16 +158,16 @@
   // Each home screen is its own space around ATOM. Every app and door has one place on its floor,
   // and stays there: turning, tilting and zooming only move the camera. So what keeps things from
   // covering each other is the room between them on the floor (APART), the same from every side.
-  const RINGS = [{ r: 2.6, n: 6 }, { r: 4.3, n: 12 }, { r: 5.9, n: 17 }, { r: 7.4, n: 22 }];
-  const APART = 2.05;
+  const RINGS = [{ r: 2.45, n: 6 }, { r: 4.05, n: 11 }, { r: 5.5, n: 16 }, { r: 6.9, n: 21 }];
+  const APART = 1.85;
   // Doors have longer names, so more room. CLOSE: near enough to APART to be left alone.
-  const apart = (p, q) => p.door !== undefined || q.door !== undefined ? APART * 1.18 : APART;
+  const apart = (p, q) => p.door !== undefined || q.door !== undefined ? APART * 1.25 : APART;
   const CLOSE = 0.88;
   // How far out a screen with this many apps and doors goes.
   const edgeFor = count => { let room = 0; const R = RINGS.find((q, k) => (room += q.n) >= count && k > 0) || RINGS[RINGS.length - 1]; return R.r; };
   // Not on the character, and not right behind it as the space first opens.
-  const HIDE = 1.95;
-  const clearOfJoy = (x, z) => Math.hypot(x, z) >= 2.45 && !(z < 0 && Math.abs(x) < HIDE && z > -3.7);
+  const HIDE = 1.5;
+  const clearOfJoy = (x, z) => Math.hypot(x, z) >= 2.15 && !(z < 0 && Math.abs(x) < HIDE && z > -3.6);
   // The open place on the floor nearest to (x, z), given what else stands there; null when there is none.
   function openSpot(x, z, others, edge) {
     let best = null, bd = Infinity;
@@ -178,7 +199,7 @@
       }
       loose.forEach(i => {
         let l = Math.hypot(i.x, i.z);
-        if (l < 2.5) { const k = 2.5 / (l || 1); if (l < 0.01) i.z = 2.5; else { i.x *= k; i.z *= k; } moved = moved || l < 2.44; }
+        if (l < 2.2) { const k = 2.2 / (l || 1); if (l < 0.01) i.z = 2.2; else { i.x *= k; i.z *= k; } moved = moved || l < 2.14; }
         if (!clearOfJoy(i.x, i.z)) { i.x = i.x < 0 ? -HIDE - 0.01 : HIDE + 0.01; moved = true; }
         l = Math.hypot(i.x, i.z);
         if (l > edge) { i.x *= edge / l; i.z *= edge / l; }
@@ -205,7 +226,7 @@
       let edge = edgeFor(count);
       const put = list.map(b => { const p = saved[b.dataset.key]; return Array.isArray(p) && p.length === 2 && isFinite(p[0]) && isFinite(p[1]) ? p : null; });
       const lay = () => {
-        const doors = others.map((n, k) => { const a = Math.PI + (k - (others.length - 1) / 2) * Math.min(0.9, 5.6 / others.length); return { door: n, x: Math.sin(a) * edge, z: Math.cos(a) * edge, m: 0 }; });
+        const doors = others.map((n, k) => { const a = Math.PI + (k - (others.length - 1) / 2) * Math.min(1, 5.6 / others.length); return { door: n, x: Math.sin(a) * edge, z: Math.cos(a) * edge, m: 0 }; });
         const taken = put.filter(Boolean).map(([x, z]) => ({ x, z })).concat(doors);
         const free = ringsFrom(0, list.length + taken.length * 2).filter(q => taken.every(t => Math.hypot(q.x - t.x, q.z - t.z) > APART * 0.8));
         let k = 0;
@@ -214,7 +235,7 @@
       };
       let floor = lay();
       while (!makeRoom(floor.apps.concat(floor.doors), edge) && edge < 9) { edge += 0.6; floor = lay(); }
-      floor.apps.forEach((p, n) => out.push({ screen, a: Math.atan2(p.x, p.z), x: p.x, z: p.z, y: 0.4 + 0.06 * Math.sin(n * 1.9) }));
+      floor.apps.forEach((p, n) => out.push({ screen, a: Math.atan2(p.x, p.z), x: p.x, z: p.z, y: 0.42 + 0.2 * Math.sin(n * 1.9) }));
       const at = []; floor.doors.forEach(d => { at[d.door] = { door: d.door, x: d.x, y: 0, z: d.z }; });
       floors.push({ edge, doors: at });
     });
@@ -240,7 +261,7 @@
   // lens() projects with a focal length of 1 around (0, 0); camera() sizes that so the
   // farthest ring fits between the top bar and the ask bar, whichever way it is turned.
   function lens(zoom, tilt, yaw) {
-    const D = 2.4 / zoom, H = (8.4 + tilt * 1.9) / zoom, look = 0.1;
+    const D = 2.6 / zoom, H = (6.8 + tilt * 1.6) / zoom, look = 0.1;
     const L = Math.hypot(H - look, D), sa = (H - look) / L, ca = D / L;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const fn = p => {
@@ -254,27 +275,28 @@
   }
   function camera(w, h, reach) {
     // The outer ring, all the way round: its widest and its nearest and farthest points.
-    const base = lens(1, 0, 0);
+    const base = lens(1.2, 0, 0);
     let minX = 0, maxX = 0, minY = 0, maxY = 0;
     for (let k = 0; k < 48; k++) {
       const a = (k / 48) * Math.PI * 2, q = base({ x: Math.sin(a) * reach, y: 0.45, z: Math.cos(a) * reach });
       minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
     }
     const top = 128, bottom = Math.max(top + 200, h - 220);
-    // A phone is taller than it is wide: the space stretches a little to use the height, which
-    // gives the far side, where things are small, more room for its names.
-    const f = Math.min((w / 2 - 70) / Math.max(0.01, maxX, -minX), (bottom - top) / Math.max(0.01, maxY - minY));
-    const fy = Math.min(f * 1.35, (bottom - top - 40) / Math.max(0.01, maxY - minY) / 1.12);
+    // A phone is taller than it is wide: the space stretches a little to use the height.
+    const f = Math.min((w / 2 - 52) / Math.max(0.01, maxX, -minX), (bottom - top) / Math.max(0.01, maxY - minY));
+    const fy = Math.min(f * 1.45, (bottom - top - 40) / Math.max(0.01, maxY - minY) / 1.12);
     const cx = w / 2, cy = (top + bottom) / 2 - fy * (maxY + minY) / 2;
-    const P = lens(cam.zoom, Math.max(-1.6, Math.min(1.2, cam.tilt + par.t)), cam.yaw + par.y);
+    const P = lens(eye.zoom, Math.max(-1.6, Math.min(1.2, eye.tilt + par.t)), eye.yaw + par.y);
     // How big a tile is: about 0.8 of a floor unit across, so tiles keep their spacing
     // however much the space had to shrink to fit.
     const unit = f * base({ x: 0, y: 0.45, z: 0 }).s / base({ x: 0, y: 0.45, z: 0 }).depth / base({ x: 0, y: 0.45, z: 0 }).s;
-    const size = Math.max(0.5, Math.min(1.2, unit * 1.05 / 56));
-    const fn = p => { const q = P(p); return { x: cx + f * q.x, y: cy + fy * q.y, s: q.s * size, depth: q.depth }; };
+    const size = Math.max(0.5, Math.min(1.2, unit * 1.12 / 56));
+    // It leans into a turn, like a plane.
+    const lc = Math.cos(eye.lean), ls = Math.sin(eye.lean);
+    const fn = p => { const q = P(p), x = f * q.x, y = fy * q.y; return { x: cx + x * lc - y * ls, y: cy + x * ls + y * lc, s: q.s * size, depth: q.depth }; };
     // The other way: the point at height y0 under a spot on the screen (null above the horizon).
     fn.back = (sx, sy, y0) => {
-      const x = (sx - cx) / f, y = (sy - cy) / fy;
+      const x = ((sx - cx) * lc + (sy - cy) * ls) / f, y = ((sy - cy) * lc - (sx - cx) * ls) / fy;
       const k = P.k, py = y0 - k.H, den = y * k.ca + k.sa;
       if (den <= 0.02) return null;
       const pz = py * (k.ca - y * k.sa) / den, depth = -(py * k.sa + pz * k.ca);
@@ -290,7 +312,8 @@
     const r = v => { const t = Math.sin(n * 127.1 + v * 311.7) * 43758.5453; return t - Math.floor(t); };
     return { x: r(1), y: r(2) * 0.8, s: 0.4 + r(3) * 1.3, a: 0.25 + r(4) * 0.6 };
   });
-  function floor(cv, P, W, hr) {
+  let starYaw = 0;
+  function floor(cv, P, W, hr, standing) {
     W = W || WORLDS.galaxy;
     if (hr === undefined) hr = hourNow();
     const ph = phase(hr), starK = { night: 1.25, dawn: 0.6, dusk: 0.7, day: 0.3 }[ph];
@@ -299,11 +322,15 @@
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    const drift = cam.yaw * 18;
+    // Bigger stars are nearer: they go by faster as the space turns, with a streak when it is quick.
+    const rush = (eye.yaw - starYaw) * 2.2; starYaw = eye.yaw;
+    g.strokeStyle = g.fillStyle = W.star; g.lineCap = 'round';
     for (const s of STARS) {
-      const x = ((s.x * w + drift) % w + w) % w;
-      g.globalAlpha = Math.min(1, s.a * starK); g.fillStyle = W.star;
-      g.beginPath(); g.arc(x, s.y * h, s.s, 0, 7); g.fill();
+      const speed = 26 + s.s * s.s * 62, span = w + 60, x = (((s.x * span + eye.yaw * speed) % span) + span) % span - 30;
+      const y = s.y * h - eye.tilt * s.s * 9 + (s.y * h - h * 0.4) * (eye.zoom - 1.2) * s.s * 0.16, tail = Math.max(-42, Math.min(42, rush * speed));
+      g.globalAlpha = Math.min(1, s.a * starK);
+      g.beginPath();
+      if (Math.abs(tail) > 2) { g.lineWidth = s.s * 1.6; g.moveTo(x, y); g.lineTo(x - tail, y); g.stroke(); } else { g.arc(x, y, s.s, 0, 7); g.fill(); }
     }
     g.globalAlpha = 1;
     // The sun crosses the sky in the day; the moon at night.
@@ -344,13 +371,23 @@
       grad.addColorStop(0, `rgba(${W.ring},.22)`); grad.addColorStop(1, `rgba(${W.ring},0)`);
       g.strokeStyle = grad; g.beginPath(); g.moveTo(q1.x, q1.y); g.lineTo(q2.x, q2.y); g.stroke();
     }
-    ring(7.4, `rgba(${W.ring},.10)`, 1);
-    ring(5.9, `rgba(${W.ring},.14)`, 1);
-    ring(4.3, `rgba(${W.ring2},.24)`, 1.2);
-    ring(2.6, `rgba(${W.ring},.34)`, 1.4);
+    ring(6.9, `rgba(${W.ring},.10)`, 1);
+    ring(5.5, `rgba(${W.ring},.14)`, 1);
+    ring(4.05, `rgba(${W.ring2},.24)`, 1.2);
+    ring(2.45, `rgba(${W.ring},.34)`, 1.4);
     // The pad in the middle: a glowing ring on the floor.
     ring(0.55, `rgba(${W.ring2},.55)`, 2);
     ring(0.42, `rgba(${W.ring},.35)`, 6);
+    // A pool of light on the floor under every app: it shows where each one stands.
+    (standing || []).forEach(p => {
+      const q = P({ x: p.x, y: 0, z: p.z }), R = 0.5;
+      if (q.depth < 0.8) return;
+      const e = P({ x: p.x, y: 0, z: p.z + 0.4 }), rx = 30 * q.s, ry = Math.max(3, Math.min(rx, Math.abs(e.y - q.y) / 0.4 * R));
+      g.save(); g.translate(q.x, q.y); g.scale(1, ry / rx);
+      const pool = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+      pool.addColorStop(0, `rgba(${W.ring},.34)`); pool.addColorStop(0.6, `rgba(${W.ring},.12)`); pool.addColorStop(1, `rgba(${W.ring},0)`);
+      g.fillStyle = pool; g.beginPath(); g.arc(0, 0, rx, 0, 7); g.fill(); g.restore();
+    });
   }
 
 
@@ -361,7 +398,7 @@
   function sunAt(w, h, hr) {
     const day = hr >= 6 && hr < 20, t = day ? (hr - 6) / 14 : ((hr + 4) % 24) / 10;
     const k = Math.max(0, Math.min(1, t)), span = w + 160;
-    const x = (((w * (0.12 + 0.76 * k) + cam.yaw * 30) % span) + span) % span - 80;
+    const x = (((w * (0.12 + 0.76 * k) + eye.yaw * 30) % span) + span) % span - 80;
     return { sun: day, x, y: 150 + (1 - Math.sin(Math.PI * k)) * 110 };
   }
   // The weather in the space: "make it snow" for a while, else the weather app's line.
@@ -949,7 +986,7 @@
       gardenPic(id).then(u => { if (u) img.src = u; });
       page.appendChild(b);
       const a = Math.PI + (k % 2 ? -1 : 1) * (0.42 + Math.floor(k / 2) * Math.min(0.5, 5.4 / Math.max(1, all.length)));
-      return { el: b, a, y: 0.5 + (k % 3) * 0.2 };
+      return { el: b, a, y: 1.2 + (k % 3) * 0.25 };
     });
     const kinds = new Set();
     tiles.forEach(b => {
@@ -1024,7 +1061,8 @@
     const sizeOf = e => {
       if (!e) return { w: 0, h: 0 };
       let q = sizes.get(e);
-      if (!q) { q = { w: e.offsetWidth, h: e.offsetHeight }; if (q.w) sizes.set(e, q); }
+      const t = e.textContent;   // the words can change (Joy falls asleep): measure again
+      if (!q || q.t !== t) { q = { t, w: e.offsetWidth, h: e.offsetHeight }; if (q.w) sizes.set(e, q); }
       return q;
     };
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { sizes = new Map(); if (page.isConnected) later(); });
@@ -1037,7 +1075,7 @@
     function place() {
       const w = page.clientWidth, h = page.clientHeight;
       if (!w || !h) return;
-      const P = camera(w, h, reach);
+      const gliding = glideEye(), P = camera(w, h, reach);
       lastP = P;
       const wk = worldOf(cur), W = WORLDS[wk];
       if (page.dataset.world !== wk) {
@@ -1048,9 +1086,9 @@
       }
       const hr = hourNow(), ph = phase(hr);
       if (page.dataset.sky !== ph) page.dataset.sky = ph;
-      floor(cv, P, W, hr);
+      floor(cv, P, W, hr, where.filter((p, n) => p.screen === cur && !(lift && lift.n === n)));
       const a = P({ x: botAt.x, y: 0.05, z: botAt.z });
-      const botSize = q => Math.max(0.66, Math.min(1.8, q.s * 0.96 * Math.sqrt(cam.zoom)));
+      const botSize = q => Math.max(0.66, Math.min(1.8, q.s * 0.92 * Math.sqrt(eye.zoom)));
       const bs = botSize(a), blabel = bot.querySelector('.pm-ftime') || bot.querySelector('.pm-blabel');
       bot.style.transform = `translate3d(${a.x}px,${a.y}px,0) translate(-50%,-72%) scale(${bs})`;
       steady(bot, bs, blabel, Math.min(1, 22 / (sizeOf(blabel).h || 22)));
@@ -1069,19 +1107,20 @@
         host.style.zIndex = Math.round(1000 - q.depth * 100) + 2;
       }
       // Each app and door is drawn where it stands; the camera is all that moves.
-      const unit = Math.abs(P({ x: 1, y: 0.4, z: 0 }).x - P({ x: 0, y: 0.4, z: 0 }).x);
+      const seen = [];
       const draw = (el, q, name, door) => {
         if (q.depth < 0.8) { el.style.visibility = 'hidden'; return false; }
         el.style.visibility = '';
-        // Near ones are bigger, far ones smaller, names less so than icons. A long name shrinks a
-        // little to fit the room it has.
-        const near = q.s * Math.sqrt(cam.zoom), s = Math.max(door ? 0.55 : 0.6, Math.min(1.7, near));
-        // (With large text, down to the usual size at most.)
-        const room = APART * 0.92 * unit * q.s / P({ x: 0, y: 0.4, z: 0 }).s - 3, wide = sizeOf(name).w || 1, least = Math.min(0.84, 17 / (sizeOf(name).h || 17));
-        const size = Math.max(0.82 * Math.min(1, least / 0.84), Math.max(0.92, Math.min(1.15, q.s / P({ x: 0, y: 0.4, z: 0 }).s)) * Math.max(least, Math.min(1, room / wide)));
+        // Coming toward you they grow, going away they shrink; names less so, to stay readable.
+        const near = q.s * Math.sqrt(eye.zoom), s = Math.max(door ? 0.5 : 0.52, Math.min(1.8, near));
+        // (Large text grows less up close.)
+        const n = sizeOf(name), size = Math.max(Math.min(0.82, 17 / (n.h || 17)), Math.min(Math.max(1, Math.min(1.25, 24 / (n.h || 20))), Math.pow(near, 0.6)));
         steady(el, s, name, size);
         el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,${door ? '-88%' : '-28px'}) scale(${s})`;
         el.style.zIndex = Math.round(1000 - q.depth * 100);
+        const f = sizeOf(door ? el.querySelector('.pm-door-frame') : null), all = sizeOf(el).h, half = n.w * size / 2, i = 28 * s;
+        const top = door ? q.y + (f.h + 2 - 0.88 * all) * s : q.y + 31 * s;
+        seen.push({ el, name, door, depth: q.depth, icon: door ? [q.x - f.w / 2 * s, top - f.h * s, q.x + f.w / 2 * s, top] : [q.x - i, q.y - i, q.x + i, q.y + i], words: [q.x - half + 5, top + 2, q.x + half - 5, top + n.h * size - 2] });
         return s;
       };
       doors.forEach((d, n) => { if (n !== cur && doorAt[n]) draw(d, P(doorAt[n]), d.querySelector('b'), true); });
@@ -1090,32 +1129,44 @@
         const q = P(where[n]), s = draw(b, q, b.querySelector('span'), false);
         if (!s) return;
         if (b.dataset.key) prevPos.set(b.dataset.key, b.style.transform);
-        b.classList.toggle('pm-far', s < 1.05);   // far away: just the name, so it doesn't crowd
-        b.style.opacity = Math.max(0.85, Math.min(1, 1.9 * q.s - 0.5)).toFixed(2);
+        b.classList.toggle('pm-far', s < 1.15);   // far away: just the name, so it doesn't crowd
+        b.style.opacity = Math.max(0.8, Math.min(1, 1.3 * q.s - 0.1)).toFixed(2);
       });
-      // Garden photos hang outside the ring of apps, from the far side round to the front.
+      // A name that something nearer passes in front of fades out until it is clear again.
+      const covers = (a, c) => Math.min(a[2], c[2]) - Math.max(a[0], c[0]) > 3 && Math.min(a[3], c[3]) - Math.max(a[1], c[1]) > 3;
+      seen.push({ depth: a.depth, icon: [a.x - 41 * bs, a.y - 98 * bs, a.x + 41 * bs, a.y + 12 * bs] });
+      { const l = sizeOf(blabel), k = Math.min(1, 22 / (l.h || 22)); seen.push({ depth: 0, icon: [a.x - l.w * k / 2, a.y + 12 * bs, a.x + l.w * k / 2, a.y + 14 * bs + l.h * k + 4] }); }
+      seen.sort((p, q) => p.depth - q.depth).forEach((p, n) => {
+        if (!p.name) return;
+        const hush = seen.slice(0, n).some(q => covers(q.icon, p.words) || (q.words && !q.hush && covers(q.words, p.words)));
+        p.hush = hush;
+        p.el.classList.toggle('pm-hush', hush);
+      });
+      // Garden photos float just outside the ring of apps, high enough to stay above the ask bar in front.
       if (cur === 0) photos.forEach(p => {
-        const r = reach + 1.2, q = P({ x: Math.sin(p.a) * r, y: p.y, z: Math.cos(p.a) * r });
+        const r = reach + 0.4, q = P({ x: Math.sin(p.a) * r, y: p.y, z: Math.cos(p.a) * r });
         if (q.depth < 0.8) { p.el.style.visibility = 'hidden'; return; }
         p.el.style.visibility = '';
-        const sc = Math.max(0.35, Math.min(1.3, q.s * Math.sqrt(cam.zoom)));
+        const sc = Math.max(0.35, Math.min(1.3, q.s * Math.sqrt(eye.zoom)));
         p.el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${sc})`;
         p.el.style.zIndex = Math.max(1, Math.round(1000 - q.depth * 100));
       });
+      if (gliding) later();
     }
     let frame = 0, lastP = null, lift = null;
     const later = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
 
     // Drag to look, pinch to zoom; a drag never opens what it started on.
     const fingers = new Map();
-    let moved = false, pinch = null, spin = 0, last = 0, coast = 0;
+    let moved = false, pinch = null, last = 0, coast = 0;
     let holdT = 0, rub = null, held = null;
+    const flick = { yaw: 0, tilt: 0 };
     const unhold = () => { clearTimeout(holdT); holdT = 0; held = null; };
     page.addEventListener('pointerdown', e => {
       // The first finger down: no other is (a lift lost in a redraw must not leave a ghost finger).
       if (e.isPrimary) fingers.clear();
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (fingers.size === 1) { moved = false; spin = 0; cancelAnimationFrame(coast); clearTimeout(faceLater); }
+      if (fingers.size === 1) { moved = false; vel.yaw = vel.tilt = 0; cancelAnimationFrame(coast); clearTimeout(faceLater); }
       if (fingers.size === 2) { unhold(); const [p, q] = [...fingers.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y), zoom: cam.zoom }; }
       // Press and hold the character: the studio (avatar, world, name).
       if (visiting && e.target.closest && e.target.closest('.pm-host, .pm-visit-app')) return;
@@ -1137,7 +1188,7 @@
     function pickUp(n, id, x, y) {
       const b = tiles[n], r = page.getBoundingClientRect();
       lift = { n, id, x, y, x0: x, y0: y, far: false, door: null, ox: r.left, oy: r.top, edge: 0 };
-      moved = true; cancelAnimationFrame(coast);
+      moved = true; vel.yaw = vel.tilt = 0; cancelAnimationFrame(coast);
       b.classList.add('pm-lifted'); page.classList.add('pm-lifting');
       try { page.setPointerCapture(id); } catch (_) {}
       try { navigator.vibrate && navigator.vibrate(18); } catch (_) {}
@@ -1211,7 +1262,7 @@
       const g = lastP && lastP.back(L.x - L.ox, L.y - L.oy, 0.4);
       if (g) {
         // It stays there, or right beside it if something is in the way. Nothing else moves.
-        const r = Math.max(2.5, Math.min(reach, Math.hypot(g.x, g.z))), a = Math.atan2(g.x, g.z);
+        const r = Math.max(2.2, Math.min(reach, Math.hypot(g.x, g.z))), a = Math.atan2(g.x, g.z);
         const at = openSpot(Math.sin(a) * r, Math.cos(a) * r, standing(L.n), reach);
         if (at) where[L.n] = Object.assign({}, where[L.n], { x: at.x, z: at.z, a: Math.atan2(at.x, at.z) });
         layout();
@@ -1257,8 +1308,11 @@
       if (!moved && Math.hypot(dx, dy) < 10) return;
       if (!moved) { moved = true; if (!hinted) { hinted = true; hint.hidden = true; } }
       f.x = e.clientX; f.y = e.clientY;
-      const now = performance.now();
-      spin = Math.max(-0.06, Math.min(0.06, (dx * 0.0065) / Math.max(8, now - last) * 16)); last = now;
+      const now = e.timeStamp;   // when the finger moved, even if a busy phone gets to it late
+      // How fast the finger goes (radians a millisecond), smoothed: letting go carries it on.
+      const dt = Math.max(8, now - last), mix = now - last > 80 ? 1 : 0.4; last = now;
+      flick.yaw += (Math.max(-0.006, Math.min(0.006, -dx * 0.0065 / dt)) - flick.yaw) * mix;
+      flick.tilt += (Math.max(-0.002, Math.min(0.002, dy * 0.003 / dt)) - flick.tilt) * mix;
       cam.yaw -= dx * 0.0065;
       cam.tilt = Math.max(-1.6, Math.min(1.2, cam.tilt + dy * 0.006));
       later();
@@ -1280,8 +1334,7 @@
       if (fingers.size < 2) pinch = null;
       if (fingers.size || !moved) return;
       // Let go while moving: the space keeps turning a little.
-      const glide = () => { spin *= 0.92; cam.yaw -= spin; place(); if (Math.abs(spin) > 0.0005) coast = requestAnimationFrame(glide); };
-      if (Math.abs(spin) > 0.002) coast = requestAnimationFrame(glide);
+      if (e.timeStamp - last < 80 && e.type === 'pointerup') { vel.yaw = flick.yaw; vel.tilt = flick.tilt; later(); }
     };
     ['pointerup', 'pointercancel'].forEach(n => page.addEventListener(n, up));
     page.addEventListener('click', e => { if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); } }, true);
@@ -1314,7 +1367,7 @@
     let going = false, goAnim = 0, faceLater = 0;
     page._go = n => {
       if (n === cur || n < 0 || n >= doors.length || going) return;
-      going = true; goTarget = n; cancelAnimationFrame(coast); cancelAnimationFrame(goAnim);
+      going = true; goTarget = n; cancelAnimationFrame(coast); cancelAnimationFrame(goAnim); vel.yaw = vel.tilt = 0;
       const z0 = cam.zoom, t0 = performance.now();
       page.classList.add('pm-going');
       const out = now => {
@@ -1322,7 +1375,7 @@
         const t = Math.min(1, (now - t0) / 220);
         cam.zoom = z0 * (1 + t * 1.2); place();
         if (t < 1) { goAnim = requestAnimationFrame(out); return; }
-        cur = n; goTarget = null; layout(); cam.yaw = 0; cam.tilt = 0;
+        cur = n; goTarget = null; layout(); cam.yaw = eye.yaw = starYaw = 0; cam.tilt = eye.tilt = 0; cam.zoom = eye.zoom = 0.6;
         const t1 = performance.now();
         const back = now2 => {
           const u = Math.min(1, (now2 - t1) / 320), e = 1 - Math.pow(1 - u, 3);
@@ -1347,12 +1400,13 @@
       if (going) { faceLater = setTimeout(() => page._face(key), 120); return tiles.some(b => b.dataset.key === key); }
       const n = tiles.findIndex(b => b.dataset.key === key);
       if (n < 0) return false;
-      cancelAnimationFrame(coast);
+      cancelAnimationFrame(coast); vel.yaw = vel.tilt = 0;
       if (where[n].screen !== cur) { cur = where[n].screen; layout(); }
-      const from = cam.yaw, full = Math.PI * 2;
+      // Zoomed far in, it would be off the screen: come back out far enough to see it.
+      const from = cam.yaw, full = Math.PI * 2, z0 = cam.zoom, z1 = Math.min(z0, 1.25);
       let to = where[n].a; to = from + ((((to - from) % full) + full * 1.5) % full - full / 2);
       const t0 = performance.now();
-      const step = now => { const t = Math.min(1, (now - t0) / 320), e = 1 - Math.pow(1 - t, 3); cam.yaw = from + (to - from) * e; cam.tilt = cam.tilt * (1 - e); place(); if (t < 1) coast = requestAnimationFrame(step); };
+      const step = now => { const t = Math.min(1, (now - t0) / 320), e = 1 - Math.pow(1 - t, 3); cam.yaw = from + (to - from) * e; cam.tilt = cam.tilt * (1 - e); cam.zoom = z0 + (z1 - z0) * e; place(); if (t < 1) coast = requestAnimationFrame(step); };
       coast = requestAnimationFrame(step);
       return true;
     };
@@ -1405,12 +1459,12 @@
       const sleepy = night && Date.now() - lastTouch > 20000 && !walking;
       if (sleepy !== bot.classList.contains('pm-doze')) {
         bot.classList.toggle('pm-doze', sleepy);
-        const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = sleepy ? 'Sleeping · tap to talk' : 'Tap to talk';
+        const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = sleepy ? 'Zzz · tap to talk' : 'Tap to talk'; later();
       }
       setTimeout(doze, sleepy ? 3000 : 10000);
     };
     setTimeout(doze, 1000);
-    page.addEventListener('pointerdown', () => { if (bot.classList.contains('pm-doze')) { bot.classList.remove('pm-doze'); const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = 'Tap to talk'; say('Oh! I\'m awake.', 1400); } }, true);
+    page.addEventListener('pointerdown', () => { if (bot.classList.contains('pm-doze')) { bot.classList.remove('pm-doze'); const l = bot.querySelector('.pm-blabel'); if (l) l.textContent = 'Tap to talk'; later(); say('Oh! I\'m awake.', 1400); } }, true);
 
     // What the app asked to show once: go to a screen, face an app, a new spot, a wave, a walk.
     const cue = opts.cue;
@@ -1606,7 +1660,7 @@
     thinking: on => { if (!botEl) return; botEl.classList.toggle('pm-thinking', !!on); clearTimeout(botEl._think); if (on) botEl._think = setTimeout(() => botEl.classList.remove('pm-thinking'), 20000); },
     me: () => ({ avatar: avatarId, outfit }),
     // For tests and demos: { hour, weather } ("snow", "rain"...; null puts back the real ones).
-    debug: o => { if ('hour' in o) sky.hour = o.hour; if ('weather' in o) { sky.force = o.weather; sky.forceUntil = o.weather ? Date.now() + 3600000 : 0; } const p = live(); if (p && p._place) p._place(); return { sky: phase(hourNow()), weather: weatherKind() }; },
+    debug: o => { if ('hour' in o) sky.hour = o.hour; if ('weather' in o) { sky.force = o.weather; sky.forceUntil = o.weather ? Date.now() + 3600000 : 0; } const p = live(); if (p && p._place) p._place(); return { sky: phase(hourNow()), weather: weatherKind(), yaw: eye.yaw }; },
     shake: () => shook(),
     plane: key => plane(key),
     plant: () => plant(),

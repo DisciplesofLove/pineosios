@@ -43,7 +43,8 @@
 .pm-spacepage .p-app.pm-st:active>i{filter:brightness(1.35)}
 /* Names keep one easy-to-read size near or far: space.js sets --ls (undoes the app's own scale) and
    --ld (how much taller the name got, so the line under it moves down). */
-.pm-spacepage .p-app.pm-st>span{flex:none;max-width:132px;box-sizing:border-box;padding:1px 6px 2px;border-radius:9px;background:rgba(10,9,24,.55);font:700 14px/1.2 var(--j-display);color:#fff;text-shadow:0 1px 2px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform:scale(var(--ls,1));transform-origin:50% 0}
+.pm-spacepage .p-app.pm-st>span{flex:none;max-width:132px;box-sizing:border-box;padding:1px 6px 2px;border-radius:9px;background:rgba(10,9,24,.55);font:700 14px/1.2 var(--j-display);color:#fff;text-shadow:0 1px 2px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform:scale(var(--ls,1));transform-origin:50% 0;transition:opacity .22s}
+.pm-spacepage .p-app.pm-st.pm-hush>span,.pm-spacepage .pm-hush .pm-sub,.pm-door.pm-hush b,.pm-door.pm-hush small{opacity:0}
 .pm-spacepage .pm-sub{flex:none;max-width:132px;margin-top:-3px;font:600 11.5px/1.25 var(--j-font);color:#e6e2ff;text-shadow:0 1px 2px #000,0 0 6px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform:translateY(var(--ld,0)) scale(var(--ls,1));transform-origin:50% 0}
 .pm-k-joy{--pm-glow:rgba(139,124,255,.75)}.pm-k-app{--pm-glow:rgba(255,194,75,.45)}.pm-k-phone{--pm-glow:rgba(46,227,199,.55)}.pm-k-web{--pm-glow:rgba(255,95,163,.55)}.pm-k-group{--pm-glow:rgba(233,230,255,.45)}
 .pm-spacepage .pm-k-joy>i{background:radial-gradient(circle at 35% 28%,rgba(255,255,255,.35),transparent 60%),linear-gradient(140deg,#8b7cff,#5b3fd9)}
@@ -56,7 +57,7 @@
 .pm-spacepage .pm-group>i{border-radius:50%;background:radial-gradient(circle at 35% 28%,rgba(255,255,255,.25),rgba(139,124,255,.18) 60%),rgba(26,22,60,.6)}
 .pm-picking .pm-spacepage .p-app.pm-st{animation:none}
 .pm-picking .pm-spacepage .p-app.pm-st>i{animation:pm-wig .28s ease-in-out infinite}
-@keyframes pm-float{0%,100%{translate:0 0}50%{translate:0 -4px}}
+@keyframes pm-float{0%,100%{translate:0 0}50%{translate:0 -6px}}
 
 /* ATOM. */
 .pm-sbot{position:absolute;left:0;top:0;width:80px;overflow:visible;padding:0;border:0;background:none;display:flex;flex-direction:column;align-items:center;transform-origin:50% 100%;will-change:transform}
@@ -84,6 +85,8 @@
 .pm-spaceerr{position:relative;z-index:5;margin:6px 16px;padding:6px 10px;border-radius:10px;background:rgba(214,69,69,.3);border:1px solid rgba(214,69,69,.6);color:#fff;font:500 11px var(--j-font);word-break:break-word}
 .pm-spacepage .pm-far .pm-sub{display:none}
 
+/* (No box lights up behind an app: the space shows through.) */
+.pm-spacepage .p-app.pm-st:hover,.pm-spacepage .p-app.pm-st:active{background:none;border-color:transparent;box-shadow:none}
 /* Placed by the camera, frame by frame: the shell's button transition would make them lag and fly in. */
 .pm-door,.pm-sbot,.pm-photo{transition:none}
 /* Portals: a door to each other home screen. */

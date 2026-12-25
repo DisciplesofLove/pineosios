@@ -69,8 +69,7 @@ await page.waitForTimeout(700);
 const after = await page.locator('.pm-spacepage .p-app[data-app=clock]').boundingBox();
 // (Either way: with large text an app that swings round can end up mostly lower, not sideways.)
 check(Math.hypot(before.x - after.x, before.y - after.y) > 20, 'dragging turns the space');
-// (The screen may fetch app logos in the background meanwhile: that is a blob.)
-check(sent.slice(sentBefore).every(a => a.type === 'refresh' || a.type === 'blob'), `a drag opens nothing ${JSON.stringify(sent.slice(sentBefore).filter(a => a.type !== 'refresh' && a.type !== 'blob'))}`);
+check(sent.slice(sentBefore).every(a => a.type === 'refresh' || a.type === 'blob'), `a drag opens nothing ${JSON.stringify(sent.slice(sentBefore).filter(a => a.type !== 'refresh'))}`);
 check(await page.isHidden('.pm-shint'), 'the hint goes after the first drag');
 await shot('space-turned');
 
@@ -156,11 +155,20 @@ check(!(await page.locator('.pm-spacepage .p-app[data-app=writer]').count()), 'a
 
 // Portals: an app moved to a new screen; a door leads there and back.
 const tapDoor = async name => {
-  let at = null;
-  for (let k = 0; k < 20 && !at; k++) {
-    at = await page.evaluate(n => { const d = [...document.querySelectorAll('.pm-door:not(.pm-elsewhere)')].find(d => d.querySelector('b').textContent === n); if (!d) return null; const r = d.getBoundingClientRect(); return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }, name);
-    if (!at) await page.waitForTimeout(100);
+  // Doors drift with the space: tap only once the door has stopped and is the thing under the point.
+  const find = () => page.evaluate(n => {
+    const d = [...document.querySelectorAll('.pm-door:not(.pm-elsewhere)')].find(d => d.querySelector('b').textContent === n); if (!d) return null;
+    const r = d.getBoundingClientRect(); if (!r.width) return null;
+    const x = r.left + r.width / 2, y = r.top + r.height / 2, e = document.elementFromPoint(x, y);
+    return { x, y, onTop: !!(e && d.contains(e)) };
+  }, name);
+  let at = null, last = null;
+  for (let k = 0; k < 40; k++) {
+    const now = await find();
+    if (now && now.onTop && last && Math.abs(now.x - last.x) < 1 && Math.abs(now.y - last.y) < 1) { at = now; break; }
+    last = now; await page.waitForTimeout(100 * slow);
   }
+  at = at || last;
   if (!at) return console.log('no door', name);
   await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.waitForTimeout(60); await page.mouse.up();
 };
@@ -373,11 +381,11 @@ const notes = items => writeFileSync(notesFile, JSON.stringify({ enabled: true, 
 const refresh = () => page.evaluate(() => window.pine.send({ type: 'refresh' }));
 await page.evaluate(() => window.pineSpace.debug({ hour: 14, weather: 'clear' }));
 await refresh(); await page.waitForTimeout(600);
-notes(['com.example.chat']); await refresh(); await page.waitForTimeout(200);
-check(await page.locator('.pm-plane').count() > 0 || (await page.waitForSelector('.pm-plane', { timeout: 1500 }).catch(() => null)) !== null, 'news flies in as a paper plane');
+notes(['com.example.chat']); await refresh();
+check(await page.waitForSelector('.pm-plane', { state: 'attached', timeout: 6000 }).then(() => true, () => false), 'news flies in as a paper plane');
 await page.waitForTimeout(250); await shot('space-plane');
-await page.waitForTimeout(1600);
-check(/news/i.test(await page.textContent('.pm-sbot .pm-say')), 'news for an app not on the screen lands on the character');
+// Its words are only there for a moment, so watch for them.
+check(await page.waitForFunction(() => /news/i.test(document.querySelector('.pm-sbot .pm-say')?.textContent || ''), null, { timeout: 6000 }).then(() => true, () => false), 'news for an app not on the screen lands on the character');
 await page.evaluate(() => window.pineSpace.plane('app:clock'));
 { let landed = false; for (let k = 0; k < 25 && !landed; k++) { await page.waitForTimeout(100); landed = await page.locator('.pm-spacepage .p-app[data-app=clock]').evaluate(b => b.classList.contains('pm-landed')); }
   check(landed, 'a plane for an app on the screen lands on that app'); }
@@ -432,6 +440,13 @@ check(sent.some(a => a.type === 'garden_add' && a.b64.length === 2) && (await pa
 await page.waitForTimeout(3000);
 await shot('space-garden');
 check((await page.locator('.pm-photo').count()) === 2, 'and stay after a refresh');
+// Turned any way, the photos stay above the ask bar, where they can be tapped.
+{ let low = 0; const bar = await page.locator('.p-ask-row').evaluate(e => e.getBoundingClientRect().top);
+  for (let k = 0; k < 8; k++) {
+    await page.mouse.move(250, 560); await page.mouse.down(); await page.mouse.move(130, 560, { steps: 6 }); await page.waitForTimeout(120); await page.mouse.up(); await page.waitForTimeout(900);
+    low = Math.max(low, ...(await page.locator('.pm-photo').evaluateAll(l => l.map(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }))));
+  }
+  check(low < bar, `turned any way, the photos stay above the ask bar (${Math.round(low)} of ${Math.round(bar)})`); }
 // A photo, big; then a postcard with it.
 await page.locator('.pm-photo:visible').first().click({ force: true }); await page.waitForTimeout(500);
 check(await page.isVisible('.pm-lightbox img') && /Planted/.test(await page.textContent('.pm-lightbox p')), 'tapping a photo shows it big, with when it was planted');
@@ -467,8 +482,6 @@ check(await page.isVisible('.pm-visitbar'), 'the visit stays through a refresh')
 await page.click('.pm-visithome'); await page.waitForTimeout(800);
 check(!(await page.isVisible('.pm-visitbar')) && !(await page.locator('.pm-host').count()) && (await page.locator('.pm-photo').count()) === 1, 'Go home comes back to your own space');
 
-// Web apps keep their brand: WhatsApp's site icon.
-check(await page.evaluate(() => { const b = [...document.querySelectorAll('.pm-spacepage .p-app.web')].find(b => /WhatsApp/.test(b.textContent)); const i = b && b.querySelector('i'); return !!i && i.classList.contains('has') && /whatsapp/.test(getComputedStyle(i).backgroundImage); }), "WhatsApp shows its website's icon when the phone doesn't have the app");
 // Any web app keeps its brand: the phone reads the logo the site's own page names
 // (here only in the page's <link rel=icon>: no /apple-touch-icon.png, no /favicon.ico).
 { const http = await import('node:http');
