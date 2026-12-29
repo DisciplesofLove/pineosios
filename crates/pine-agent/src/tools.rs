@@ -19,7 +19,9 @@ fn obj(props: Value, required: &[&str]) -> Value {
 pub fn catalog() -> Vec<ToolSpec> {
     let s = json!({ "type": "string" });
     vec![
-        ToolSpec { name: "phone.dial", description: "Place a voice call", parameters: obj(json!({ "number": s }), &["number"]), sensitive: true },
+        ToolSpec { name: "phone.dial", description: "Place a voice call for the owner, who does the talking. `number`: a contact's name or a phone number. For a business you found, also give its `name`. `about`: what the owner wants to ask or say on the call, in a few words; it is shown on the call screen as a reminder.", parameters: obj(json!({ "number": s, "name": s, "about": s }), &["number"]), sensitive: true },
+        ToolSpec { name: "maps.go", description: "Start directions in the phone's maps app. `to`: 'home', a place the owner saved, a person's home when you know its address (give the address), or any address or business name.", parameters: obj(json!({ "to": s }), &["to"]), sensitive: false },
+        ToolSpec { name: "sms.send_photo", description: "Text the newest picture in the phone's photos (the one the owner just took) to someone, with optional words. Use it for 'send the picture I just took to Eli'.", parameters: obj(json!({ "to": s, "body": s }), &["to"]), sensitive: true },
         ToolSpec { name: "phone.hangup", description: "End the current call", parameters: obj(json!({}), &[]), sensitive: false },
         ToolSpec { name: "sms.send", description: "Send a text message", parameters: obj(json!({ "to": s, "body": s }), &["to", "body"]), sensitive: true },
         ToolSpec { name: "sms.inbox", description: "List received text messages", parameters: obj(json!({}), &[]), sensitive: false },
@@ -83,11 +85,24 @@ pub fn catalog() -> Vec<ToolSpec> {
     .collect()
 }
 
+/// Tools that only read or look: not a step worth showing or listing.
+pub fn looks_only(tool: &str) -> bool {
+    let m = tool.rsplit('.').next().unwrap_or("");
+    matches!(m, "list" | "search" | "find" | "read" | "now" | "today" | "upcoming" | "catalog" | "inbox" | "scan"
+        | "battery" | "eval" | "calls" | "get" | "plan" | "plans" | "sim" | "network" | "transcript" | "look" | "state"
+        | "recall" | "show" | "status" | "setup" | "scroll" | "back")
+}
+
 /// Human wording for a tool call, used in confirmation prompts.
 pub fn describe(c: &ToolCall) -> String {
     let a = |k: &str| c.args.get(k).and_then(Value::as_str).unwrap_or("?").to_string();
     match c.name.as_str() {
-        "phone.dial" => format!("call {}", a("number")),
+        "phone.dial" => match c.args.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty() && *n != a("number")) {
+            Some(name) => format!("call {name} ({})", a("number")),
+            None => format!("call {}", a("number")),
+        },
+        "maps.go" => format!("start directions to {}", a("to")),
+        "sms.send_photo" => format!("text {} the picture you just took", a("to")),
         "sms.send" => format!("text {} \"{}\"", a("to"), a("body")),
         "phone.answer" => "answer the call that is ringing".to_string(),
         "wifi.connect" => format!("join Wi-Fi {}", a("ssid")),

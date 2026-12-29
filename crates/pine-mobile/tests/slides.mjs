@@ -82,7 +82,9 @@ await shot('slides-edited');
 // Move, add, delete, undo.
 await page.locator('.sl-wrap').nth(2).locator('[aria-label="Move slide up"]').click(); await settle();
 check(JSON.stringify(await titles()) === JSON.stringify(['Trip to Lisbon', 'Budget', 'Plan']), 'move a slide up');
-await page.locator('.sl-wrap').nth(0).locator('[aria-label="New slide after this one"]').click(); await settle();
+await page.locator('.sl-wrap').nth(0).locator('[aria-label="New slide after this one"]').click();
+// A busy machine can take longer than one settle to answer: wait for the box itself.
+await page.waitForSelector('#slides-text', { timeout: 10000 }).catch(() => {}); await settle();
 check((await page.locator('.sl-slide').count()) === 4 && await page.isVisible('#slides-text'), 'a new slide opens with its title ready to type');
 check(await page.evaluate(() => document.activeElement && document.activeElement.id === 'slides-text'), 'the keyboard comes up for it');
 await page.fill('#slides-text', 'Why Lisbon'); await page.click('.w-edit button:text-is("Done")'); await settle();

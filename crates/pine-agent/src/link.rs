@@ -43,7 +43,9 @@ pub fn refused(service: &str, method: &str) -> bool {
     matches!(service, "agent" | "system" | "recordings")
         // Autopilot answers people for the owner: only the phone turns it on (the PC may turn it off).
         || (service == "autopilot" && !matches!(method, "off" | "status"))
-        || matches!((service, method), ("carrier", "activate") | ("wifi", "connect") | ("phone", "settings") | ("phone", "ring") | ("phone", "watch"))
+        || matches!((service, method), ("carrier", "activate") | ("wifi", "connect") | ("phone", "settings") | ("phone", "ring") | ("phone", "watch") | ("phone", "show") | ("phone", "setup") | ("phone", "later")
+            // Pictures in texts stay on the phone: the PC has the words, and never opens, saves or attaches files here.
+            | ("messages", "picture") | ("messages", "media") | ("messages", "attach") | ("messages", "attached") | ("messages", "detach"))
 }
 
 /// What the data thread reads: (kind, service, method, params).
@@ -116,6 +118,16 @@ impl Link {
             .send_json(json!({ "action": action, "args": args })).map_err(crate::remote::explain)?
             .into_json().map_err(|e| e.to_string())?;
         match v.get("error").and_then(Value::as_str) { Some(e) => Err(e.to_string()), None => Ok(v["result"].clone()) }
+    }
+
+    /// Autopilot: Joy taking this phone's calls on JoyCreate's phone line (`do`: ready, expect, calls).
+    /// A call may be ringing meanwhile, so it gives up soon.
+    pub fn autopilot(&self, body: Value) -> Result<Value, String> {
+        let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(3)).timeout(Duration::from_secs(4)).build();
+        match self.req(agent.post(&format!("{}/phone/autopilot", self.base()))).send_json(body) {
+            Err(ureq::Error::Status(404, _)) => Err("JoyCreate on your PC needs an update before Joy can talk to callers.".into()),
+            r => r.map_err(crate::remote::explain)?.into_json().map_err(|e| e.to_string()),
+        }
     }
 
     /// Starts both threads. They run for the life of the process.

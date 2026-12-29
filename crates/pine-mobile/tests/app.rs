@@ -74,7 +74,7 @@ fn app_flow_on_a_host_phone() {
     // Messages opens even when the phone OS won't hand over texts: Joy chats need no SMS.
     act(r#"{"type":"back"}"#);
     let html = act(r#"{"type":"open","app":"messages"}"#);
-    assert!(html.contains("running late") && html.contains("My address"), "the text Joy sent is a thread");
+    assert!(html.contains("running late") && html.contains("My Joy code"), "the text Joy sent is a thread");
 
     // Settings shows the phone's Wi-Fi.
     let html = act(r#"{"type":"open","app":"settings"}"#);
@@ -86,7 +86,8 @@ fn app_flow_on_a_host_phone() {
     act(r#"{"type":"ask","text":"remind me to water the plants"}"#);
     let html = act(r#"{"type":"back"}"#);
     assert!(html.contains("water the plants"));
-    let html = act(r#"{"type":"dismiss","index":0}"#);
+    let id = html.split("data-id=\"").nth(1).and_then(|h| h.split('"').next()).expect("its card");
+    let html = act(&format!(r#"{{"type":"dismiss","id":{id}}}"#));
     assert!(!html.contains("water the plants"));
 
     // Unknown actions don't crash the shell.

@@ -1,12 +1,17 @@
 //! Autopilot end to end on a fake Android phone: off by default, turned on by
 //! the owner, a text answered through its notification and marked as Joy's, a
 //! message asking for money left for the owner, a call declined and texted
-//! back, and the PC not allowed to switch it on.
+//! back, a call Joy takes on the PC's phone line, and the PC not allowed to
+//! switch it on.
 use pine_hal::host::Platform;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// What JoyCreate's phone line says: whether it can take calls, and the calls it has.
+static LINE: Mutex<(bool, Vec<Value>)> = Mutex::new((false, Vec::new()));
+static EXPECTED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 /// Answers by what the message says, like the owner's AI following its rules.
 fn fake_gateway() -> String {
@@ -30,6 +35,12 @@ fn fake_gateway() -> String {
                 else if first.starts_with("POST /v1/chat") {
                     let a = if body.contains("lend me") { r#"{"do":"ask","why":"about money"}"# } else { r#"{"do":"reply","text":"Terry is driving. I'll pass on your question about dinner."}"# };
                     json!({ "choices": [{ "message": { "content": a } }] })
+                } else if first.starts_with("POST /v1/phone/autopilot") {
+                    let b: Value = serde_json::from_str(&body).unwrap();
+                    let line = LINE.lock().unwrap();
+                    if b["do"] == "calls" { json!({ "calls": line.1 }) }
+                    else if !line.0 { json!({ "ready": false, "why": "Telnyx isn't connected." }) }
+                    else { if b["do"] == "expect" { EXPECTED.lock().unwrap().push(b) } json!({ "ready": true, "number": "+15055550100" }) }
                 } else { json!({}) }.to_string();
             let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
         }
@@ -43,11 +54,12 @@ struct FakePhone { log: Mutex<Vec<(String, Value)>>, shade: Mutex<Vec<Value>>, r
 impl Platform for FakePhone {
     fn name(&self) -> &str { "android" }
     fn call(&self, method: &str, args: Value) -> pine_mobile::Result<Value> {
-        if ["notifications.reply", "sms.send", "phone.hangup", "autopilot.state"].contains(&method) { self.log.lock().unwrap().push((method.into(), args)) }
+        if ["notifications.reply", "sms.send", "phone.hangup", "phone.dial", "autopilot.state"].contains(&method) { self.log.lock().unwrap().push((method.into(), args)) }
         Ok(match method {
             "notifications.list" => json!({ "enabled": true, "items": *self.shade.lock().unwrap() }),
             "phone.state" => json!({ "state": if *self.ringing.lock().unwrap() { "ringing" } else { "idle" } }),
             "phone.hangup" => { *self.ringing.lock().unwrap() = false; Value::Null }
+            "network.info" => json!({ "operator": "T-Mobile", "registered": true, "roaming": false }),
             "power.battery" => json!({ "percent": 64, "charging": false }),
             _ => Value::Null,
         })
@@ -113,14 +125,78 @@ fn joy_answers_while_autopilot_is_on_and_only_then() {
     let did = call("activity", "list", Value::Null).to_string();
     assert!(did.contains("Autopilot answered Mom") && did.contains("Autopilot texted Mom back"), "{did}");
 
+    // Joy talks to callers once the PC's line can, and forwarding is dialed when the owner taps it.
+    assert!(act(json!({ "type": "autopilot_voice", "on": true })).contains("take calls yet: Telnyx"));
+    assert_eq!(call("autopilot", "status", json!({}))["voice"], false);
+    LINE.lock().unwrap().0 = true;
+    act(json!({ "type": "autopilot_voice", "on": true, "note": "driving" }));
+    let st = call("autopilot", "status", json!({}));
+    assert!(st["voice"] == true && st["line"] == "(505) 555-0100", "{st}");
+    act(json!({ "type": "autopilot_forward", "on": true }));
+    assert_eq!(sent("phone.dial")[0]["number"], "**67*15055550100#");
+
+    // Sam calls: the PC is told, the call is declined without a text, and what they said comes back.
+    let texts = sent("sms.send").len();
+    *phone.ringing.lock().unwrap() = true;
+    assert_eq!(call("autopilot", "ring", json!({ "number": "+16025550177" }))["did"], "passed");
+    assert_eq!(sent("phone.hangup").len(), 2);
+    { let e = EXPECTED.lock().unwrap(); assert!(e.len() == 1 && e[0]["from"] == "+16025550177" && e[0]["caller"] == "Sam" && e[0]["owner"] == "Terry" && e[0]["note"] == "driving", "{e:?}"); }
+    LINE.lock().unwrap().1 = vec![json!({ "id": 1, "from": "+16025550177", "state": "done", "summary": "Sam wants to borrow the ladder." })];
+    wait("the summary comes back", &|| call("autopilot", "status", json!({}))["events"][0]["did"] == "talked");
+    let st = call("autopilot", "status", json!({}));
+    assert!(st["events"][0]["said"] == "Sam wants to borrow the ladder." && st["voice_works"] == true, "{st}");
+    assert_eq!(sent("sms.send").len(), texts, "Joy talked with Sam, so there's no text");
+
+    // The line is busy or the PC is off: the next caller gets a text, as before.
+    LINE.lock().unwrap().0 = false;
+    call("contacts", "add", json!({ "name": "Ana", "phone": "+1 602 555 0188" }));
+    *phone.ringing.lock().unwrap() = true;
+    assert_eq!(call("autopilot", "ring", json!({ "number": "+16025550188" }))["did"], "declined");
+    assert_eq!(sent("sms.send").len(), texts + 1);
+
+    // The PC could take it, but the call never gets there: a text goes out after a while.
+    LINE.lock().unwrap().0 = true;
+    call("contacts", "add", json!({ "name": "Bo", "phone": "+1 602 555 0166" }));
+    *phone.ringing.lock().unwrap() = true;
+    assert_eq!(call("autopilot", "ring", json!({ "number": "+16025550166" }))["did"], "passed");
+    let t = Instant::now();
+    while sent("sms.send").len() < texts + 2 { assert!(t.elapsed() < Duration::from_secs(45), "Bo never heard back"); std::thread::sleep(Duration::from_millis(500)) }
+    assert_eq!(sent("sms.send").last().unwrap()["to"], "+16025550166");
+    assert_eq!(call("autopilot", "status", json!({}))["voice_works"], false);
+
     // The PC may stop it, never start it or answer for it.
-    for m in ["on", "set", "finish", "mailed", "ring", "due"] { assert!(pine_agent::link::refused("autopilot", m), "{m}") }
+    for m in ["on", "set", "finish", "mailed", "ring", "due", "voice", "forward", "passed", "offer", "take_call"] { assert!(pine_agent::link::refused("autopilot", m), "{m}") }
     assert!(!pine_agent::link::refused("autopilot", "off"));
 
     act(json!({ "type": "autopilot_off" }));
     assert_eq!(sent("autopilot.state").last().unwrap()["on"], false);
     phone.shade.lock().unwrap().push(note("m4", "Mom", "Hello?"));
     assert_eq!(call("autopilot", "due", json!({})), json!([]));
+
+    // Autopilot is off, and Joy's call screen still has a button to hand her this one call.
+    // Her phone line can take it: declined, and she talks. The note from before isn't passed on.
+    assert_eq!(call("autopilot", "offer", json!({ "number": "+16025550100" }))["label"], "Let Joy answer");
+    assert_eq!(call("autopilot", "offer", json!({ "number": "" }))["label"], Value::Null, "a hidden number can't be reached");
+    let (texts, hung) = (sent("sms.send").len(), sent("phone.hangup").len());
+    *phone.ringing.lock().unwrap() = true;
+    let r = call("autopilot", "take_call", json!({ "number": "+16025550100" }));
+    assert!(r["did"] == "passed" && r["say"] == "Joy is talking to Mom. You'll hear how it went.", "{r}");
+    assert_eq!((sent("phone.hangup").len(), sent("sms.send").len()), (hung + 1, texts));
+    assert_eq!(EXPECTED.lock().unwrap().last().unwrap()["note"], "");
+    // Her line can't: the caller gets a text that doesn't promise a chat with Joy.
+    LINE.lock().unwrap().0 = false;
+    *phone.ringing.lock().unwrap() = true;
+    let r = call("autopilot", "take_call", json!({ "number": "+16025550188" }));
+    assert!(r["did"] == "declined" && r["say"] == "Joy texted Ana that you can't answer.", "{r}");
+    let t = sent("sms.send").last().unwrap().clone();
+    assert_eq!((t["to"].as_str(), t["body"].as_str()), (Some("+16025550188"), Some("This is Joy, Terry's AI assistant. Terry can't answer right now. Please text what it's about and they'll see it.")));
+    // They hung up first: nothing is declined or sent.
+    let r = call("autopilot", "take_call", json!({ "number": "+16025550188" }));
+    assert!(r["did"] == "rang" && sent("phone.hangup").len() == hung + 2, "{r}");
+    assert_eq!(call("autopilot", "status", json!({}))["on"], false, "and autopilot stays off");
+    act(json!({ "type": "autopilot_voice", "on": false }));
+    assert_eq!(call("autopilot", "offer", json!({ "number": "+16025550100" }))["label"], "Let Joy text them back");
+    assert_eq!(call("autopilot", "offer", json!({ "number": "+18005550100" }))["label"], Value::Null, "a free line takes no texts");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

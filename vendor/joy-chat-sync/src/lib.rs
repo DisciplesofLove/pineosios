@@ -119,7 +119,24 @@ pub struct Devices {
     status: Mutex<Status>,
     gate: tokio::sync::Mutex<()>,
     wake: tokio::sync::Notify,
+    /// When to search the public network for this person's devices again.
+    search: Mutex<joy_p2p::Search>,
+    /// Things this device has told the others since it started.
+    logged: std::sync::atomic::AtomicUsize,
+    /// Rounds other devices started here.
+    rounds_done: std::sync::atomic::AtomicUsize,
     _served: Vec<joy_p2p::Served>,
+}
+
+/// How one pass over this person's devices went.
+#[derive(Default)]
+struct Tally {
+    /// Answered and proved they hold this address's keys.
+    reached: HashSet<String>,
+    /// Finished a round.
+    good: HashSet<String>,
+    rounds: usize,
+    error: String,
 }
 
 /// The secret only devices with this address's keys can work out.
@@ -180,6 +197,9 @@ impl Devices {
             status: Mutex::new(Status::default()),
             gate: tokio::sync::Mutex::new(()),
             wake: tokio::sync::Notify::new(),
+            search: Default::default(),
+            logged: Default::default(),
+            rounds_done: Default::default(),
             _served: served,
         });
         let d1 = d.clone();
@@ -348,6 +368,7 @@ impl Devices {
         }
         for e in &todo {
             self.hyper.append(SCOPE, &subject, serde_json::to_value(e)?).await?;
+            self.logged.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut seen = self.seen.lock().unwrap();
             match e {
                 Entry::Msg { msg, .. } => { seen.logged.insert(msg.id.clone(), msg.state.clone()); }
@@ -416,7 +437,7 @@ impl Devices {
         let secret = device_secret(&self.chat)?;
         let mut r = BufReader::new(s);
         let a = nonce();
-        write_line(r.get_mut(), &json!({ "v": 1, "id": self.subject()?, "n": a })).await?;
+        write_line(r.get_mut(), &json!({ "v": 1, "id": self.subject()?, "n": a, "peer": self.node.p2p.peer_id(), "addrs": self.node.p2p.addresses() })).await?;
         let back = read_line(&mut r).await?;
         if let Some(e) = back["error"].as_str() {
             bail!("{e}");
@@ -444,6 +465,14 @@ impl Devices {
         if back["p"].as_str() != Some(&proof(&secret, "open", &a, &b)) {
             bail!("That device doesn't hold this address's keys.");
         }
+        // It holds this address's keys, so it is this person's other device: from
+        // now on this side can start a round with it too, without searching for it.
+        // (Older versions don't say who they are; those are found by searching.)
+        if let Some(peer) = hello["peer"].as_str().filter(|p| *p != self.node.p2p.peer_id()) {
+            let addrs: Vec<String> = hello["addrs"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
+            self.remember(peer, &addrs);
+            self.node.p2p.keep_too(peer);
+        }
         // The opening device sends the round's first line right after its
         // proof, so it may already be in `r`'s buffer: the round reads on from `r`.
         // Both devices can start a round with each other at the same moment,
@@ -459,75 +488,107 @@ impl Devices {
     }
 
     fn after_round(&self, r: Result<joy_hyper::replicate::Round>) {
+        self.rounds_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut st = self.status.lock().unwrap();
+        let mut news = false;
         match r {
-            Ok(_) => {
+            Ok(round) => {
                 st.last_sync = now();
                 st.error.clear();
+                news = round.received > 0;
             }
             Err(e) => st.error = format!("{e:#}"),
         }
         drop(st);
-        self.wake.notify_one();
+        // Something new is passed on to this person's other devices. A round that
+        // brought nothing must not start another: two devices would then set each
+        // other off without end.
+        if news {
+            self.wake.notify_one();
+        }
     }
 
     /// One round with each of this person's other devices that can be found.
     pub async fn sync_now(&self) -> Result<usize> {
         let id = self.subject()?;
         let me = self.node.p2p.peer_id();
-        let mut peers: Vec<(String, Vec<String>)> = self.node.p2p.providers(&joy_chat::topic(&id), Duration::from_secs(8)).await.into_iter().filter(|(p, _)| *p != me).collect();
-        // Remembered from last time, for when the DHT is slow, and devices on
-        // the same Wi-Fi (a stranger's fails the key check and is skipped).
-        for p in self.known() {
-            if !peers.iter().any(|(x, _)| *x == p.0) && p.0 != me {
-                peers.push(p);
-            }
-        }
+        // Where they were last reached, and devices on the same Wi-Fi (a
+        // stranger's fails the key check and is skipped).
+        let mut peers: Vec<(String, Vec<String>)> = self.known().into_iter().filter(|(p, _)| *p != me).collect();
         let mut quiet: HashSet<String> = HashSet::new();
-        for p in self.node.p2p.nearby() {
-            if !peers.iter().any(|(x, _)| *x == p.0) && p.0 != me {
-                quiet.insert(p.0.clone());
-                peers.push(p);
+        for (p, addrs) in self.node.p2p.nearby() {
+            match peers.iter_mut().find(|(x, _)| *x == p) {
+                // Its address on this Wi-Fi may be newer than the one remembered.
+                Some(known) => {
+                    let mut all = addrs;
+                    all.extend(known.1.drain(..).filter(|a| !all.contains(a)).collect::<Vec<_>>());
+                    known.1 = all;
+                }
+                None if p != me => {
+                    quiet.insert(p.clone());
+                    peers.push((p, addrs));
+                }
+                None => {}
             }
         }
-        let mut good: HashSet<String> = HashSet::new();
-        let mut rounds = 0;
-        let mut last_error = String::new();
-        for (peer, addrs) in peers.into_iter().take(12) {
-            let Ok(port) = self.node.p2p.port_for_protocol(&peer, &addrs, SYNC).await else { continue };
-            let mut r = self.round_with(port).await;
-            if r.as_ref().is_err_and(|e| !e.to_string().contains("keys")) {
-                // Most often the other device was starting a round with this
-                // one at the same moment: wait a moment (not the same as it) and try once more.
-                tokio::time::sleep(Duration::from_millis(500 + rand::random::<u64>() % 2500)).await;
-                r = self.round_with(port).await;
-            }
-            match &r {
-                Ok(_) => {
-                    good.insert(peer.clone());
-                    self.remember(&peer, &addrs);
-                    rounds += 1;
-                    self.status.lock().unwrap().last_sync = now();
-                }
-                // A stranger's PC on the same DHT topic can't happen (the topic is the
-                // address), but a device that lost the keys can: skip it quietly.
-                Err(e) if !e.to_string().contains("keys") && !quiet.contains(&peer) => last_error = format!("{e:#}"),
-                Err(_) => {}
-            }
+        let mut tally = Tally::default();
+        self.rounds(peers, &quiet, &mut tally).await;
+        // The public network is only searched when none of them could be reached,
+        // and now and then for a device that is new: a search talks to dozens of computers.
+        if self.search.lock().unwrap().due(!tally.reached.is_empty()) {
+            let found = self.node.p2p.providers(&joy_chat::topic(&id), Duration::from_secs(8)).await;
+            let more = found.into_iter().filter(|(p, _)| *p != me && !tally.reached.contains(p)).collect();
+            self.rounds(more, &HashSet::new(), &mut tally).await;
+            self.search.lock().unwrap().done(!tally.reached.is_empty());
+        }
+        // Their connection stays open, so what is written on one shows on the other at once.
+        if !tally.reached.is_empty() {
+            self.node.p2p.keep(&tally.reached.iter().cloned().collect::<Vec<_>>());
         }
         {
             // Only worth showing when no device could be reached at all.
             let mut st = self.status.lock().unwrap();
-            st.devices = good.len();
-            st.error = if good.is_empty() { last_error } else { String::new() };
+            st.devices = tally.good.len();
+            st.error = if tally.good.is_empty() { tally.error } else { String::new() };
         }
         self.apply().await?;
-        Ok(rounds)
+        Ok(tally.rounds)
     }
 
-    async fn round_with(&self, port: u16) -> Result<joy_hyper::replicate::Round> {
+    /// One round with each of these, counted in `tally`.
+    async fn rounds(&self, peers: Vec<(String, Vec<String>)>, quiet: &HashSet<String>, tally: &mut Tally) {
+        for (peer, addrs) in peers.into_iter().take(12) {
+            let Ok(port) = self.node.p2p.port_for_protocol(&peer, &addrs, SYNC).await else { continue };
+            let mut r = self.round_with(port, &peer, tally).await;
+            if r.as_ref().is_err_and(|e| !e.to_string().contains("keys")) {
+                // Most often the other device was starting a round with this
+                // one at the same moment: wait a moment (not the same as it) and try once more.
+                tokio::time::sleep(Duration::from_millis(500 + rand::random::<u64>() % 2500)).await;
+                r = self.round_with(port, &peer, tally).await;
+            }
+            match &r {
+                Ok(_) => {
+                    tally.good.insert(peer.clone());
+                    // Where it really answered first, then the other places it may be.
+                    let mut at: Vec<String> = self.node.p2p.reached_at(&peer).into_iter().collect();
+                    at.extend(addrs.iter().filter(|a| !at.contains(a)).cloned().collect::<Vec<_>>());
+                    self.remember(&peer, &at);
+                    tally.rounds += 1;
+                    self.status.lock().unwrap().last_sync = now();
+                }
+                // A stranger's PC on the same DHT topic can't happen (the topic is the
+                // address), but a device that lost the keys can: skip it quietly.
+                Err(e) if !e.to_string().contains("keys") && !quiet.contains(&peer) => tally.error = format!("{e:#}"),
+                Err(_) => {}
+            }
+        }
+    }
+
+    async fn round_with(&self, port: u16, peer: &str, tally: &mut Tally) -> Result<joy_hyper::replicate::Round> {
         let s = tokio::time::timeout(Duration::from_secs(20), TcpStream::connect(("127.0.0.1", port))).await??;
         let s = self.auth_open(s).await?;
+        // It answered and holds this address's keys, however the round goes.
+        tally.reached.insert(peer.to_string());
         let _g = self.gate.lock().await;
         self.record().await?;
         joy_hyper::replicate::round(&self.hyper, s, true, &self.name).await
@@ -547,6 +608,11 @@ impl Devices {
         }
     }
 
+    /// How many rounds other devices have started with this one.
+    pub fn rounds_done(&self) -> usize {
+        self.rounds_done.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Asks for a round soon (after sending or receiving something).
     pub fn nudge(&self) {
         self.wake.notify_one();
@@ -555,20 +621,34 @@ impl Devices {
     /// Keeps the devices in step for as long as the app runs: a round when
     /// something changed here, and at least every `every`.
     pub async fn run(self: Arc<Self>, every: Duration) {
-        let mut last = self.chat.changes();
+        // While none can be reached: a minute, then less and less often, up to `every`.
+        let mut alone = Duration::from_secs(60).min(every);
         loop {
+            // Read before the round: something written while it runs is news for the next.
+            let mut last = self.chat.changes();
             let _ = self.record().await;
+            let logged = self.logged.load(std::sync::atomic::Ordering::Relaxed);
             let _ = self.sync_now().await;
             let _ = self.apply().await;
-            last = last.max(self.chat.changes());
-            let wait = tokio::time::sleep(every);
+            let pause = if self.status().devices > 0 { alone = Duration::from_secs(60).min(every); every } else { let a = alone; alone = (alone * 2).min(every); a };
+            let wait = tokio::time::sleep(pause);
             tokio::pin!(wait);
             loop {
                 tokio::select! {
                     _ = &mut wait => break,
                     _ = self.wake.notified() => break,
                     _ = tokio::time::sleep(Duration::from_secs(3)) => {
-                        if self.chat.changes() != last { break }
+                        // A device dropped off (a phone changed networks): reach it again now,
+                        // so the next message doesn't have to wait. If that fails, `devices` is 0.
+                        if self.status().devices > 0 && self.node.p2p.lost_one() { break }
+                        let seen = self.chat.changes();
+                        if seen != last {
+                            last = seen;
+                            // What came from another device needs no round back.
+                            let _g = self.gate.lock().await;
+                            let _ = self.record().await;
+                            if self.logged.load(std::sync::atomic::Ordering::Relaxed) != logged { break }
+                        }
                     }
                 }
             }
@@ -683,6 +763,11 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         assert!(pc.messages(&note.id).iter().any(|m| m.text == "Grocery list: milk, eggs" && m.state == "sent"), "the note came over");
+        // The chat itself is written a moment after its message.
+        for _ in 0..20 {
+            if pc.conversation(&note.id).is_some() { break }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         assert!(pc.outbox().is_empty() && phone.outbox().is_empty());
         assert_eq!(pc.title(&pc.conversation(&note.id).unwrap()), "Note to self");
 
@@ -696,5 +781,45 @@ mod tests {
             }
         }
         assert_eq!(friend.messages(&conv.id).iter().filter(|m| m.text == "Hi Ann, from my phone").count(), 1);
+    }
+
+    /// Nothing to say: linked devices stay connected and quiet, and what is
+    /// written on one is still on the other within seconds.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn idle_devices_are_quiet_and_still_quick() {
+        std::env::set_var("JOY_P2P_NO_MDNS", "1");
+        let (_dp, pc, pc_node, pc_dev) = device("Terry").await;
+        let (_dh, phone, phone_node, phone_dev) = device("phone").await;
+        let pc_addr = pc_node.p2p.loopback_addresses().into_iter().find(|a| a.contains("/tcp/")).unwrap();
+        phone_node.p2p.add_dht_peer(&pc_node.p2p.peer_id(), &pc_addr).unwrap();
+        phone_dev.join(&pc_dev.offer().unwrap()).await.unwrap();
+        for d in [&pc_dev, &phone_dev] {
+            tokio::spawn(d.clone().run(Duration::from_secs(240)));
+        }
+        // The first syncs carry the contacts and the old address over.
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let count = || (pc_dev.rounds_done(), phone_dev.rounds_done(), pc_node.p2p.searches() + phone_node.p2p.searches());
+        let before = count();
+        // Longer than an idle connection is kept: this one must stay open.
+        tokio::time::sleep(Duration::from_secs(45)).await;
+        let idle = count();
+        assert!(idle.0 + idle.1 <= before.0 + before.1 + 2, "hardly a sync while nothing happens: {before:?} {idle:?}");
+        assert_eq!(idle.2, before.2, "and no searches");
+        assert!(phone_node.p2p.connections() >= 1 && pc_node.p2p.connections() >= 1, "still connected");
+
+        for (from, to) in [(&pc, &phone), (&phone, &pc)] {
+            let note = from.note_to_self().unwrap();
+            let text = format!("written at {:?}", std::time::Instant::now());
+            from.compose(&note.id, &text).unwrap();
+            let t = std::time::Instant::now();
+            while !to.messages(&note.id).iter().any(|m| m.text == text) {
+                assert!(t.elapsed() < Duration::from_secs(12), "the note is on the other device soon");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let after = count();
+        assert!(after.0 + after.1 <= before.0 + before.1 + 8, "a note takes a few syncs, not an endless run: {before:?} {after:?}");
+        assert_eq!(after.2, before.2, "and no searches");
     }
 }

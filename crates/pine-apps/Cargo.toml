@@ -16,6 +16,7 @@ net-tls = ["net", "ureq/tls"]
 serde.workspace = true
 serde_json.workspace = true
 pine-core.workspace = true
+pine-hal.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 ureq = { version = "2", default-features = false, features = ["json"], optional = true }

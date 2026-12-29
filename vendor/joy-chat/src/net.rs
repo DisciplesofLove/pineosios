@@ -7,7 +7,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAX_BODY: usize = 200_000;
@@ -87,21 +87,38 @@ fn take_in(chat: &Chat, body: &[u8]) -> (u16, Value) {
     (200, json!({ "ok": true, "receipt": keys::receipt(&me, &env) }))
 }
 
-/// Serves chat on a free local port; returns the port.
-pub async fn serve(chat: Arc<Chat>) -> Result<u16> {
+/// Shows a device that whoever asks for its card already knows the address it
+/// answers for. Made for one device only, so asking the wrong one tells it
+/// nothing it could use to ask another, nor whose address was meant.
+fn asks_for(id: &str, peer: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(format!("joycreate/chat/card/1\n{id}\n{peer}").as_bytes()))
+}
+
+/// The card, only for someone who knows this address. Every computer on the
+/// public network can reach this protocol, and a card names a person.
+fn card_for(chat: &Chat, peer: &str, query: &str) -> (u16, Value) {
+    let Ok(me) = chat.identity() else { return (500, json!({ "error": "Chat isn't set up on this PC." })) };
+    let asked = query.split('&').find_map(|q| q.strip_prefix("for=")).unwrap_or("");
+    if asked != asks_for(&me.id(), peer) {
+        return (404, json!({ "error": "Not found" }));
+    }
+    (200, json!({ "card": me.card() }))
+}
+
+/// Serves chat on a free local port; returns the port. `peer` is this
+/// device's own id on the network.
+pub async fn serve(chat: Arc<Chat>, peer: String) -> Result<u16> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     tokio::spawn(async move {
         loop {
             let Ok((mut s, _)) = listener.accept().await else { continue };
-            let chat = chat.clone();
+            let (chat, peer) = (chat.clone(), peer.clone());
             tokio::spawn(async move {
                 let Ok((method, path, body)) = read_request(&mut s).await else { return };
                 let (status, out) = match (method.as_str(), path.split('?').next().unwrap_or("")) {
-                    ("GET", "/card") => match chat.identity() {
-                        Ok(me) => (200, json!({ "card": me.card() })),
-                        Err(_) => (500, json!({ "error": "Chat isn't set up on this PC." })),
-                    },
+                    ("GET", "/card") => card_for(&chat, &peer, path.split_once('?').map_or("", |x| x.1)),
                     ("POST", "/message") => take_in(&chat, &body),
                     _ => (404, json!({ "error": "Not found" })),
                 };
@@ -116,25 +133,30 @@ fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(30)).build()?)
 }
 
+/// How often the outbox is looked at (a local check, nothing on the network).
+const LOOK: Duration = Duration::from_secs(30);
+/// Waiting messages are tried again after this long, then twice as long, up to the second.
+const RETRY: (Duration, Duration) = (Duration::from_secs(30), Duration::from_secs(10 * 60));
+
 /// This PC on the chat network.
 pub struct Node {
     pub p2p: Arc<joy_p2p::P2p>,
     _served: joy_p2p::Served,
     chat: Arc<Chat>,
-    announced: Mutex<Option<String>>,
+    announced: Mutex<joy_p2p::Announced>,
     wake: tokio::sync::Notify,
 }
 
 impl Node {
     pub async fn start(chat: Arc<Chat>, opts: Option<joy_p2p::Options>) -> Result<Arc<Node>> {
         let seed = chat.identity()?.p2p_seed;
-        let port = serve(chat.clone()).await?;
+        let port = serve(chat.clone(), joy_p2p::peer_id_from_seed(&seed)?).await?;
         let p2p = match opts {
             Some(o) => joy_p2p::P2p::start_with(&seed, 1, o).await?,
             None => joy_p2p::P2p::start(&seed, 1, true).await?,
         };
         let served = p2p.serve_protocol(crate::PROTOCOL, port)?;
-        let node = Arc::new(Node { p2p, _served: served, chat, announced: Mutex::new(None), wake: tokio::sync::Notify::new() });
+        let node = Arc::new(Node { p2p, _served: served, chat, announced: Default::default(), wake: tokio::sync::Notify::new() });
         node.announce();
         Ok(node)
     }
@@ -148,11 +170,24 @@ impl Node {
     pub fn announce(&self) {
         let Ok(id) = self.chat.identity().map(|i| i.id()) else { return };
         let mut was = self.announced.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(old) = was.as_ref().filter(|o| **o != id) {
+        if let Some(old) = was.id.as_ref().filter(|o| **o != id) {
             self.p2p.stop_providing(&crate::topic(old));
         }
         self.p2p.provide(&crate::topic(&id));
-        *was = Some(id);
+        let mut addrs = self.p2p.addresses();
+        addrs.sort();
+        was.said(&id, addrs);
+    }
+
+    /// Announces only when there is a reason to (see [`joy_p2p::Announced::due`]).
+    fn announce_if_due(&self) {
+        let Ok(id) = self.chat.identity().map(|i| i.id()) else { return };
+        let mut addrs = self.p2p.addresses();
+        addrs.sort();
+        let due = self.announced.lock().unwrap_or_else(|p| p.into_inner()).due(&id, &addrs);
+        if due {
+            self.announce();
+        }
     }
 
     /// Sends what is waiting now rather than at the next round.
@@ -165,9 +200,10 @@ impl Node {
         Ok(format!("http://127.0.0.1:{port}"))
     }
 
-    async fn card_at(&self, peer: &str, addrs: &[String]) -> Result<Card> {
+    /// The card of the person at `id`, if that's who `peer` answers for.
+    async fn card_at(&self, id: &str, peer: &str, addrs: &[String]) -> Result<Card> {
         let base = self.base(peer, addrs).await?;
-        let v: Value = client()?.get(format!("{base}/card")).send().await?.json().await?;
+        let v: Value = client()?.get(format!("{base}/card?for={}", asks_for(id, peer))).send().await?.json().await?;
         let card: Card = serde_json::from_value(v["card"].clone())?;
         card.verify()?;
         Ok(card)
@@ -179,7 +215,7 @@ impl Node {
         let id = crate::chat_address(id).ok_or_else(|| anyhow!("That isn't a chat address."))?;
         let me = self.p2p.peer_id();
         for (peer, addrs) in self.p2p.providers(&crate::topic(&id), wait).await.into_iter().filter(|(p, _)| *p != me) {
-            match self.card_at(&peer, &addrs).await {
+            match self.card_at(&id, &peer, &addrs).await {
                 Ok(card) if card.id == id => {
                     self.chat.save_card(&card, &peer, &addrs)?;
                     return self.chat.contact(&id).ok_or_else(|| anyhow!("Couldn't keep the contact."));
@@ -189,7 +225,7 @@ impl Node {
         }
         // PineOS addition: devices on the same Wi-Fi, without the internet DHT.
         for (peer, addrs) in self.p2p.nearby().into_iter().filter(|(p, _)| *p != me) {
-            if let Ok(card) = self.card_at(&peer, &addrs).await {
+            if let Ok(card) = self.card_at(&id, &peer, &addrs).await {
                 if card.id == id {
                     self.chat.save_card(&card, &peer, &addrs)?;
                     return self.chat.contact(&id).ok_or_else(|| anyhow!("Couldn't keep the contact."));
@@ -271,10 +307,30 @@ impl Node {
 
     /// Keeps delivering for as long as the app runs.
     pub async fn run(self: Arc<Self>) {
+        let mut wait = RETRY.0;
+        let mut next = Instant::now();
+        let mut had = 0;
         loop {
-            self.announce();
-            self.flush().await;
-            let _ = tokio::time::timeout(Duration::from_secs(30), self.wake.notified()).await;
+            self.announce_if_due();
+            // Each try can search the whole network for someone who is offline, so
+            // tries get further apart until there is something new to send.
+            let owed = self.chat.outbox().len();
+            if owed > had {
+                wait = RETRY.0;
+                next = Instant::now();
+            }
+            had = owed;
+            if owed > 0 && Instant::now() >= next {
+                let (delivered, waiting) = self.flush().await;
+                had = waiting;
+                wait = if delivered > 0 { RETRY.0 } else { wait };
+                next = Instant::now() + wait;
+                wait = (wait * 2).min(RETRY.1);
+            }
+            if tokio::time::timeout(LOOK, self.wake.notified()).await.is_ok() {
+                wait = RETRY.0;
+                next = Instant::now();
+            }
         }
     }
 }
@@ -338,5 +394,26 @@ mod tests {
         ann.chat.compose(&conv.id, "Hello?").unwrap();
         assert_eq!(ann.flush().await, (1, 0));
         assert_eq!(bob.chat.messages(&conv.id).len(), 2);
+    }
+
+    /// A computer that only reached this one, without knowing whose it is,
+    /// can't ask it for a name and address.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_stranger_gets_no_card() {
+        std::env::set_var("JOY_P2P_NO_MDNS", "1");
+        let ((_da, ann), (_db, bob)) = (person("Ann").await, person("Bob").await);
+        let (bob_id, peer, addrs) = (bob.chat.identity().unwrap().id(), bob.p2p.peer_id(), bob.p2p.loopback_addresses());
+        let base = ann.base(&peer, &addrs).await.unwrap();
+        let someone = crate::Identity::create("Someone").id();
+        let get = |query: String| { let url = format!("{base}/card{query}"); async move { client().unwrap().get(url).send().await.unwrap() } };
+        for query in [String::new(), "?for=".into(), format!("?for={bob_id}"), format!("?for={}", asks_for(&someone, &peer)), format!("?for={}", asks_for(&bob_id, &ann.p2p.peer_id()))] {
+            let r = get(query.clone()).await;
+            assert_eq!(r.status().as_u16(), 404, "{query}");
+            let said = r.text().await.unwrap();
+            assert!(!said.contains("Bob") && !said.contains(&bob_id), "{said}");
+        }
+        // Someone who knows the address gets it.
+        assert_eq!(ann.card_at(&bob_id, &peer, &addrs).await.unwrap().name, "Bob");
+        assert!(ann.card_at(&someone, &peer, &addrs).await.is_err());
     }
 }

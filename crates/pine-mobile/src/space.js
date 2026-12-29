@@ -9,9 +9,13 @@
   // view glides like this; the apps stay on their spots. Kept across redraws, so a flick carries on.
   const eye = { yaw: 0, tilt: 0, zoom: 1.2, lean: 0 }, vel = { yaw: 0, tilt: 0 };
   let eyeAt = 0;
+  // A small buzz under the finger, where the phone has one.
+  const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (_) {} };
+  let tapAt = { t: 0, x: 0, y: 0 };
   // One step of that. False once everything has come to rest.
   function glideEye() {
     const now = performance.now(), dt = now - eyeAt > 120 ? 16 : now - eyeAt;
+    tempo(now - eyeAt);
     eyeAt = now;
     if (vel.yaw || vel.tilt) {
       cam.yaw += vel.yaw * dt; cam.tilt = Math.max(-1.6, Math.min(1.2, cam.tilt + vel.tilt * dt));
@@ -56,6 +60,32 @@
   const photoUrl = new Map();
   try { focusUntil = +(localStorage.getItem('pm-focus-until') || 0); focusFrom = +(localStorage.getItem('pm-focus-from') || 0); } catch (_) {}
   const live = () => document.querySelector('.pm-spacepage');
+  // Small things kept on the phone only (in memory where the page has no storage).
+  const kept = {};
+  const recall = (k, d) => { try { const v = localStorage.getItem(k); if (v !== null) return JSON.parse(v); } catch (_) {} return k in kept ? kept[k] : d; };
+  const keepIt = (k, v) => { kept[k] = v; try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
+  // Smooth on every phone. Calm: the owner's switch, or else the phone's own reduce-motion setting.
+  // Rest: after a while untouched the ambient motion pauses (battery) until the next touch.
+  // Lite: when the view keeps drawing slowly while it glides, the costly effects are dropped.
+  const REST_AFTER = 25000, pace = { n: 0, slow: 0, lite: false };
+  let stirAt = Date.now();
+  const calmNow = () => { const c = recall('pm-calm', null); return c === null || c === undefined ? !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) : !!c; };
+  const resting = () => Date.now() - stirAt > REST_AFTER && !document.hidden && !document.querySelector('.pm-space-listening, .p-listening, .pm-joy-talking, .pm-thinking, .pm-walking, .pm-news, .pm-lift');
+  const feel = () => { const p = live(); if (!p) return; p.classList.toggle('pm-calm', calmNow()); p.classList.toggle('pm-lite', pace.lite); p.classList.toggle('pm-rest', resting()); };
+  const stir = () => { const was = Date.now() - stirAt > REST_AFTER; stirAt = Date.now(); if (was) feel(); };
+  function tempo(dt) {
+    if (pace.lite || !(dt > 0) || dt > 120) return;
+    pace.n++; if (dt > 30) pace.slow++;
+    if (pace.n >= 90) { if (pace.slow >= 54) { pace.lite = true; feel(); } pace.n = pace.slow = 0; }
+  }
+  setInterval(feel, 2000);
+  // How the owner likes it: icon and name size, a photo for each screen's sky, and landmarks.
+  const SIZES = { icon: [0.8, 1.25], name: [0.85, 1.35] };
+  const looks = () => { const l = recall('pm-looks', {}); return { icon: Math.max(SIZES.icon[0], Math.min(SIZES.icon[1], +l.icon || 1)), name: Math.max(SIZES.name[0], Math.min(SIZES.name[1], +l.name || 1)) }; };
+  // The last arrangement, so it can be undone for a little while (also after the screen redraws).
+  let arranged = null;
+  const MARKS = ['🪐', '🌳', '🪧', '🏠', '⛰️', '🌵', '🗿', '🎪'];
+  const marksNow = () => (recall('pm-marks', []) || []).filter(m => m && MARKS.includes(m.e) && isFinite(m.a)).slice(0, 24);
   // `long`: Joy's answer, a few lines in a wider bubble.
   const say = (text, ms, long) => {
     const b = botEl && botEl.querySelector('.pm-say'); if (!b) return;
@@ -112,8 +142,10 @@
     candy: { name: 'Candy land', sky: ['#ff9fd6', '#b882ef', '#4b2a7a'], neb: ['255,255,255', '255,200,240', '190,240,255'], ring: '255,255,255', ring2: '255,214,240', star: '#ffffff', door: ['#ff8ccf', '#c25bd6'] },
   };
   const worldOf = n => WORLDS[themes[n]] ? themes[n] : 'galaxy';
-  addEventListener('pointerdown', e => { lastTouch = Date.now(); pointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
-  addEventListener('pointermove', e => { pointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
+  document.addEventListener('input', e => { if (e.target && e.target.id === 'joy-input') { const p = document.querySelector('.pm-spacepage'); if (p && p._sift) p._sift(e.target.value); } }, true);
+  addEventListener('pointerdown', e => { stir(); lastTouch = Date.now(); pointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
+  addEventListener('pointermove', e => { stir(); pointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
+  ['keydown', 'input', 'visibilitychange'].forEach(n => document.addEventListener(n, stir, true));
   document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 60000) greeted = false; });
 
   // Built-in apps get pictures, like Joy Space's 3D icons.
@@ -131,12 +163,31 @@
     i.appendChild(m); i.appendChild(n); i.classList.add('pm-cal');
   }
 
+  // The clock app shows the real time: its hands turn by themselves from where they are now.
+  function clockIcon(i) {
+    const d = new Date(), sec = d.getSeconds() + d.getMilliseconds() / 1000, min = d.getMinutes() * 60 + sec, hr = (d.getHours() % 12) * 3600 + min;
+    i.textContent = ''; i.classList.add('pm-clockface');
+    [['h', hr, 43200], ['m', min, 3600], ['s', sec, 60]].forEach(([name, at, turn]) => {
+      const hand = document.createElement('u'); hand.className = 'pm-chand pm-chand-' + name;
+      hand.style.rotate = (at / turn * 360).toFixed(1) + 'deg'; hand.style.animationDuration = turn + 's'; hand.style.animationDelay = -at.toFixed(2) + 's';
+      i.appendChild(hand);
+    });
+  }
+  // The weather app shows the sky as it is now.
+  const SKYICON = { storm: '⛈️', snow: '❄️', rain: '🌧️', fog: '🌫️', cloud: '☁️' };
+  function weatherIcon() {
+    const k = weatherKind(), night = phase(hourNow()) === 'night';
+    return SKYICON[k] || (k === 'clear' ? (night ? '🌙' : '☀️') : '⛅');
+  }
+
   // Dress a tile for the space: its picture, its kind (the glow color) and a line under its name.
   function dress(b, glance) {
     const kind = kindOf(b), i = b.querySelector('i');
     b.classList.add('pm-st', 'pm-k-' + kind);
     const app = b.dataset.app;
     if (i && app === 'calendar') calendarIcon(i);
+    else if (i && app === 'clock') clockIcon(i);
+    else if (i && app === 'weather') { i.textContent = weatherIcon(); i.classList.add('pm-emo'); }
     else if (i && EMOJI[app]) { i.textContent = EMOJI[app]; i.classList.add('pm-emo'); }
     let sub = glance[app];
     if (!sub && kind === 'group') { const n = Number(b.dataset.count || 0); sub = n === 1 ? '1 app' : n + ' apps'; }
@@ -225,6 +276,8 @@
       const others = screens.map((_, n) => n).filter(n => n !== screen), count = list.length + others.length;
       let edge = edgeFor(count);
       const put = list.map(b => { const p = saved[b.dataset.key]; return Array.isArray(p) && p.length === 2 && isFinite(p[0]) && isFinite(p[1]) ? p : null; });
+      // A floor the owner arranged reaches as far as its farthest app.
+      edge = Math.min(9, Math.max(edge, ...put.filter(Boolean).map(p => Math.hypot(p[0], p[1]))));
       const lay = () => {
         const doors = others.map((n, k) => { const a = Math.PI + (k - (others.length - 1) / 2) * Math.min(1, 5.6 / others.length); return { door: n, x: Math.sin(a) * edge, z: Math.cos(a) * edge, m: 0 }; });
         const taken = put.filter(Boolean).map(([x, z]) => ({ x, z })).concat(doors);
@@ -286,7 +339,7 @@
     const f = Math.min((w / 2 - 52) / Math.max(0.01, maxX, -minX), (bottom - top) / Math.max(0.01, maxY - minY));
     const fy = Math.min(f * 1.45, (bottom - top - 40) / Math.max(0.01, maxY - minY) / 1.12);
     const cx = w / 2, cy = (top + bottom) / 2 - fy * (maxY + minY) / 2;
-    const P = lens(eye.zoom, Math.max(-1.6, Math.min(1.2, eye.tilt + par.t)), eye.yaw + par.y);
+    const P = lens(eye.zoom, Math.max(-1.95, Math.min(1.55, eye.tilt + par.t)), eye.yaw + par.y);
     // How big a tile is: about 0.8 of a floor unit across, so tiles keep their spacing
     // however much the space had to shrink to fit.
     const unit = f * base({ x: 0, y: 0.45, z: 0 }).s / base({ x: 0, y: 0.45, z: 0 }).depth / base({ x: 0, y: 0.45, z: 0 }).s;
@@ -385,7 +438,7 @@
       const e = P({ x: p.x, y: 0, z: p.z + 0.4 }), rx = 30 * q.s, ry = Math.max(3, Math.min(rx, Math.abs(e.y - q.y) / 0.4 * R));
       g.save(); g.translate(q.x, q.y); g.scale(1, ry / rx);
       const pool = g.createRadialGradient(0, 0, 0, 0, 0, rx);
-      pool.addColorStop(0, `rgba(${W.ring},.34)`); pool.addColorStop(0.6, `rgba(${W.ring},.12)`); pool.addColorStop(1, `rgba(${W.ring},0)`);
+      pool.addColorStop(0, `rgba(${W.ring},${p.hot ? .8 : .34})`); pool.addColorStop(0.6, `rgba(${W.ring},${p.hot ? .34 : .12})`); pool.addColorStop(1, `rgba(${W.ring},0)`);
       g.fillStyle = pool; g.beginPath(); g.arc(0, 0, rx, 0, 7); g.fill(); g.restore();
     });
   }
@@ -477,10 +530,12 @@
     const off = document.hidden || document.querySelector('.p-sheet') || page.getBoundingClientRect().left > innerWidth / 2 || page.getBoundingClientRect().right < innerWidth / 2;
     if (off) { setTimeout(() => { if (!fx.run) fx.run = requestAnimationFrame(fxStep); }, 1000); return; }
     // Nothing in the sky right now: look again in a second instead of drawing every frame.
-    const k0 = weatherKind(), p0 = phase(hourNow());
+    // Resting: leave the sky as it is and look again in a second.
+    if (resting()) { setTimeout(() => { if (!fx.run) fx.run = requestAnimationFrame(fxStep); }, 1000); return; }
+    const k0 = calmNow() ? '' : weatherKind(), p0 = calmNow() ? 'day' : phase(hourNow());
     if (!k0 && p0 !== 'night') { if (fx.kind !== '') { fx.kind = ''; page.dataset.weather = ''; cv.getContext('2d').clearRect(0, 0, cv.width, cv.height); } setTimeout(() => { if (!fx.run) fx.run = requestAnimationFrame(fxStep); }, 1000); return; }
     fx.run = requestAnimationFrame(fxStep);
-    if (now - fx.last < 45) return;
+    if (now - fx.last < (pace.lite ? 90 : 45)) return;
     const dt = Math.min(0.1, (now - (fx.last || now)) / 1000); fx.last = now; fx.t += dt;
     const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -575,7 +630,7 @@
   // on however the phone is held.
   let tiltBase = null;
   addEventListener('deviceorientation', e => {
-    if (!tiltOn || e.beta == null || e.gamma == null) return;
+    if (!tiltOn || calmNow() || e.beta == null || e.gamma == null) return;
     const b = Math.max(-80, Math.min(80, e.beta)), gm = Math.max(-60, Math.min(60, e.gamma));
     if (!tiltBase) tiltBase = { b, g: gm };
     tiltBase.b += (b - tiltBase.b) * 0.015; tiltBase.g += (gm - tiltBase.g) * 0.015;
@@ -784,6 +839,8 @@
     const close = () => m.remove();
     btn('pm-lbcard-btn primary pm-lbpost', 'Make a postcard', () => { close(); postcard(id); });
     btn('pm-lbcard-btn pm-lbremove', 'Remove', () => { close(); garden = garden.filter(g => g !== id); photoUrl.delete(id); if (window.pineSpace.act) window.pineSpace.act({ type: 'garden_remove', id }); say('Okay, I took it out.', 1600); });
+    { const on = (recall('pm-skyphoto', {}) || {})[cur] === id;
+      btn('pm-lbcard-btn pm-lbsky', on ? 'Take it off the sky' : 'Use as this screen\'s sky', () => { close(); const now = recall('pm-skyphoto', {}) || {}; if (on) delete now[cur]; else now[cur] = id; keepIt('pm-skyphoto', now); const p = live(); if (p && p._sky) p._sky(); say(on ? 'Back to the stars.' : 'What a sky! 🌌', 1800); }); }
     btn('pm-lbcard-btn pm-lbclose', 'Close', close);
     scrim.addEventListener('click', close);
     card.appendChild(img); card.appendChild(cap); card.appendChild(row);
@@ -961,10 +1018,38 @@
     const tint = document.createElement('div'); tint.className = 'pm-skytint';
     const wcv = document.createElement('canvas'); wcv.className = 'pm-sweather';
     const flash = document.createElement('div'); flash.className = 'pm-flash';
+    const skyPic = document.createElement('div'); skyPic.className = 'pm-skyphoto'; skyPic.hidden = true;
+    page.appendChild(skyPic);
     page.appendChild(neb); page.appendChild(tint); page.appendChild(cv); page.appendChild(wcv); page.appendChild(flash);
+    { const l = looks(); page.style.setProperty('--pm-icon', l.icon); page.style.setProperty('--pm-name', l.name); }
+    // Landmarks: decorations standing beyond the apps, so the owner remembers where things are. They never get in an app's way.
+    let marks = [];
+    page._marks = () => {
+      marks.forEach(m => m.el.remove());
+      marks = marksNow().map(m => { const el = document.createElement('div'); el.className = 'pm-mark'; el.textContent = m.e; el.setAttribute('aria-hidden', 'true'); page.insertBefore(el, cv.nextSibling); return { el, a: m.a, s: m.s || 0 }; });
+      if (page._later) page._later();
+    };
+    // This screen's own sky, if the owner chose a photo for it.
+    page._sky = () => {
+      const id = (recall('pm-skyphoto', {}) || {})[cur];
+      if (!id || !garden.includes(id)) { skyPic.hidden = true; skyPic.style.backgroundImage = ''; page.classList.remove('pm-hasphoto'); return; }
+      const at = cur;
+      gardenPic(id).then(u => { if (!u || at !== cur) return; skyPic.style.backgroundImage = `url("${u}")`; skyPic.hidden = false; page.classList.add('pm-hasphoto'); });
+    };
     if (!botEl || botEl.dataset.avatar !== avatarId) { botAt.x = 0; botAt.z = 0; walking = false; botEl = robot(); }
     else if (botEl.dataset.dress !== dressKey) redress();
     const bot = botEl; page.appendChild(bot);
+    // By day too, now and then, a shooting star (at night the weather canvas draws them).
+    page._shoot = () => {
+      const k = weatherKind();
+      if (!page.isConnected || document.hidden || document.querySelector('.p-sheet, .p-page') || (k && k !== 'clear') || calmNow() || resting()) return false;
+      const st = document.createElement('div'); st.className = 'pm-shoot';
+      st.style.left = (8 + Math.random() * 55) + '%'; st.style.top = (11 + Math.random() * 16) + '%';
+      page.insertBefore(st, cv); setTimeout(() => st.remove(), 1300);
+      return true;
+    };
+    // (Not under test automation, which asks for one itself.)
+    if (!navigator.webdriver) { const again = () => { if (!page.isConnected) return; if (phase(hourNow()) !== 'night') page._shoot(); setTimeout(again, 14000 + Math.random() * 24000); }; setTimeout(again, 6000 + Math.random() * 9000); }
     let host = null;
     if (vis) {
       const key = (vis.a || 'atom') + JSON.stringify(vis.o || {});
@@ -1051,10 +1136,15 @@
       doorAt = floors[cur].doors;
       tiles.forEach((b, n) => b.classList.toggle('pm-elsewhere', where[n].screen !== cur));
       photos.forEach(p => p.el.classList.toggle('pm-elsewhere', cur !== 0));
+      if (page._sky) page._sky();
       doors.forEach((d, n) => d.classList.toggle('pm-elsewhere', n === cur));
       document.querySelectorAll('.pm-stab[data-tab=space]').forEach(t => { t.textContent = screenName(cur); });
     }
     layout();
+    // Calm, plain and resting from its first frame (feel() only reaches a page once it is on screen).
+    page.classList.toggle('pm-calm', calmNow()); page.classList.toggle('pm-lite', pace.lite); page.classList.toggle('pm-rest', resting());
+    // The space never scrolls (older web views can still be scrolled by focus): put it straight back.
+    page.addEventListener('scroll', () => { if (page.scrollLeft || page.scrollTop) { page.scrollLeft = 0; page.scrollTop = 0; } });
 
     // The size of each name, measured (phones with large text have larger names); again when the font arrives.
     let sizes = new Map();
@@ -1142,6 +1232,17 @@
         p.hush = hush;
         p.el.classList.toggle('pm-hush', hush);
       });
+      marks.forEach(m => {
+        if (m.s !== cur) { m.el.style.visibility = 'hidden'; return; }
+        const rr = Math.max(reach, 4.05) + 1.7, q = P({ x: Math.sin(m.a) * rr, y: 0.5, z: Math.cos(m.a) * rr });
+        if (q.depth < 0.8) { m.el.style.visibility = 'hidden'; return; }
+        m.el.style.visibility = '';
+        // Near the viewer a landmark stays modest and fades, so it never crowds the apps in front.
+        const sc = q.s * Math.sqrt(eye.zoom);
+        m.el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-100%) scale(${Math.max(0.3, Math.min(1.15, sc))})`;
+        m.el.style.opacity = sc > 0.85 ? Math.max(0.3, 1 - (sc - 0.85) * 1.4).toFixed(2) : '';
+        m.el.style.zIndex = Math.max(1, Math.round(1000 - q.depth * 100) - 1);
+      });
       // Garden photos float just outside the ring of apps, high enough to stay above the ask bar in front.
       if (cur === 0) photos.forEach(p => {
         const r = reach + 0.4, q = P({ x: Math.sin(p.a) * r, y: p.y, z: Math.cos(p.a) * r });
@@ -1162,7 +1263,12 @@
     let holdT = 0, rub = null, held = null;
     const flick = { yaw: 0, tilt: 0 };
     const unhold = () => { clearTimeout(holdT); holdT = 0; held = null; };
+    // An app lights up under the finger, and so does the floor it stands on.
+    let pressed = -1;
+    const press = n => { if (n === pressed) return; if (pressed >= 0) { tiles[pressed].classList.remove('pm-press'); where[pressed].hot = false; } pressed = n; if (n >= 0) { tiles[n].classList.add('pm-press'); where[n].hot = true; } later(); };
+    ['pointerup', 'pointercancel'].forEach(n => addEventListener(n, () => { if (page.isConnected) press(-1); }, true));
     page.addEventListener('pointerdown', e => {
+      { const b = e.isPrimary && e.target.closest && e.target.closest('.pm-st'); press(b ? tiles.indexOf(b) : -1); }
       // The first finger down: no other is (a lift lost in a redraw must not leave a ghost finger).
       if (e.isPrimary) fingers.clear();
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1191,7 +1297,7 @@
       moved = true; vel.yaw = vel.tilt = 0; cancelAnimationFrame(coast);
       b.classList.add('pm-lifted'); page.classList.add('pm-lifting');
       try { page.setPointerCapture(id); } catch (_) {}
-      try { navigator.vibrate && navigator.vibrate(18); } catch (_) {}
+      buzz(18);
       hint.hidden = false; hint.textContent = 'Drop it anywhere, or on a door to move it to that screen';
       follow();
     }
@@ -1268,6 +1374,7 @@
         layout();
       }
       place();
+      buzz(10);
       // Every app on this screen keeps its place from now on, so nothing else jumps around.
       const keep = {};
       tiles.forEach((o, m) => { if (where[m].screen === cur && o.dataset.key) keep[o.dataset.key] = [+where[m].x.toFixed(2), +where[m].z.toFixed(2)]; });
@@ -1314,7 +1421,8 @@
       flick.yaw += (Math.max(-0.006, Math.min(0.006, -dx * 0.0065 / dt)) - flick.yaw) * mix;
       flick.tilt += (Math.max(-0.002, Math.min(0.002, dy * 0.003 / dt)) - flick.tilt) * mix;
       cam.yaw -= dx * 0.0065;
-      cam.tilt = Math.max(-1.6, Math.min(1.2, cam.tilt + dy * 0.006));
+      // Past the end it gives a little, like a rubber band, and comes back when let go.
+      { const to = cam.tilt + dy * 0.006; cam.tilt = to < -1.6 || to > 1.2 ? Math.max(-1.95, Math.min(1.55, cam.tilt + dy * 0.002)) : to; }
       later();
     });
     const up = e => {
@@ -1332,12 +1440,25 @@
       const door = e.type === 'pointerup' && !moved && !fingers.size && e.target.closest && e.target.closest('.pm-door');
       if (door) { page._go(+door.dataset.screen); }
       if (fingers.size < 2) pinch = null;
+      if (!fingers.size && (cam.tilt < -1.6 || cam.tilt > 1.2)) { cam.tilt = Math.max(-1.6, Math.min(1.2, cam.tilt)); later(); }
+      // Two quick taps on open space: the view glides back to where it starts.
+      if (e.type === 'pointerup' && !moved && !fingers.size && !going && !door && e.target.closest && !e.target.closest('.pm-st, .pm-door, .pm-sbot, .pm-photo, .pm-host, button')) {
+        if (e.timeStamp - tapAt.t < 320 && Math.hypot(e.clientX - tapAt.x, e.clientY - tapAt.y) < 40) {
+          tapAt.t = 0; vel.yaw = vel.tilt = 0; cancelAnimationFrame(coast);
+          cam.yaw = Math.round(cam.yaw / (Math.PI * 2)) * Math.PI * 2; cam.tilt = 0; cam.zoom = 1.2; later();
+        } else tapAt = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+      }
       if (fingers.size || !moved) return;
       // Let go while moving: the space keeps turning a little.
       if (e.timeStamp - last < 80 && e.type === 'pointerup') { vel.yaw = flick.yaw; vel.tilt = flick.tilt; later(); }
     };
     ['pointerup', 'pointercancel'].forEach(n => page.addEventListener(n, up));
     page.addEventListener('click', e => { if (moved) { moved = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    // How often each app is opened from here, kept on the phone only (for Joy's offer to bring one up front).
+    page.addEventListener('click', e => {
+      const b = e.target.closest && e.target.closest('.pm-st[data-key]'); if (!b || b.classList.contains('pm-group')) return;
+      const o = recall('pm-opens', {}); o[b.dataset.key] = (o[b.dataset.key] || 0) + 1; keepIt('pm-opens', o);
+    });
     // A garden photo: see it big. A friend's app or character: they say something.
     page.addEventListener('click', e => {
       if (e.defaultPrevented || !e.target.closest) return;
@@ -1370,6 +1491,11 @@
       going = true; goTarget = n; cancelAnimationFrame(coast); cancelAnimationFrame(goAnim); vel.yaw = vel.tilt = 0;
       const z0 = cam.zoom, t0 = performance.now();
       page.classList.add('pm-going');
+      // Light pours out of the door as you fly through it.
+      { const q = lastP && doorAt[n] ? lastP(doorAt[n]) : null, warp = document.createElement('div');
+        warp.className = 'pm-warp'; warp.style.left = (q ? q.x : page.clientWidth / 2) + 'px'; warp.style.top = (q ? q.y - 30 : page.clientHeight / 2) + 'px';
+        warp.style.setProperty('--door', getComputedStyle(doors[n]).getPropertyValue('--door') || '#2ee3c7');
+        page.appendChild(warp); setTimeout(() => warp.remove(), 700); buzz(12); }
       const out = now => {
         if (!page.isConnected) return;
         const t = Math.min(1, (now - t0) / 220);
@@ -1431,12 +1557,116 @@
       if (window.pineSpace.act) window.pineSpace.act({ type: 'home_spots', spots: keep });
       layout(); place();
     };
+    page._marks(); page._sky();
+    // Arrange on request: the apps on this screen glide into a shape the owner picked. Undo puts them back.
+    const SHAPES = {
+      ring: n => { const out = []; for (const g of RINGS) for (let k = 0; k < g.n && out.length < n; k++) { const a = Math.ceil(k / 2) * (Math.PI * 2 / g.n) * (k % 2 ? 1 : -1); out.push({ x: Math.sin(a) * g.r, z: Math.cos(a) * g.r }); } return out; },
+      spiral: n => { const out = []; let rr = RINGS[0].r, a = 0; while (out.length < n) { out.push({ x: Math.sin(a) * rr, z: Math.cos(a) * rr }); a += 1.95 / rr; rr += 1.95 * 1.95 / (Math.PI * 2 * rr); } return out; },
+      rows: n => { const out = []; for (const z of [3.2, 1.25, -0.7, -2.65, -4.6, 5.15, -6.55]) for (const x of [0, -1.95, 1.95, -3.9, 3.9]) if (out.length < n && clearOfJoy(x, z) && Math.hypot(x, z) <= 6.95) out.push({ x, z }); return out; },
+    };
+    const saveSpots = () => { const keep = {}; tiles.forEach((b, q) => { if (where[q].screen === cur && b.dataset.key) keep[b.dataset.key] = [+where[q].x.toFixed(2), +where[q].z.toFixed(2)]; }); if (window.pineSpace.act) window.pineSpace.act({ type: 'home_spots', spots: keep }); };
+    const glideTo = () => { glideUntil = Date.now() + 1000; page.classList.add('pm-glide'); layout(); place(); setTimeout(() => page.classList.remove('pm-glide'), 1050); };
+    page._arrange = kind => {
+      if (lift || going || !page.isConnected) return false;
+      const shape = SHAPES[kind === 'kind' ? 'ring' : kind]; if (!shape) return false;
+      let mine = tiles.map((b, n) => n).filter(n => where[n].screen === cur && tiles[n].dataset.key);
+      if (!mine.length) return false;
+      const label = n => ((tiles[n].querySelector('span') || {}).textContent || '').toLowerCase();
+      if (kind === 'kind') { const K = ['joy', 'app', 'phone', 'web', 'group']; mine = mine.slice().sort((a, b) => K.indexOf(kindOf(tiles[a])) - K.indexOf(kindOf(tiles[b])) || label(a).localeCompare(label(b))); }
+      const was = mine.map(n => ({ key: tiles[n].dataset.key, x: where[n].x, z: where[n].z, a: where[n].a }));
+      const targets = shape(mine.length), edge = Math.max(reach, 6.95), edgeWas = reach, taken = doorAt.filter(Boolean).slice();
+      mine.forEach((n, k) => {
+        const t = targets[k] || { x: 0, z: RINGS[0].r }, free = openSpot(t.x, t.z, taken, edge) || { x: where[n].x, z: where[n].z };
+        where[n] = Object.assign({}, where[n], { x: free.x, z: free.z, a: Math.atan2(free.x, free.z) }); taken.push(where[n]);
+      });
+      reach = floors[cur].edge = Math.max(reach, ...mine.map(n => Math.hypot(where[n].x, where[n].z)));
+      arranged = { screen: cur, was, edge: edgeWas, until: Date.now() + 15000 };
+      saveSpots(); glideTo(); undoButton();
+      return true;
+    };
+    const undoButton = () => {
+      page.querySelectorAll('.pm-undo').forEach(e => e.remove());
+      if (!arranged || arranged.screen !== cur || Date.now() > arranged.until) return;
+      const u = document.createElement('button'); u.className = 'pm-undo'; u.textContent = 'Undo arrange';
+      ['pointerdown', 'pointerup'].forEach(n => u.addEventListener(n, e => e.stopPropagation()));
+      u.addEventListener('click', e => { e.stopPropagation(); const pg = live(); if (pg && pg._undo) pg._undo(); });
+      page.appendChild(u); setTimeout(() => u.remove(), Math.max(0, arranged.until - Date.now()));
+    };
+    page._undo = () => {
+      page.querySelectorAll('.pm-undo').forEach(e => e.remove());
+      const A = arranged; arranged = null;
+      if (!A || A.screen !== cur) return false;
+      A.was.forEach(o => { const n = tiles.findIndex(b => b.dataset.key === o.key); if (n >= 0 && where[n].screen === cur) where[n] = Object.assign({}, where[n], { x: o.x, z: o.z, a: o.a }); });
+      reach = floors[cur].edge = A.edge;
+      saveSpots(); glideTo(); say('Back where they were.', 1600);
+      return true;
+    };
+    undoButton();
+    page._resize = () => { sizes = new Map(); later(); };
+    // "Where is Calculator?": it pulses for a few seconds so the eye lands on it.
+    page._found = key => {
+      const b = tiles.find(b => b.dataset.key === key); if (!b) return false;
+      tiles.forEach(o => o.classList.remove('pm-found')); void b.offsetWidth; b.classList.add('pm-found');
+      setTimeout(() => b.classList.remove('pm-found'), 3600);
+      return true;
+    };
+    // Typing to Joy: the apps whose names match stay bright and the rest dim.
+    page._sift = text => {
+      const words = (text || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2);
+      let any = false;
+      tiles.forEach(b => {
+        const name = ((b.querySelector('span') || {}).textContent || '').toLowerCase().split(/\s+/);
+        const hit = words.length > 0 && words.some(w => name.some(n => n.startsWith(w)));
+        b.classList.toggle('pm-match', hit); any = any || hit;
+      });
+      page.classList.toggle('pm-sifting', any);
+      return any;
+    };
+    { const i = document.querySelector('#joy-input'); if (i && i.value) setTimeout(() => page.isConnected && page._sift(i.value), 0); }
+    // Apps that fit the moment glow softly: the day's plan and the sky in the morning.
+    { const h = hourNow(), morning = h >= 5 && h < 11;
+      tiles.forEach(b => b.classList.toggle('pm-moment', morning && (b.dataset.app === 'calendar' || b.dataset.app === 'weather'))); }
+    // Bring an app up front (only ever after the owner said yes): the open spot nearest the viewer. No other app moves.
+    page._front = key => {
+      const n = tiles.findIndex(b => b.dataset.key === key); if (n < 0) return false;
+      const free = openSpot(0, RINGS[0].r, standing(n), reach); if (!free) return false;
+      where[n] = Object.assign({}, where[n], { x: free.x, z: free.z, a: Math.atan2(free.x, free.z) });
+      const keep = {};
+      tiles.forEach((b, q) => { if (where[q].screen === where[n].screen && b.dataset.key) keep[b.dataset.key] = [+where[q].x.toFixed(2), +where[q].z.toFixed(2)]; });
+      if (window.pineSpace.act) window.pineSpace.act({ type: 'home_spots', spots: keep });
+      layout(); place(); page._face(key); page._found(key);
+      return true;
+    };
+    // Joy offers, the owner decides: "You open Notes most. Want it up front?"
+    page._offer = force => {
+      if (!page.isConnected || page.querySelector('.pm-offer') || lift || going) return false;
+      const opens = recall('pm-opens', {});
+      const here = tiles.map((b, n) => ({ b, n, c: opens[b.dataset.key] || 0 })).filter(o => where[o.n].screen === cur && o.b.dataset.key && !o.b.classList.contains('pm-group')).sort((a, b) => b.c - a.c);
+      const top = here[0]; if (!top || top.c < 12 || (here[1] && top.c < here[1].c * 1.5)) return false;
+      // Already about as near as anything: nothing to offer.
+      const near = o => Math.hypot(where[o.n].x, where[o.n].z - RINGS[0].r);
+      if (here.filter(o => o !== top && near(o) < near(top)).length < 2) return false;
+      if (!force && Date.now() - recall('pm-offer-at', 0) < 7 * 86400000) return false;
+      keepIt('pm-offer-at', Date.now());
+      const name = (top.b.querySelector('span') || {}).textContent || 'that app', key = top.b.dataset.key;
+      const card = document.createElement('div'); card.className = 'pm-offer'; card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', 'Joy has an idea');
+      const p = document.createElement('p'); p.textContent = `You open ${name} most. Want it up front?`; card.appendChild(p);
+      const done = () => card.remove();
+      [['Yes, move it', () => { done(); const pg = live(); if (pg && pg._front) pg._front(key); say('Done! ' + name + ' is up front.', 2200); }], ['No thanks', () => { done(); say('OK, it stays put.', 1600); }]].forEach(([text, fn], k) => {
+        const b = document.createElement('button'); b.textContent = text; if (!k) b.className = 'pm-yes'; b.addEventListener('click', e => { e.stopPropagation(); fn(); }); card.appendChild(b);
+      });
+      ['pointerdown', 'pointerup'].forEach(n => card.addEventListener(n, e => e.stopPropagation()));
+      page.appendChild(card); setTimeout(done, 20000);
+      return true;
+    };
+    // (Not under test automation, which asks for it itself; and only after a quiet moment at home.)
+    if (!navigator.webdriver) setTimeout(() => { if (page.isConnected && !document.querySelector('.p-sheet, .p-page') && !walking) page._offer(false); }, 4000);
     // Eyes follow the finger; now and then they look around by themselves.
     let idle = { x: 0, y: 0, until: 0 };
     const look = () => {
       if (!page.isConnected) return;
       const pu = bot.querySelector('.pm-pupils');
-      if (pu && !bot.classList.contains('pm-doze')) {
+      if (pu && !bot.classList.contains('pm-doze') && !page.classList.contains('pm-rest')) {
         let dx = 0, dy = 0;
         const now = Date.now();
         if (pointer && now - pointer.t < 2500) {
@@ -1449,7 +1679,7 @@
         }
         pu.style.transform = `translate(${dx.toFixed(2)}px,${dy.toFixed(2)}px)`;
       }
-      setTimeout(() => requestAnimationFrame(look), 60);
+      setTimeout(() => requestAnimationFrame(look), page.classList.contains('pm-rest') ? 800 : 60);
     };
     look();
     // Late at night, after a while untouched, the character dozes off; a touch wakes it.
@@ -1489,6 +1719,7 @@
         if (typeof cue.go === 'number' && cue.go !== cur && cue.go < doors.length) now()._go(cue.go);
         if (cue.near) setTimeout(() => now()._near(cue.near[0], cue.near[1]), 600);
         if (cue.face) setTimeout(() => now()._face(cue.face), cue.go !== undefined ? 650 : 0);
+        if (cue.find) setTimeout(() => now()._found(cue.find), cue.go !== undefined ? 900 : 250);
         if (cue.hello) setTimeout(() => now()._hello(said), 300);
       });
       if (cue.walk) pendingWalk = cue.walk;
@@ -1498,7 +1729,8 @@
       if (!pendingWalk || !page.isConnected || document.querySelector('.p-sheet')) return;
       const w = pendingWalk; pendingWalk = null; walk(w);
     }, 500);
-    else if (!greeted) setTimeout(() => { if (page.isConnected && !walking && !pendingWalk && !greeted && !document.querySelector('.p-sheet')) page._hello(); }, 900);
+    // (Never over your own words, or while it is already saying something.)
+    else if (!greeted) setTimeout(() => { if (page.isConnected && !walking && !pendingWalk && !greeted && !document.querySelector('.p-sheet') && !/pm-space-listening|pm-joy-talking/.test(document.documentElement.className) && !botEl.classList.contains('pm-saying')) page._hello(); }, 900);
 
     // Moods: cheer when ATOM finishes something, shiver when the battery is low.
     const note = document.querySelector('.pm-atomnote:not(.failed) b');
@@ -1593,6 +1825,35 @@
     const save = h('button', 'pm-stsave', 'Save');
     save.addEventListener('click', () => { const v = input.value.trim(); names[n] = v; act({ type: 'screen_name', page: n, name: v }); input.blur(); });
     row.appendChild(input); row.appendChild(save); sheet.appendChild(row);
+    // Arrange this screen's apps in a shape (Undo shows on the screen afterwards).
+    sheet.appendChild(h('p', 'pm-stlabel', 'Arrange ' + screenName(n)));
+    const ar = h('div', 'pm-stmore pm-starrange');
+    [['ring', '⭕ Rings'], ['spiral', '🌀 Spiral'], ['rows', '▦ Rows'], ['kind', '🎨 By kind']].forEach(([kind, text]) => {
+      const b = h('button', 'pm-stwear', text); b.dataset.shape = kind;
+      b.addEventListener('click', () => { m.remove(); const p = live(); if (p && p._arrange && p._arrange(kind)) say({ ring: 'Rings it is!', spiral: 'A spiral!', rows: 'Neat rows!', kind: 'Sorted by kind!' }[kind], 1800); });
+      ar.appendChild(b);
+    });
+    sheet.appendChild(ar);
+    // How big the icons and the names are.
+    sheet.appendChild(h('p', 'pm-stlabel', 'Size'));
+    [['icon', 'Icons'], ['name', 'Names']].forEach(([what, text]) => {
+      const row = h('label', 'pm-stsize'); row.appendChild(h('span', '', text));
+      const sl = h('input'); sl.type = 'range'; sl.id = 'pm-stsize-' + what; sl.min = SIZES[what][0]; sl.max = SIZES[what][1]; sl.step = 0.05; sl.value = looks()[what];
+      sl.addEventListener('input', () => { const l = looks(); l[what] = +sl.value; keepIt('pm-looks', l); const p = live(); if (p) { p.style.setProperty('--pm-' + what, l[what]); if (p._resize) p._resize(); } });
+      row.appendChild(sl); sheet.appendChild(row);
+    });
+    // Landmarks: decorations beyond the apps, to remember where things are.
+    sheet.appendChild(h('p', 'pm-stlabel', 'Landmarks on ' + screenName(n)));
+    const lm = h('div', 'pm-stmore pm-stmarks');
+    const drawMarks = () => {
+      lm.textContent = '';
+      const here = marksNow().filter(k => (k.s || 0) === n);
+      MARKS.forEach(e => { const b = h('button', 'pm-stwear pm-stmark-add', e); b.setAttribute('aria-label', 'Add ' + e); b.disabled = here.length >= 6;
+        b.addEventListener('click', () => { keepIt('pm-marks', marksNow().concat([{ e, a: +(eye.yaw + Math.PI + here.length * 0.5).toFixed(2), s: n }])); const p = live(); if (p && p._marks) p._marks(); drawMarks(); }); lm.appendChild(b); });
+      here.forEach(k => { const b = h('button', 'pm-stwear pm-stmark-del', k.e + ' ✕'); b.setAttribute('aria-label', 'Remove ' + k.e);
+        b.addEventListener('click', () => { const left = marksNow(); const at = left.findIndex(o => o.e === k.e && o.a === k.a && (o.s || 0) === n); if (at >= 0) left.splice(at, 1); keepIt('pm-marks', left); const p = live(); if (p && p._marks) p._marks(); drawMarks(); }); lm.appendChild(b); });
+    };
+    drawMarks(); sheet.appendChild(lm);
     // Memories and friends.
     sheet.appendChild(h('p', 'pm-stlabel', 'Memories and friends'));
     const mf = h('div', 'pm-stmore');
@@ -1609,7 +1870,19 @@
     tb.addEventListener('change', () => { tiltOn = tb.checked; try { localStorage.setItem('pm-tilt', tiltOn ? '1' : '0'); } catch (_) {} if (!tiltOn) { par.y = 0; par.t = 0; tiltBase = null; const p = live(); if (p && p._later) p._later(); } });
     tl.appendChild(tb); tl.appendChild(h('span', '', 'Tilt the phone to look around'));
     sheet.appendChild(tl);
-    sheet.appendChild(h('p', 'pm-sttip', 'Or just ask Joy: "make me a travel screen", "make this screen neon", "be a fox", "put on a crown", "make it snow". Rub me to tickle me, tap me twice to dance, shake the phone to tidy up.'));
+    const cl = h('label', 'pm-sttilt pm-stcalm');
+    const cb = h('input'); cb.type = 'checkbox'; cb.id = 'pm-stcalm'; cb.checked = calmNow();
+    cb.addEventListener('change', () => { keepIt('pm-calm', cb.checked); feel(); const p = live(); if (p && p._later) p._later(); });
+    cl.appendChild(cb); cl.appendChild(h('span', '', 'Calm mode: less motion'));
+    sheet.appendChild(cl);
+    if (window.pineAlong) {
+      const al = h('label', 'pm-sttilt pm-stalong');
+      const ab = h('input'); ab.type = 'checkbox'; ab.id = 'pm-stalong'; ab.checked = pineAlong.on();
+      ab.addEventListener('change', () => pineAlong.set(ab.checked));
+      al.appendChild(ab); al.appendChild(h('span', '', 'Joy comes along into apps'));
+      sheet.appendChild(al);
+    }
+    sheet.appendChild(h('p', 'pm-sttip', 'Or just ask Joy: "make me a travel screen", "make this screen neon", "be a fox", "put on a crown", "make it snow". Rub me to tickle me, tap me to talk, say "dance for me", shake the phone to tidy up.'));
     const done = h('button', 'pm-stdone', 'Done');
     const close = () => m.remove();
     done.addEventListener('click', close);
@@ -1631,7 +1904,9 @@
     });
     t.appendChild(leg);
     // The way out to the regular screen, in plain sight (it is also in the + menu).
-    const sw = document.createElement('button'); sw.className = 'pm-edit-style pm-sswitch'; sw.dataset.classic = '1'; sw.textContent = '⇄ Regular screen'; t.appendChild(sw);
+    const sw = document.createElement('button'); sw.className = 'pm-edit-style pm-sswitch'; sw.dataset.classic = '1'; sw.textContent = '⇄ Regular screen';
+    const row = document.createElement('div'); row.appendChild(sw); t.appendChild(row);
+    if (window.pinePlay) { const pl = document.createElement('button'); pl.className = 'pm-plopen'; pl.textContent = '🎮 Play'; row.appendChild(pl); }
     h.appendChild(t);
     const c = document.createElement('div'); c.className = 'pm-schips';
     const chip = (cls, label, extra) => { const x = document.createElement('button'); x.className = cls; x.textContent = label; Object.assign(x.dataset, extra || {}); c.appendChild(x); return x; };
@@ -1654,14 +1929,23 @@
     svg.replaceWith(talk); talk.appendChild(svg); talk.appendChild(document.createTextNode('Talk'));
   }
 
-  window.pineSpace = { build, header, askBar, dock, studio, joyFace, worlds: WORLDS,
+  if (window.pinePlay) Object.assign(pinePlay.hooks, { dance: () => dance(), postcard: () => postcard(), dress: () => studio(),
+    snow: () => { sky.force = 'snow'; sky.forceUntil = Date.now() + 90000; stirAt = Date.now(); say('Let it snow!', 1800); } });
+  window.pineSpace = { focusing: () => Date.now() < focusUntil, build, header, askBar, dock, studio, joyFace, worlds: WORLDS,
     say: (text, ms, long) => say(text, ms, long),
     // Joy is working out an answer to something said to the character.
     thinking: on => { if (!botEl) return; botEl.classList.toggle('pm-thinking', !!on); clearTimeout(botEl._think); if (on) botEl._think = setTimeout(() => botEl.classList.remove('pm-thinking'), 20000); },
     me: () => ({ avatar: avatarId, outfit }),
     // For tests and demos: { hour, weather } ("snow", "rain"...; null puts back the real ones).
-    debug: o => { if ('hour' in o) sky.hour = o.hour; if ('weather' in o) { sky.force = o.weather; sky.forceUntil = o.weather ? Date.now() + 3600000 : 0; } const p = live(); if (p && p._place) p._place(); return { sky: phase(hourNow()), weather: weatherKind(), yaw: eye.yaw }; },
+    debug: o => { if (o.opens) keepIt('pm-opens', o.opens); if (o.sky) keepIt('pm-skyphoto', o.sky); if ('idle' in o) stirAt = Date.now() - o.idle; if (o.pace) o.pace.forEach(tempo); if ('calm' in o) keepIt('pm-calm', o.calm); if ('lite' in o) pace.lite = !!o.lite; feel(); if ('hour' in o) sky.hour = o.hour; if ('weather' in o) { sky.force = o.weather; sky.forceUntil = o.weather ? Date.now() + 3600000 : 0; } const p = live(); if (p && p._place) p._place(); return { sky: phase(hourNow()), weather: weatherKind(), yaw: eye.yaw, tilt: eye.tilt, zoom: eye.zoom, calm: calmNow(), lite: pace.lite, rest: resting() }; },
+    calm: calmNow,
     shake: () => shook(),
+    arrange: kind => { const p = live(); return !!(p && p._arrange && p._arrange(kind)); },
+    undo: () => { const p = live(); return !!(p && p._undo && p._undo()); },
+    found: key => { const p = live(); return !!(p && p._found && p._found(key)); },
+    sift: text => { const p = live(); return !!(p && p._sift && p._sift(text)); },
+    offer: () => { const p = live(); return !!(p && p._offer && p._offer(true)); },
+    shoot: () => { const p = live(); return !!(p && p._shoot && p._shoot()); },
     plane: key => plane(key),
     plant: () => plant(),
     postcard: id => { postcard(id); },
@@ -1669,6 +1953,8 @@
     morning: () => { morningShow(true); },
     focus: min => min > 0 ? startFocus(min) : endFocus(true),
     screen: () => cur,
+    // Back from an app: the view starts a little closer in and glides out to where it was.
+    arrive: () => { eye.zoom = cam.zoom * 1.3; const p = live(); if (p && p._later) p._later(); },
     go: n => { const p = document.querySelector('.pm-spacepage'); if (p && p._go) p._go(n); else cur = n; },
     face: key => { const p = document.querySelector('.pm-spacepage'); return !!(p && p._face && p._face(key)); } };
 })();

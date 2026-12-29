@@ -4,6 +4,7 @@
 // action off the UI thread and answers by calling pine.render(html).
 (function () {
   const root = document.getElementById('pine-root');
+  let dialNext = null;    // a number another app wants dialled, for when the keypad is up
   let dial = '';          // dialer digits live here; the Rust screen doesn't keep them
   let busy = false;
   let pending = null;    // which action the next render answers
@@ -20,10 +21,33 @@
     return false;
   }
 
+  let called = null;   // the app button the next screen answers, for the character in the app
   function send(action) {
     if (busy) { if (action.type !== 'refresh') queue.push(action); return; }
-    busy = true; pending = action.type;
+    busy = true; pending = action.type; called = action.type === 'app_call' ? action : null;
     if (transport(JSON.stringify(action)) === false) { busy = false; pending = null; }
+  }
+
+  // Stop: the job ends before its next step. It goes around the queue the job itself is waiting in.
+  const stopNow = window.PineAndroid && window.PineAndroid.stop ? () => window.PineAndroid.stop() : window.pineTestStop ? () => window.pineTestStop() : null;
+  let stopSoon = 0;
+  function stopButton(dots) {
+    if (!stopNow || !dots || !dots.isConnected || dots.querySelector('.p-stop')) return;
+    const b = document.createElement('button');
+    b.className = 'p-stop'; b.textContent = 'Stop';
+    b.addEventListener('click', e => { e.stopPropagation(); b.disabled = true; b.textContent = 'Stopping…'; stopNow(); });
+    dots.appendChild(b);
+  }
+  // A step of the job in progress ("Text Mom…"): listed under "Thinking…", the newest one live.
+  function step(text) {
+    const dots = root.querySelector('.p-chat .p-dots');
+    if (!dots || !text) return;
+    if (!dots.querySelector('.p-steps')) { dots.textContent = 'Working on it…'; const l = document.createElement('ol'); l.className = 'p-steps'; dots.appendChild(l); }
+    const list = dots.querySelector('.p-steps');
+    list.querySelectorAll('li').forEach(li => li.classList.add('done'));
+    const li = document.createElement('li'); li.textContent = text; list.appendChild(li);
+    stopButton(dots);
+    const chat = root.querySelector('.p-chat'); if (chat) chat.scrollTop = chat.scrollHeight;
   }
 
   function thinking(you) {
@@ -33,6 +57,8 @@
     if (you && you.indexOf('joy://pair') >= 0) you = '📷 Scanned the code from JoyCreate';
     if (you) { const d = document.createElement('div'); d.className = 'p-msg you'; d.textContent = you; chat.appendChild(d); }
     const t = document.createElement('div'); t.className = 'p-msg joy p-dots'; t.textContent = 'Thinking…'; chat.appendChild(t);
+    // One big Stop while Joy works (it shows once she has been at it for a moment, or a step has started).
+    clearTimeout(stopSoon); stopSoon = setTimeout(() => stopButton(t), 2500);
     chat.scrollTop = chat.scrollHeight;
     root.querySelectorAll('.p-confirm').forEach(c => c.remove());
   }
@@ -49,11 +75,31 @@
   function showDial() {
     const n = root.querySelector('.p-number');
     if (!n) { dial = ''; return; }
+    if (dialNext) { if (Date.now() - dialNext.at < 8000) dial = dialNext.number; dialNext = null; }
     if (dial) n.textContent = dial;
     // All digits deleted: the hint comes back here (a redraw is skipped while a finger is down).
-    else if (!n.querySelector('.p-hint')) n.innerHTML = '<span class="p-hint">' + (root.querySelector('.p-call.end') ? 'In call' : 'Enter a number') + '</span>';
-    const call = root.querySelector('.p-call:not(.end)');
-    if (call) call.disabled = !dial;
+    else if (!n.querySelector('.p-hint')) n.innerHTML = '<span class="p-hint">' + 'Enter a number' + '</span>';
+    const pad = root.querySelector('.p-dialer'), call = root.querySelector('.p-dialer .p-call');
+    if (call) call.disabled = !dial && !pad.dataset.last;
+    matches(pad);
+  }
+
+  // Who the digits typed so far could be: part of a number, or a name spelled on the keys.
+  const KEYS = ['', '', 'abc', 'def', 'ghi', 'jkl', 'mno', 'pqrs', 'tuv', 'wxyz'];
+  const onKeys = s => [...s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')].map(c => { const k = KEYS.findIndex(l => l.includes(c)); return k > 0 ? k : /\d/.test(c) ? c : ' '; }).join('');
+  let people = { from: null, list: [] };
+  function matches(pad) {
+    const box = pad && pad.querySelector('.p-match');
+    if (!box) return;
+    const typed = dial.replace(/\D/g, '');
+    if (people.from !== pad.dataset.people) { let list = []; try { list = JSON.parse(pad.dataset.people || '[]'); } catch (_) {} people = { from: pad.dataset.people, list: list.map(p => ({ ...p, digits: p.number.replace(/\D/g, ''), keys: ' ' + onKeys(p.name) })) }; }
+    const hit = typed.length < 2 ? null : people.list.find(p => p.keys.includes(' ' + typed)) || people.list.find(p => p.digits.includes(typed));
+    box.textContent = '';
+    if (!hit) return;
+    const b = document.createElement('button'), n = document.createElement('b'), s = document.createElement('span');
+    b.className = 'p-hit'; b.dataset.number = hit.number; n.textContent = hit.name; s.textContent = hit.number;
+    b.setAttribute('aria-label', 'Call ' + hit.name);
+    b.append(n, s); box.append(b);
   }
 
   // Home screens: the app writes every tile into one grid; this lays them out over the
@@ -86,6 +132,7 @@
     groups = {};
     if (!holder || !apps) { openGroup = null; root.classList.remove('pm-on-today'); return; }
     let layout; try { layout = JSON.parse(holder.dataset.layout); } catch (_) { return; }
+    if (window.pineAlong) pineAlong.know(layout);
     const tiles = {}, order = [], used = {}, hidden = new Set(layout.hidden || []);
     // Tiles the owner took off the home screen go (All apps still has them).
     Array.from(apps.children).forEach(b => { const k = keyOf(b); if (k && hidden.has(k)) { b.remove(); return; } if (k) { tiles[k] = b; order.push(k); b.dataset.key = k; } });
@@ -123,6 +170,7 @@
     // Joy Space (space.js): every screen's tiles float in one space around ATOM.
     let space = null;
     classicNow = !!layout.classic;
+    playCue(holder);
     if (window.pineSpace && !classicNow) try {
       const glance = {};
       root.querySelectorAll('.p-glance .p-chip[data-open]').forEach(c => { glance[c.dataset.open] = c.textContent.trim(); });
@@ -186,6 +234,26 @@
     editUi();
   }
 
+  // A game or fireworks Joy was asked for: shown once, over Joy Space or the regular screens.
+  let playSeq = 0;
+  function playCue(holder) {
+    if (!window.pinePlay) return;
+    let c = null; try { c = JSON.parse(holder.dataset.cue || 'null'); } catch (_) {}
+    if (!c || c.seq <= playSeq || Date.now() - c.seq > 120000) return;
+    playSeq = c.seq;
+    if (c.play) setTimeout(() => pinePlay.open(c.play, c.hello), 150);
+    if (c.fireworks) setTimeout(() => pinePlay.fireworks({ words: c.words || '' }), 150);
+  }
+
+  // What sits over the home screen by itself (the + menu, Dress up, a photo, a postcard, a game).
+  // Android's Back and Home close it. True if something was open.
+  function closeOver() {
+    let any = !!(window.pinePlay && pinePlay.close());
+    document.querySelectorAll('.pm-studio, .pm-lightbox, .pm-postcard').forEach(e => { e.remove(); any = true; });
+    if (editing || picking) { editing = false; picking = null; editUi(); any = true; }
+    return any;
+  }
+
   // "+" beside the screen dots: add a screen or make a group by tapping an app.
   let editing = false, picking = null;
   // The owner chose the regular screens over Joy Space (home.json `classic`).
@@ -200,6 +268,7 @@
         '<button class="pm-all pm-edit-add primary">Add an app</button><button class="pm-edit-screen">Add a screen</button><button class="pm-edit-group">Make a group</button>' +
         (window.pineSpace && !classicNow ? '<button class="pm-edit-studio">Avatar, world and name</button>' : '') +
         (window.pineSpace ? (classicNow ? '<button class="pm-edit-style" data-classic="0">✨ Use Joy Space</button>' : '<button class="pm-edit-style" data-classic="1">Use the regular screen</button>') : '') +
+        (window.pinePlay ? '<button class="pm-plopen">🎮 Play with Joy</button>' : '') +
         '<p class="pm-etip">Any time: press and hold an app, then drag it where you want it (onto a door for another screen). Let go without moving for more: groups, or take it off.</p>' +
         '<button class="pm-editx">Close</button></div>';
       root.appendChild(m);
@@ -321,6 +390,11 @@
   // Held longer than half a minute: a lost button-up, not a hand on the screen.
   const holding = () => fingerDown || (mouseDown && Date.now() - mouseDown < 30000);
 
+  // All apps still rolling after a flick: a redraw would stop it dead.
+  let rolled = 0;
+  addEventListener('scroll', e => { if (e.target.classList && e.target.classList.contains('pm-dgrid')) rolled = Date.now(); }, { passive: true, capture: true });
+
+  let listTop = 0;   // where the list in Messages was when a conversation opened
   const blobWait = [];   // pine.blob asks waiting for their answer, in order
   window.pine = {
     render(html) {
@@ -341,7 +415,7 @@
       // redrawing would drop the scroll position and bring the keyboard back.
       if (quiet && html === last) { clock(); busy = false; if (queue.length) send(queue.shift()); return; }
       // Nor while a finger is down or has just lifted: swapping the page then loses the tap.
-      if (quiet && (holding() || Date.now() - fingerUp < 400)) { clock(); busy = false; if (queue.length) send(queue.shift()); return; }
+      if (quiet && (holding() || Date.now() - fingerUp < 400 || Date.now() - rolled < 250)) { clock(); busy = false; if (queue.length) send(queue.shift()); return; }
       last = html;
       const oldChat = root.querySelector('.p-chat');
       const chatTop = oldChat ? oldChat.scrollTop : 0;
@@ -353,10 +427,23 @@
       const kept = a && root.contains(a) && a.id ? { id: a.id, start: a.selectionStart, end: a.selectionEnd } : null;
       const scroller = root.querySelector('.p-page-body');
       const scrollTop = scroller ? scroller.scrollTop : 0;
+      const apps = root.querySelector('.pm-dgrid'), appsTop = apps ? apps.scrollTop : 0;
+      // A conversation in Messages: opens at its newest message and stays there as more come,
+      // unless the owner scrolled up to read. Going back, the list is where it was.
+      const talk = root.querySelector('.m-thread'), talkId = talk ? talk.dataset.thread : null;
+      const atEnd = scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
       const appDrafts = window.pineApps ? window.pineApps.save(root) : null;
+      const oldPage = root.querySelector('.p-page'), oldScreen = quiet ? null : root.querySelector(':scope > .p-screen'), wasHome = !!root.querySelector('#pm-home');
+      if (oldScreen) oldScreen.remove();
       root.innerHTML = html;
+      fly(oldPage, oldScreen, wasHome, quiet);
       if (window.pineApps) window.pineApps.restore(root, appDrafts);
       const body = root.querySelector('.p-page-body'); if (body) body.scrollTop = scrollTop;
+      const talkNow = root.querySelector('.m-thread');
+      if (body && talkNow) {
+        if (talkNow.dataset.thread !== talkId) { if (!talkId) listTop = scrollTop; body.scrollTop = body.scrollHeight; }
+        else if (atEnd) body.scrollTop = body.scrollHeight;
+      } else if (body && talkId) body.scrollTop = root.querySelector('.m-row') ? listTop : 0;
       const again = root.querySelector('#joy-input');
       // The keyboard comes up when the owner taps the box, not by itself (the mic is right there).
       if (again) { again.value = draft; if (focused) again.focus(); }
@@ -369,16 +456,28 @@
       if (handOpen !== null) { const h = root.querySelector('.pm-hand'); if (h) h.open = handOpen; }
       if (kept && kept.id && kept.id !== 'joy-input') { const el = root.querySelector('#' + kept.id); if (el) { el.focus(); try { el.setSelectionRange(kept.start, kept.end); } catch (_) {} } }
       clock(); showDial(); arrange(); drawer();
+      // Someone is calling: the game gets out of the way.
+      if (window.pinePlay) { if (root.querySelector('.p-callbar.ringing')) pinePlay.shut(); pinePlay.newYear(); }
+      // All apps was open already: it stays where the owner scrolled to, and doesn't slide in again.
+      const appsNow = apps && root.querySelector('.pm-dgrid');
+      if (appsNow) { appsNow.closest('.pm-drawer').style.animation = 'none'; appsNow.scrollTop = appsTop; }
       if (window.pineSpace) try { pineSpace.joyFace(root); } catch (_) {}
+      if (window.pineAlong) try { pineAlong.place(root, answered === 'app_call' ? called : null, quiet); } catch (_) {}
       voice.after(answered);
       if (waitingBlob) { pending = 'blob'; return; }
       busy = false;
       if (queue.length) send(queue.shift());
     },
     send,
+    // Android's Back and Home buttons: a picture on the whole screen closes first.
+    back() { if (!(window.pineApps && window.pineApps.closeViewer()) && !closeOver()) send({ type: 'back' }); },
+    home() { if (window.pineApps) window.pineApps.closeViewer(); closeOver(); if (root.querySelector('.p-page, .p-sheet, .pm-drawer, .pm-gsheet, .pm-mscrim')) { voice.closed(); send({ type: 'home' }); } },
     // Asks the app for data (pdf.js, a PDF's bytes); resolves with its JSON answer.
     blob: a => new Promise(res => { blobWait.push(res); send(Object.assign({}, a, { type: 'blob' })); }),
     ask: (text, quiet) => ask(text, quiet),
+    step,
+    // A phone number tapped in another app: on the keypad, for the owner to call.
+    dial(number) { dialNext = number ? { number, at: Date.now() } : null; this.home(); send({ type: 'open', app: 'phone' }); send({ type: 'app_call', method: 'phone.tab', args: { tab: 'keypad' } }); },
     // Another app shared text or a link with Joy: open Joy with it in the message box.
     shared(text) { shared = String(text); send({ type: 'open_joy' }); },
   };
@@ -391,7 +490,7 @@
     if (!text) return;
     if (i) i.value = '';
     thinking(text);
-    send({ type: 'ask', text, here: window.pineSpace ? pineSpace.screen() : 0, quiet: !!quiet });
+    send({ type: 'ask', text, here: window.pineSpace ? pineSpace.screen() : 0, quiet: !!quiet, aloud: voice.aloud() });
   }
 
   // Talking to Joy, like Siri: tap the mic to speak, Joy answers out loud.
@@ -404,7 +503,9 @@
       : window.pineTestVoice ? c => window.pineTestVoice(JSON.stringify(c))
       : null;
     // `space`: talking to the character in Joy Space (tap it once): no chat box, it listens and answers out loud.
-    const st = { speak: true, wake: false, available: !!native, listening: false, talking: false, turn: false, voices: null, voice: '', asked: false, space: false, said: '' };
+    const st = { speak: true, wake: false, over: true, available: !!native, listening: false, talking: false, turn: false, voices: null, voice: '', asked: false, space: false, said: '', heardAt: 0 };
+    // The phone's own voice can say an answer a sentence at a time, as it arrives (Android: Voice.kt `part`).
+    const early = !!(window.PineAndroid && window.PineAndroid.voice) || !!window.pineTestEarly;
     const inSpace = () => st.space && !root.querySelector('.p-sheet');
     const bubble = (text, ms) => { if (window.pineSpace && pineSpace.say) pineSpace.say(text, ms, true); };
     const MIC = 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3';
@@ -454,6 +555,14 @@
           for (const v of list) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.label; pick.appendChild(o); }
         }
         pick.value = st.voice;
+        // Start talking while Joy is speaking and she stops to listen (Android).
+        if (early && !form.querySelector('#joy-over')) {
+          const l = document.createElement('label');
+          l.className = 'pm-voice pm-over';
+          l.innerHTML = '<input type="checkbox" id="joy-over"> Stop and listen when I talk over Joy';
+          form.insertBefore(l, form.querySelector('.pm-btns') || null);
+        }
+        const over = form.querySelector('#joy-over'); if (over) over.checked = st.over;
       }
       const input = root.querySelector('#joy-input');
       if (input) input.placeholder = st.listening ? 'Listening…' : 'Message Joy';
@@ -471,9 +580,34 @@
     }
 
     function talking(on) { document.documentElement.classList.toggle('pm-joy-talking', !!on); }
-    function listen() { if (!st.available) return; st.listening = true; say({ do: 'listen' }); decorate(); }
+    function listen() { if (!st.available) return; unfill(); st.listening = true; say({ do: 'listen' }); decorate(); }
     function stop() { st.listening = false; say({ do: 'stop' }); decorate(); }
-    function idle() { st.listening = false; st.turn = false; decorate(); if (st.wake) say({ do: 'wake' }); }
+    // Asked out loud and the answer takes a moment: Joy says something short first (quick.js), and
+    // the answer waits for her to finish the phrase. Never for a typed question.
+    const fill = { timer: 0, saying: false, then: null };
+    function unfill() { clearTimeout(fill.timer); fill.saying = false; fill.then = null; }
+    function fillIn(said) {
+      unfill();
+      const q = window.pineQuick;
+      if (!q || !st.speak || !/^en/i.test(navigator.language || 'en')) return;
+      const go = again => {
+        const text = st.turn && st.speak && !st.listening && !fill.saying && q.pick(said, again);
+        if (!text) return;
+        fill.saying = true;
+        if (inSpace()) bubble(text, 6000);
+        say({ do: 'speak', text, fill: true });
+        fill.timer = setTimeout(() => { fill.saying = false; go(true); }, q.still);
+      };
+      fill.timer = setTimeout(() => go(false), q.wait);
+    }
+    function speakUp(text) {
+      const out = () => { unfill(); st.talking = true; say({ do: 'speak', text }); };
+      if (!fill.saying) return out();
+      clearTimeout(fill.timer);
+      // If the phone never says the phrase is over, the answer comes anyway.
+      fill.then = out; fill.timer = setTimeout(out, 5000);
+    }
+    function idle() { unfill(); st.listening = false; st.turn = false; decorate(); if (st.wake) say({ do: 'wake' }); }
 
     return {
       decorate,
@@ -488,7 +622,7 @@
           if ((st.turn || quiet) && said) {
             st.said = said;
             bubble(said, Math.max(3500, Math.min(14000, said.length * 70)));
-            if (st.turn && st.speak) { st.talking = true; talking(true); say({ do: 'speak', text: said }); return; }
+            if (st.turn && st.speak) { talking(true); speakUp(said); return; }
           }
           if (st.space && st.turn) return idle();
           st.turn = false;
@@ -497,7 +631,7 @@
         st.quiet = false;
         if (!st.turn) return;
         const text = reply();
-        if (st.speak && text) { st.talking = true; say({ do: 'speak', text }); }
+        if (st.speak && text) speakUp(text);
         else idle();
       },
       tap() { if (st.listening) stop(); else { st.turn = false; st.space = false; say({ do: 'hush' }); listen(); } },
@@ -516,24 +650,27 @@
         say({ do: 'hush' }); listen();
       },
       resume() { if (st.wake && !st.listening) say({ do: 'wake' }); },
-      toggleSpeak() { st.speak = !st.speak; say({ do: 'set', speak: st.speak }); decorate(); },
+      toggleSpeak() { st.speak = !st.speak; if (!st.speak) unfill(); say({ do: 'set', speak: st.speak }); decorate(); },
       pickVoice(id) { st.voice = id; say({ do: 'set', voice: id }); },
+      setOver(on) { st.over = !!on; say({ do: 'set', over: st.over }); },
+      // Asked out loud, with a spoken answer coming: the answer may be said as it arrives.
+      aloud: () => early && st.turn && st.speak,
       toggleWake() { st.wake = !st.wake; say({ do: 'set', wake: st.wake }); if (st.wake) say({ do: 'wake' }); decorate(); },
-      closed() { talking(false); st.space = false; if (st.listening || st.talking) { st.listening = false; st.talking = false; st.turn = false; say({ do: 'stop' }); say({ do: 'hush' }); } },
+      closed() { unfill(); talking(false); st.space = false; if (st.listening || st.talking) { st.listening = false; st.talking = false; st.turn = false; say({ do: 'stop' }); say({ do: 'hush' }); } },
       quietAsk() { st.quiet = true; },
-      typed() { if (st.listening) stop(); st.turn = false; },
+      typed() { unfill(); if (st.listening) stop(); st.turn = false; },
       event(json) {
         const ev = typeof json === 'string' ? JSON.parse(json) : json;
         // The character's mouth moves while Joy talks.
         if (ev.type === 'speaking') talking(true);
         else if (ev.type === 'spoken' || ev.type === 'idle' || ev.type === 'error') talking(false);
-        if ('speak' in ev) { st.speak = ev.speak; st.wake = ev.wake; st.available = ev.available; }
+        if ('speak' in ev) { st.speak = ev.speak; st.wake = ev.wake; st.available = ev.available; if ('over' in ev) st.over = ev.over; }
         switch (ev.type) {
           case 'ready': if (st.wake && !st.listening && !st.talking) say({ do: 'wake' }); break;
           case 'listening': st.listening = true; break;
           case 'partial': { const i = root.querySelector('#joy-input'); if (i) i.value = ev.text; if (inSpace() && ev.text) bubble(ev.text + '...', 6000); break; }
           case 'heard': {
-            st.listening = false; st.turn = true; decorate();
+            st.listening = false; st.turn = true; st.heardAt = Date.now(); decorate(); fillIn(ev.text);
             if (inSpace()) { bubble(ev.text, 4000); if (window.pineSpace && pineSpace.thinking) pineSpace.thinking(true); pine.ask(ev.text, true); return; }
             if (!root.querySelector('.p-sheet')) send({ type: 'open_joy' });
             pine.ask(ev.text);
@@ -542,7 +679,7 @@
           case 'wake': st.space = false; if (!root.querySelector('.p-sheet')) send({ type: 'open_joy' }); st.listening = true; break;
           case 'idle': return idle();
           case 'error': {
-            st.listening = false; st.turn = false;
+            unfill(); st.listening = false; st.turn = false;
             if (inSpace()) { st.space = false; bubble(/no match|didn't catch|not hear/i.test(ev.message || '') ? "I didn't catch that. Tap me to try again." : (ev.message || 'Hmm, the mic stopped.'), 3500); break; }
             const chat = root.querySelector('.p-chat');
             if (chat && ev.message) { const d = document.createElement('div'); d.className = 'p-msg joy'; d.textContent = ev.message; chat.appendChild(d); chat.scrollTop = chat.scrollHeight; }
@@ -550,7 +687,15 @@
           }
           case 'voices': st.voices = ev.voices; st.voice = ev.current || ''; st.asked = false; break;
           case 'speaking': st.talking = true; break;
+          // The answer has begun, a sentence at a time: no more "one second" phrases.
+          case 'stream': unfill(); st.talking = true; talking(true); break;
+          // Joy's voice is coming out now: how long that took from the end of your words (Settings > How fast Joy is).
+          case 'aloud': if (!ev.fill && st.heardAt) { const wait = Date.now() - st.heardAt; st.heardAt = 0; send({ type: 'timed', wait }); } break;
+          // You talked over Joy: she stopped, and is listening.
+          case 'barge': unfill(); st.talking = false; st.turn = false; talking(false); break;
           case 'spoken': {
+            // Only the short phrase is over: now the answer, or keep waiting for it.
+            if (fill.saying) { fill.saying = false; const then = fill.then; if (then) then(); break; }
             st.talking = false;
             if (st.listening) break; // you tapped the mic while Joy was talking
             // Like Siri: when Joy asks you something back, listen for the answer.
@@ -567,9 +712,67 @@
   })();
   window.pineVoice = voice;
 
+  // Where the last tapped app's icon is: a page that opens flies out of it, and Back flies into it.
+  let flyFrom = null, pageFrom = null, picSheet;
+  root.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.p-app, .pm-sapp, .pm-aapp');
+    if (!b) return;
+    const r = (b.querySelector('i') || b).getBoundingClientRect(), o = root.getBoundingClientRect();
+    flyFrom = { x: r.left + r.width / 2 - o.left, y: r.top + r.height / 2 - o.top, t: Date.now() };
+  }, true);
+  const calm = () => window.pineSpace && window.pineSpace.calm ? window.pineSpace.calm() : !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  // A picture of the screen that just went, for a moment: the home screen behind an app that is
+  // opening, or the app shrinking back into its icon. It sits apart from the page (a closed shadow
+  // root, with the page's own styles), so nothing in it can be tapped, found or mistaken for the real screen.
+  function picture(el, over, ms) {
+    const screen = root.querySelector(':scope > .p-screen');
+    if (!screen || !el || !Element.prototype.attachShadow || typeof CSSStyleSheet !== 'function' || !CSSStyleSheet.prototype.replaceSync) return null;
+    try {
+      if (!picSheet) { picSheet = new CSSStyleSheet(); picSheet.replaceSync([...document.querySelectorAll('style')].map(t => t.textContent).join('\n')); }
+      const host = document.createElement('div'); host.className = 'pm-pic' + (over ? ' pm-pic-over' : ''); host.setAttribute('aria-hidden', 'true'); host.inert = true;
+      const shadow = host.attachShadow({ mode: 'closed' });
+      shadow.adoptedStyleSheets = [picSheet];
+      el.style.position = 'absolute'; el.style.inset = '0';
+      shadow.appendChild(el); screen.appendChild(host);
+      setTimeout(() => host.remove(), ms);
+      return host;
+    } catch (_) { return null; }
+  }
+  function fly(oldPage, oldScreen, wasHome, quiet) {
+    const now = root.querySelector('.p-page');
+    if (quiet || !!now === !!oldPage || calm()) return;
+    if (now) {
+      pageFrom = flyFrom && Date.now() - flyFrom.t < 4000 ? flyFrom : null;
+      // Only over the home screen it was tapped on, which stays in view behind it.
+      if (!pageFrom || !oldScreen || !wasHome || !picture(oldScreen, false, 340)) return;
+      now.style.setProperty('--fx', pageFrom.x + 'px'); now.style.setProperty('--fy', pageFrom.y + 'px');
+      now.classList.add('pm-flyin');
+      now.addEventListener('animationend', e => { if (e.target === now) now.classList.remove('pm-flyin'); });
+      return;
+    }
+    // Back: the app shrinks into its icon, over the home screen.
+    if (root.querySelector('#pm-home') && pageFrom && oldScreen) {
+      const frame = oldScreen.cloneNode(false);
+      frame.style.background = 'none'; frame.appendChild(oldPage);
+      oldPage.style.setProperty('--fx', pageFrom.x + 'px'); oldPage.style.setProperty('--fy', pageFrom.y + 'px');
+      oldPage.classList.add('pm-flyout');
+      if (picture(frame, true, 280) && window.pineSpace && pineSpace.arrive) pineSpace.arrive();
+    }
+    pageFrom = null;
+  }
   root.addEventListener('click', e => {
     const b = e.target.closest('button, .p-scrim');
-    if (!b || b.disabled) return;
+    if (!b) {
+      // A tap anywhere on a notification opens what it is about. Its buttons and reply box keep
+      // their own jobs, and so does a swipe that happened to start on it.
+      const note = !e.target.closest('label, input, textarea, select') && e.target.closest('.p-note[data-id], [data-note]');
+      if (!note || held || editing || picking) return;
+      return send(note.dataset.note ? { type: 'note_open', key: note.dataset.note } : { type: 'note_open', id: +note.dataset.id });
+    }
+    if (b.disabled) return;
+    // The character at the top of an app: talk to it, like on the home screen.
+    if (b.matches('.pm-along')) return voice.start();
+    if (b.matches('.pm-plopen')) { editing = false; editUi(); return pinePlay.open('menu'); }
     if (b.matches('.pm-dotadd')) { editing = true; picking = null; return editUi(); }
     if (b.matches('.pm-editx')) { editing = false; return editUi(); }
     if (b.matches('.pm-edit-screen, .pm-edit-group')) {
@@ -599,7 +802,7 @@
     if (b.matches('.pm-morenotes')) return goPage(0);
     // Rundown: a Joy button puts the request in Joy's box for the owner to finish and send.
     if (b.matches('.pm-joy')) { shared = b.dataset.draft; sharedEnd = true; return send({ type: 'open_joy' }); }
-    if (b.matches('.pm-topen')) return send({ type: 'launch', package: b.dataset.pkg });
+    if (b.matches('.pm-topen')) return send({ type: 'note_open', key: b.dataset.note });
     if (b.matches('.pm-tdone')) return send({ type: 'note_done', key: b.dataset.key });
     if (b.dataset.send) {
       const a = JSON.parse(b.dataset.send);
@@ -635,13 +838,13 @@
     if (b.matches('.p-plan-page .p-wide:not(.primary)')) return send({ type: 'setup_carrier' });
     if (b.matches('.p-ask') || b.matches('.p-wide')) return send({ type: 'open_joy' });
     if (b.matches('.p-back, .p-scrim')) return send({ type: 'back' });
-    if (b.matches('.p-note .p-x')) {
-      const notes = [...root.querySelectorAll('.p-note')];
-      return send({ type: 'dismiss', index: notes.indexOf(b.closest('.p-note')) });
-    }
+    if (b.matches('.p-note .p-x')) return send({ type: 'dismiss', id: +b.closest('.p-note').dataset.id });
     // The keypad already took this press when the finger went down (below).
     if (b.matches('.p-dialer .p-key')) { if (Date.now() - (b._down || 0) < 1500) { b._down = 0; return; } return dialKey(b); }
     if (b.matches('.p-call.end')) return send({ type: 'hangup' });
+    if (b.matches('.p-hit')) { dial = ''; return send({ type: 'dial', number: b.dataset.number }); }
+    // Nothing typed: the number dialled last comes back, ready to call.
+    if (b.matches('.p-call') && !dial) { dial = b.closest('.p-dialer').dataset.last || ''; return showDial(); }
     if (b.matches('.p-call')) { const number = dial; dial = ''; return send({ type: 'dial', number }); }
     if (b.closest('.p-confirm')) {
       const yes = b.classList.contains('primary');
@@ -691,7 +894,7 @@
 
   root.addEventListener('input', e => {
     if (e.target.id === 'joy-url' || e.target.id === 'joy-key') drafts[e.target.id] = e.target.value;
-    if (e.target.id === 'pm-appsearch') { drafts['pm-appsearch'] = e.target.value; drawer(); }
+    if (e.target.id === 'pm-appsearch') { drafts['pm-appsearch'] = e.target.value; drawer(); const g = root.querySelector('.pm-dgrid'); if (g) g.scrollTop = 0; }
     if (e.target.id === 'pm-gname') drafts['pm-gname'] = e.target.value;
     if (e.target.classList.contains('pm-dtext')) drafts[e.target.id] = e.target.value;
   });
@@ -702,6 +905,7 @@
   root.addEventListener('change', e => {
     if (e.target.id === 'joy-model') drafts['joy-model'] = e.target.value;
     if (e.target.id === 'joy-voice') voice.pickVoice(e.target.value);
+    if (e.target.id === 'joy-over') voice.setOver(e.target.checked);
   });
 
   root.addEventListener('keydown', e => {
@@ -812,6 +1016,46 @@
   root.addEventListener('touchend', dragEnd, { passive: true });
   root.addEventListener('touchcancel', dragEnd, { passive: true });
 
+  // Swipe a notification away: left, right or up, like Android's own. It follows the finger, and
+  // goes when it was pulled far enough or flicked; otherwise it slides back.
+  let toss = null;
+  const tossTo = (t, x, y, o) => { t.note.style.transform = `translate(${x}px,${y}px)`; t.note.style.opacity = o; };
+  root.addEventListener('touchstart', e => {
+    if (toss) { if (toss.on) { toss.note.style.transition = 'transform .15s ease-out, opacity .15s'; tossTo(toss, 0, 0, ''); } toss = null; return; }
+    const note = e.touches.length === 1 && e.target.closest && e.target.closest('.p-notes .p-note[data-id]');
+    if (note) toss = { note, x: e.touches[0].clientX, y: e.touches[0].clientY, path: [], on: false };
+  }, { passive: true });
+  root.addEventListener('touchmove', e => {
+    if (!toss) return;
+    const dx = e.touches[0].clientX - toss.x, dy = e.touches[0].clientY - toss.y;
+    if (!toss.on) {
+      if (Math.hypot(dx, dy) < 12) return;
+      toss.on = true; toss.up = Math.abs(dy) > Math.abs(dx); toss.note.style.transition = 'none';
+    }
+    toss.path.push([e.timeStamp, dx, dy]);
+    // One way only, and down goes nowhere.
+    if (toss.up) tossTo(toss, 0, Math.min(0, dy), Math.max(.3, 1 + Math.min(0, dy) / 160));
+    else tossTo(toss, dx, 0, Math.max(.3, 1 - Math.abs(dx) / toss.note.clientWidth));
+  }, { passive: true });
+  const tossEnd = e => {
+    if (!toss) return;
+    const t = toss; toss = null;
+    if (!t.on) return;
+    held = true; setTimeout(() => { held = false; }, 350);   // the lift must not open it
+    const dx = e.changedTouches[0].clientX - t.x, dy = e.changedTouches[0].clientY - t.y, w = t.note.clientWidth;
+    // A flick: still moving fast (px per ms) over its last tenth of a second, the way it was pulled.
+    const from = t.path.find(p => e.timeStamp - p[0] < 100) || [0, dx, dy], ms = Math.max(16, e.timeStamp - from[0]);
+    const flick = t.up ? (dy - from[2]) / ms < -.4 : (dx - from[1]) / ms * Math.sign(dx) > .4;
+    const gone = e.type === 'touchend' && (t.up ? dy < -45 || (flick && dy < -20) : Math.abs(dx) > w * .35 || (flick && Math.abs(dx) > 30));
+    t.note.style.transition = 'transform .16s ease-out, opacity .16s';
+    if (!gone) return tossTo(t, 0, 0, '');
+    if (t.up) tossTo(t, 0, -120, 0); else tossTo(t, Math.sign(dx) * (w + 40), 0, 0);
+    if (window.PineAndroid && PineAndroid.haptic) try { PineAndroid.haptic('tap'); } catch (_) {}
+    setTimeout(() => send({ type: 'dismiss', id: +t.note.dataset.id }), 160);
+  };
+  root.addEventListener('touchend', tossEnd, { passive: true });
+  root.addEventListener('touchcancel', tossEnd, { passive: true });
+
   // Swipe up from the lower part of the home screen for all apps.
   let swipe = null;
   root.addEventListener('touchstart', e => {
@@ -834,5 +1078,12 @@
   arrange(); drawer();
   voice.decorate();
   if (window.PineAndroid && window.PineAndroid.voice) window.PineAndroid.voice('{"do":"state"}');
+  // An app the owner made runs in a closed frame. All it may do is ask for what it kept and keep it again.
+  window.addEventListener('message', e => {
+    const f = root.querySelector('.pm-made .pm-mframe'), d = e.data;
+    if (!f || e.source !== f.contentWindow || !d || d.joyApp !== f.closest('.pm-made').dataset.made) return;
+    if (d.ready) window.pine.blob({ what: 'madedata', id: d.joyApp }).then(r => { if (f.contentWindow) f.contentWindow.postMessage({ joyData: (r && r.text) || '' }, '*'); });
+    else if (typeof d.save === 'string') window.pine.blob({ what: 'madesave', id: d.joyApp, data: d.save });
+  });
   setInterval(() => { clock(); if (!busy) send({ type: 'refresh' }); }, 3000);
 })();

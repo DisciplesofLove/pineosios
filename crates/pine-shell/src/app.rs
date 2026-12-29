@@ -65,6 +65,16 @@ async fn app_view(mut state: Signal<ShellState>, app: &'static str, fresh: bool)
     }
 }
 
+/// Show the Phone screen, or redraw it if it's still open.
+async fn phone_view(mut state: Signal<ShellState>, open: bool, fresh: bool) {
+    match call("phone", "book", json!({ "fresh": fresh })).await.and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string())) {
+        Ok(view) => { let mut s = state.write(); if open || matches!(s.page, Some(Page::Phone { .. })) { s.page = Some(Page::Phone { view }) } }
+        Err(e) => state.write().toast = Some(e),
+    }
+}
+
+fn on_phone(state: Signal<ShellState>) -> bool { matches!(state.peek().page, Some(Page::Phone { .. })) }
+
 fn open_app(state: Signal<ShellState>) -> Option<&'static str> {
     match &state.peek().page { Some(Page::App { view }) => Some(view.app()), _ => None }
 }
@@ -93,7 +103,9 @@ async fn refresh(mut state: Signal<ShellState>) {
     let notes = call("notify", "list", Value::Null).await;
     let glance = call("apps", "glance", Value::Null).await;
     let tiles = call("store", "tiles", Value::Null).await;
+    let on_call = call("phone", "now", Value::Null).await;
     if let Some(app) = open_app(state) { app_view(state, app, false).await }
+    if on_phone(state) { phone_view(state, false, false).await }
     let mut s = state.write();
     now(&mut s);
     match info {
@@ -113,6 +125,7 @@ async fn refresh(mut state: Signal<ShellState>) {
     }
     if let Ok(w) = wifi { s.wifi = w["connected"].as_str().map(String::from) }
     if let Ok(g) = glance { s.glance = serde_json::from_value(g).unwrap_or_default() }
+    if let Ok(c) = on_call { s.call = serde_json::from_value(c).unwrap_or_default() }
     if let Ok(t) = tiles { s.tiles = serde_json::from_value(t).unwrap_or_default() }
     if let Ok(n) = notes {
         s.notes = n.as_array().into_iter().flatten().map(|n| Note {
@@ -157,10 +170,7 @@ fn toast(mut state: Signal<ShellState>, r: Result<Value, String>) -> Option<Valu
 async fn open_page(mut state: Signal<ShellState>, id: &'static str) {
     if id == "create" { state.write().chat.get_or_insert_with(Vec::new); return }
     let page = match id {
-    "phone" => {
-        let v = call("phone", "state", Value::Null).await;
-        Page::Phone { call_state: v.ok().and_then(|v| v["state"].as_str().map(String::from)).unwrap_or("idle".into()) }
-    }
+    "phone" => { phone_view(state, true, true).await; return }
     "messages" => { app_view(state, "messages", true).await; return }
     "settings" => {
         let v = toast(state, call("wifi", "scan", Value::Null).await).unwrap_or(Value::Null);
@@ -207,6 +217,12 @@ pub fn App() -> Element {
             }
             Action::Call { method, args } => { spawn(async move {
                 let (svc, m) = method.split_once('.').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((method.clone(), String::new()));
+                // The Phone screen's ways into Messages and Contacts.
+                let (svc, m) = match (svc.as_str(), m.as_str()) {
+                    ("phone", "text") => { app_view(state, "messages", true).await; ("messages".into(), "new".into()) }
+                    ("phone", "new") => { app_view(state, "contacts", true).await; ("contacts".into(), "new".into()) }
+                    _ => (svc, m),
+                };
                 let r = call_dyn(svc.clone(), m.clone(), args).await;
                 let Some(v) = toast(state, r) else { return };
                 if let Some(text) = v["ask"].as_str().map(String::from) {
@@ -217,7 +233,7 @@ pub fn App() -> Element {
                 }
                 if let Some(id) = v["open"].as_str().and_then(static_id) { open_page(state, id).await; return }
                 match (svc.as_str(), m.as_str()) {
-                    ("phone", "dial") => { state.write().page = Some(Page::Phone { call_state: v["state"].as_str().unwrap_or("idle").into() }); return }
+                    ("phone", "dial") => { phone_view(state, true, false).await; return }
                     ("sms", "send") => state.write().toast = Some(format!("Text sent to {}.", v["to"].as_str().unwrap_or("them"))),
                     _ => {}
                 }
@@ -242,14 +258,12 @@ pub fn App() -> Element {
             Action::Open("create") => { state.write().chat.get_or_insert_with(Vec::new); }
             Action::Open(id) => { spawn(open_page(state, id)); }
             Action::Dial(n) => { spawn(async move {
-                if let Some(v) = toast(state, call("phone", "dial", json!({ "number": n })).await) {
-                    state.write().page = Some(Page::Phone { call_state: v["state"].as_str().unwrap_or("idle").into() });
-                }
+                // Dialled on the keypad, so that's where hanging up goes back to.
+                let _ = call("phone", "tab", json!({ "tab": "keypad" })).await;
+                if toast(state, call("phone", "dial", json!({ "number": n })).await).is_some() { phone_view(state, true, false).await }
             }); }
             Action::HangUp => { spawn(async move {
-                if let Some(v) = toast(state, call("phone", "hangup", Value::Null).await) {
-                    state.write().page = Some(Page::Phone { call_state: v["state"].as_str().unwrap_or("idle").into() });
-                }
+                if toast(state, call("phone", "hangup", Value::Null).await).is_some() { phone_view(state, true, false).await }
             }); }
             Action::Activate(plan) => { spawn(async move {
                 if let Some(v) = toast(state, call("carrier", "activate", json!({ "plan": plan })).await) {

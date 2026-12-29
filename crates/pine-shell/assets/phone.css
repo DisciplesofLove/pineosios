@@ -66,6 +66,13 @@ body { font-size: 14px; }
 .p-msg { max-width: 82%; padding: 9px 12px; border-radius: 16px; line-height: 1.35; white-space: pre-line; }
 .p-msg.you { align-self: flex-end; background: rgb(var(--j-a) / 0.28); border: 1px solid rgb(var(--j-a2) / 0.35); border-bottom-right-radius: 6px; }
 .p-msg.joy { align-self: flex-start; background: rgba(255,255,255,.07); border: 1px solid var(--j-glass-edge); border-bottom-left-radius: 6px; }
+/* A job in progress: its steps as they start, and one big Stop. */
+.p-steps { margin: 8px 0 0; padding-left: 22px; text-align: left; }
+.p-steps li { margin: 4px 0; }
+.p-steps li.done { opacity: .6; }
+.p-steps li.done::marker { content: "✓  "; }
+.p-stop { display: block; width: 100%; margin-top: 10px; min-height: 48px; padding: 10px; font: inherit; font-weight: 600; color: #fff; background: #e5484d; border: 0; border-radius: 14px; }
+.p-stop:disabled { opacity: .6; }
 .p-confirm { display: flex; gap: 8px; margin-top: 8px; }
 .p-confirm button { flex: 1; padding: 8px; font: inherit; }
 .p-done { border-color: rgb(var(--j-a2) / 0.55); }
@@ -107,7 +114,40 @@ button { font: inherit; }
 .p-key { width: 72px; height: 72px; border-radius: 50%; font: 500 26px var(--j-display); }
 .p-call-row { display: grid; grid-template-columns: repeat(3, 72px); justify-content: center; gap: 22px; align-items: center; }
 .p-call { width: 72px; height: 72px; border-radius: 50%; background: linear-gradient(135deg, #3ee6c4, #2dd4bf); border: 0; color: #04261f; font-weight: 700; }
+.p-key { position: relative; }
+.p-key[data-letters]::after { content: attr(data-letters); position: absolute; left: 0; right: 0; bottom: 9px; font: 600 9px var(--j-font); letter-spacing: .14em; color: var(--j-ink-3); }
+.p-key[data-letters] { padding-bottom: 14px; }
+.p-match { min-height: 52px; display: flex; flex-direction: column; justify-content: center; margin: -10px 0 -6px; }
+.p-match button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 12px; border: 0; border-radius: 14px; background: var(--j-glass); color: var(--j-ink); text-align: left; font: 600 15px var(--j-font); }
+.p-match button span { margin-left: auto; color: var(--j-ink-3); font-weight: 400; font-size: 13px; }
+.p-oncall { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px 0 30px; text-align: center; }
+.p-oncall h3 { margin: 14px 0 0; font: 600 28px/1.2 var(--j-display); overflow-wrap: anywhere; }
+.p-oncall > span { color: var(--j-ink-2); }
+.p-callstate { margin: 4px 0 0; color: #6ff0d6; font: 500 17px var(--j-font); font-variant-numeric: tabular-nums; }
+.p-oncall-row { display: flex; gap: 48px; margin: 56px 0 22px; }
+.p-oncall .p-call { width: 84px; height: 84px; font-size: 15px; }
+.p-callbar { position: relative; z-index: 5; display: flex; align-items: center; gap: 8px; margin: 4px 10px; padding: 5px 5px 5px 14px; border-radius: 999px; background: linear-gradient(135deg, #0f6b5c, #12826f); color: #fff; }
+.p-callbar.ringing { background: linear-gradient(135deg, #5b4bd6, #7c5cff); }
+.p-callback { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 0; border: 0; background: none; color: #fff; text-align: left; font: 500 14px var(--j-font); }
+.p-callback:hover:not(:disabled) { background: none; }
+.p-callback svg { width: 18px; height: 18px; flex: none; }
+.p-callback b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-callback span { flex: none; opacity: .85; font-variant-numeric: tabular-nums; }
+.p-callend { flex: none; min-height: 38px; padding: 0 18px; border: 0; border-radius: 999px; background: #e5446d; color: #fff; font: 700 14px var(--j-font); }
+.p-callend:hover:not(:disabled) { background: #e5446d; }
 .p-call.end { background: linear-gradient(135deg, #ff6b8b, #ec4899); color: #fff; }
 .p-call:disabled { opacity: .4; }
 .p-call:hover:not(:disabled) { background: linear-gradient(135deg, #3ee6c4, #2dd4bf); filter: brightness(1.08); }
 .p-call.end:hover:not(:disabled) { background: linear-gradient(135deg, #ff6b8b, #ec4899); }
+
+/* Joy goes first: the notifications that can wait, in one line; her question about replies; Settings rows. */
+.pm-rest > span { display: block; }
+.pm-ahead { border: 1px solid color-mix(in srgb, var(--p-accent, #7aa2ff) 55%, transparent); }
+.pm-frow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.pm-frow > span { flex: 1; }
+
+/* Made by you: an app the owner asked Joy for, in its closed frame, with the box to change it. */
+.pm-made { display: flex; flex-direction: column; gap: 10px; }
+.pm-mframe { width: 100%; height: 62vh; border: 0; border-radius: 16px; background: #10141c; }
+.pm-mbar { display: flex; gap: 8px; }
+.pm-mbar input { flex: 1; min-width: 0; min-height: 44px; border-radius: 12px; padding: 0 12px; font-size: 16px; }

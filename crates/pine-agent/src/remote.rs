@@ -218,6 +218,15 @@ impl RemoteBackend {
     }
 
     fn chat(&self, body: Value) -> Result<Value, String> {
+        // Asked out loud: read the answer as it is written, so Joy can start speaking.
+        if crate::stream::listening() && !NO_STREAM.load(std::sync::atomic::Ordering::Relaxed) {
+            match self.chat_as_written(&body) {
+                Ok(Some(resp)) => return Ok(resp),
+                // This gateway doesn't write answers out as they come: ask the usual way from now on.
+                Ok(None) => NO_STREAM.store(true, std::sync::atomic::Ordering::Relaxed),
+                Err(e) => return Err(e),
+            }
+        }
         // Sent exactly as fingerprinted for its receipt.
         let sent = body.to_string();
         let started = std::time::Instant::now();
@@ -228,6 +237,71 @@ impl RemoteBackend {
             .into_json().map_err(|e| e.to_string())?;
         pine_receipts::issue(&self.receipt(&body, sent.as_bytes(), &resp, started.elapsed().as_millis() as u64));
         Ok(resp)
+    }
+
+    /// The same request with `"stream": true`: sentences go to the voice as
+    /// they arrive (see [`crate::stream`]), and the whole answer comes back
+    /// in the usual shape. `None`: the gateway refused to answer that way.
+    fn chat_as_written(&self, body: &Value) -> Result<Option<Value>, String> {
+        use std::io::BufRead;
+        let mut body = body.clone();
+        body["stream"] = json!(true);
+        let sent = body.to_string();
+        let started = std::time::Instant::now();
+        let resp = match agent(180).post(&format!("{}/chat/completions", self.base()))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .set("Content-Type", "application/json")
+            .set("Accept", "text/event-stream")
+            .send_string(&sent) {
+            Ok(r) => r,
+            // "I don't know that field": not a wrong key, not out of credit.
+            Err(ureq::Error::Status(400 | 404 | 405 | 415 | 422 | 501, _)) => return Ok(None),
+            Err(e) => return Err(explain(e)),
+        };
+        let mut words = crate::stream::Words::new();
+        let whole = if resp.content_type() == "text/event-stream" {
+            let mut model = String::new();
+            let mut usage = Value::Null;
+            // Tool calls arrive in pieces, by place in the list.
+            let mut calls: Vec<(String, String, String)> = Vec::new();
+            let mut finished = false;
+            for line in std::io::BufReader::new(resp.into_reader()).lines() {
+                let line = match line { Ok(l) => l, Err(_) => break };
+                let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+                if data == "[DONE]" { finished = true; break }
+                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                if let Some(e) = v["error"]["message"].as_str() { return Err(e.to_string()) }
+                if let Some(m) = v["model"].as_str() { if !m.is_empty() { model = m.to_string() } }
+                if v["usage"].is_object() { usage = v["usage"].clone() }
+                let choice = &v["choices"][0];
+                let delta = &choice["delta"];
+                for tc in delta["tool_calls"].as_array().into_iter().flatten() {
+                    words.hush();
+                    let at = tc["index"].as_u64().unwrap_or(0) as usize;
+                    while calls.len() <= at { calls.push(Default::default()) }
+                    if let Some(id) = tc["id"].as_str() { calls[at].0 = id.to_string() }
+                    if let Some(n) = tc["function"]["name"].as_str() { calls[at].1.push_str(n) }
+                    if let Some(a) = tc["function"]["arguments"].as_str() { calls[at].2.push_str(a) }
+                }
+                if let Some(t) = delta["content"].as_str() { words.push(t) }
+                if choice["finish_reason"].is_string() { finished = true }
+            }
+            // Cut off partway: what was said so far may not be the answer.
+            if !finished && words.text().is_empty() && calls.is_empty() {
+                return Err(format!("{MAYBE} The answer from JoyCreate stopped partway. Check your connection and ask again."));
+            }
+            let mut msg = json!({ "role": "assistant", "content": if words.text().is_empty() { Value::Null } else { json!(words.text()) } });
+            if !calls.is_empty() {
+                msg["tool_calls"] = calls.iter().map(|(id, name, args)| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": args } })).collect();
+            }
+            json!({ "model": model, "choices": [{ "message": msg }], "usage": usage })
+        } else {
+            // Answered whole after all: nothing was said early.
+            resp.into_json::<Value>().map_err(|e| e.to_string())?
+        };
+        if whole["choices"][0]["message"]["tool_calls"].as_array().is_none_or(|a| a.is_empty()) { words.finish() }
+        pine_receipts::issue(&self.receipt(&body, sent.as_bytes(), &whole, started.elapsed().as_millis() as u64));
+        Ok(Some(whole))
     }
 
     /// The receipt for one answered chat call: what was sent (a fingerprint
@@ -260,14 +334,25 @@ impl RemoteBackend {
 }
 
 
+/// One client per waiting time, kept: a new one for every request would open
+/// a new connection each time, and over the internet that handshake alone
+/// costs several hundred milliseconds per step of an answer.
 fn agent(read_secs: u64) -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    static KEPT: std::sync::Mutex<Vec<(u64, ureq::Agent)>> = std::sync::Mutex::new(Vec::new());
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, a)) = kept.iter().find(|(s, _)| *s == read_secs) { return a.clone() }
+    let a = ureq::AgentBuilder::new()
         // The first secure connection over mobile data or a hotspot can take
         // several seconds (radio wake-up, DNS, TLS), so give it room.
         .timeout_connect(Duration::from_secs(12))
         .timeout_read(Duration::from_secs(read_secs))
-        .build()
+        .build();
+    kept.push((read_secs, a.clone()));
+    a
 }
+
+/// The gateway in use turned down `"stream": true` once: don't ask again until the app restarts.
+static NO_STREAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Errors in words a phone user can act on. The gateway's own messages
 /// (`{"error":{"message":...}}`) are already written that way.
@@ -668,4 +753,97 @@ mod tests {
         assert!(seen[0]["messages"][0]["content"].as_str().unwrap().contains("- sms.send: Send a text message. args: body, to"));
         assert!(seen[1]["messages"].as_array().unwrap().iter().any(|m| m["content"].as_str().is_some_and(|c| c.starts_with("[Result of power.battery]"))));
     }
+    /// A gateway that writes its answer out a piece at a time, or refuses to (`refuse`).
+    fn writing_gateway(pieces: Vec<&'static str>, refuse: bool) -> (String, Arc<Mutex<Vec<Value>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut len = 0usize;
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") { len = v.trim().parse().unwrap() }
+                    if h.trim().is_empty() { break }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                let asked: Value = serde_json::from_slice(&body).unwrap();
+                let streamed = asked["stream"] == true;
+                log.lock().unwrap().push(asked);
+                if streamed && refuse {
+                    let out = json!({ "error": { "message": "unknown field stream" } }).to_string();
+                    write!(s, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).unwrap();
+                } else if streamed {
+                    write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
+                    for p in &pieces {
+                        write!(s, "data: {}\n\n", json!({ "model": "joy-ai", "choices": [{ "delta": { "content": p } }] })).unwrap();
+                        s.flush().unwrap();
+                        std::thread::sleep(Duration::from_millis(40));
+                    }
+                    write!(s, "data: {}\n\ndata: [DONE]\n\n", json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] })).unwrap();
+                } else {
+                    let out = json!({ "choices": [{ "message": { "role": "assistant", "content": pieces.concat() } }] }).to_string();
+                    write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).unwrap();
+                }
+            }
+        });
+        (url, seen)
+    }
+
+    fn listen_in() -> Arc<Mutex<Vec<(String, std::time::Instant)>>> {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let s = said.clone();
+        crate::stream::set_speaker(move |t| s.lock().unwrap().push((t.to_string(), std::time::Instant::now())));
+        said
+    }
+
+    #[test]
+    fn a_spoken_question_is_answered_a_sentence_at_a_time() {
+        let _l = crate::stream::test_lock();
+        NO_STREAM.store(false, std::sync::atomic::Ordering::Relaxed);
+        let said = listen_in();
+        let (url, seen) = writing_gateway(vec!["It's sunny ", "in Mesa today. ", "Take a hat, ", "it will be hot ", "this afternoon."], false);
+        let mut b = RemoteBackend::joy(&url, "jc_test", "joy-ai");
+        crate::stream::begin(true);
+        let step = b.next_step(&[Msg::User { text: "what's the weather".into() }], &[]).unwrap();
+        let done = std::time::Instant::now();
+        assert_eq!(step, Step::Reply("It's sunny in Mesa today. Take a hat, it will be hot this afternoon.".into()));
+        let said = said.lock().unwrap();
+        assert_eq!(said.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["It's sunny in Mesa today.", "Take a hat, it will be hot this afternoon."]);
+        assert!(done.duration_since(said[0].1) >= Duration::from_millis(80), "the first sentence was said while the rest was still coming");
+        assert_eq!(seen.lock().unwrap()[0]["stream"], true);
+        let (_, whole) = crate::stream::end("It's sunny in Mesa today. Take a hat, it will be hot this afternoon.");
+        assert!(whole, "nothing is left to say");
+        // Typed: asked the usual way, nothing said.
+        crate::stream::begin(false);
+        b.next_step(&[Msg::User { text: "what's the weather".into() }], &[]).unwrap();
+        assert!(seen.lock().unwrap()[1].get("stream").is_none());
+        assert_eq!(said.len(), 2);
+        crate::stream::end("");
+    }
+
+    #[test]
+    fn a_gateway_that_cannot_write_as_it_goes_still_answers() {
+        let _l = crate::stream::test_lock();
+        NO_STREAM.store(false, std::sync::atomic::Ordering::Relaxed);
+        let said = listen_in();
+        let (url, seen) = writing_gateway(vec!["Your timer is set."], true);
+        let mut b = RemoteBackend::joy(&url, "jc_test", "joy-ai");
+        crate::stream::begin(true);
+        assert_eq!(b.next_step(&[Msg::User { text: "hi".into() }], &[]).unwrap(), Step::Reply("Your timer is set.".into()));
+        assert!(said.lock().unwrap().is_empty(), "the page says the answer, as before");
+        assert!(!crate::stream::end("Your timer is set.").1);
+        // It was asked once with "stream", then the usual way, and is not asked with it again.
+        crate::stream::begin(true);
+        b.next_step(&[Msg::User { text: "hi".into() }], &[]).unwrap();
+        crate::stream::end("");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.iter().map(|v| v["stream"] == true).collect::<Vec<_>>(), [true, false, false]);
+        NO_STREAM.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
 }

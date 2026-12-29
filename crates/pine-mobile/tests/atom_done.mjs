@@ -90,13 +90,18 @@ const next = async () => JSON.parse((await lines.next()).value);
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true });
 page.on('pageerror', e => { console.error('page error:', e); process.exitCode = 1; });
+let asking = 0; // answers the page is still waiting for
 await page.exposeFunction('pineHost', async json => {
+  asking++;
   proc.stdin.write(json + '\n');
   const html = await next();
   await page.evaluate(h => window.pine.render(h), html);
+  asking--;
 });
 await page.setContent(await next());
 await page.evaluate(() => { window.pineTestSend = j => window.pineHost(j); });
+// Give a tap time to be sent, then wait until the app has answered, however long a busy machine takes.
+const answered = async ms => { await page.waitForTimeout(ms); for (let i = 0; asking && i < 100; i++) await page.waitForTimeout(100); };
 const send = a => page.evaluate(j => window.pineHost(j), JSON.stringify(a));
 const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
 const shot = async name => shots && page.screenshot({ path: `${shots}/${name}.png` });
@@ -132,7 +137,10 @@ await send({ type: 'back' });
 for (let i = 0; i < 4; i++) { await page.waitForTimeout(800); await send({ type: 'refresh' }); }
 check(await page.isVisible(noteSel), 'the note stays until Joy is opened');
 
-await page.click('.pm-atomnote'); await page.waitForTimeout(250);
+// The tap is answered when the app has drawn the next screen, which can take a moment on a busy machine.
+const until = (f, arg) => page.waitForFunction(f, arg, { timeout: 5000 }).catch(() => {});
+await page.click('.pm-atomnote');
+await until(() => document.querySelector('.p-sheet') && document.querySelector('.p-chat .p-done') && !document.querySelector('.pm-atomnote'));
 check(await page.isVisible('.p-sheet') && !(await page.isVisible('.pm-atomnote')), 'tapping the note opens Joy and the note goes');
 const cards = () => page.locator('.p-chat .p-done');
 check(await cards().count() === 1 && (await cards().first().locator('b').textContent()) === 'Done: make a landing page for the flower shop', 'Joy\'s chat shows a Done card for the job');
@@ -144,14 +152,15 @@ check(open.type === 'link' && open.url === 'https://flowers.example.com/preview'
 await shot('mobile-atom-done');
 check(atomFile()[0].told === true, 'the job is marked as told, so a restart does not say it again');
 
-await cards().first().locator('button >> text=Open').click(); await page.waitForTimeout(250);
+await cards().first().locator('button >> text=Open').click();
+await until(() => document.querySelector('.p-chat')?.textContent.includes('Links open on a real phone.'));
 check((await page.textContent('.p-chat')).includes('Links open on a real phone.'), 'Open asks the phone to open the link');
 for (let i = 0; i < 3; i++) await send({ type: 'refresh' });
 check(await cards().count() === 1, 'the Done card is not repeated while Joy is open');
 await send({ type: 'back' }); await send({ type: 'open_joy' });
 check(await cards().count() === 1, 'the Done card is back when Joy opens again, until Got it');
 
-await cards().first().locator('button >> text=Got it').click(); await page.waitForTimeout(250);
+await cards().first().locator('button >> text=Got it').click(); await answered(250);
 check(await cards().count() === 0 && atomFile().length === 0, 'Got it clears the card and the job');
 await send({ type: 'back' }); await send({ type: 'open_joy' });
 check(await cards().count() === 0, 'a cleared job does not come back');
@@ -164,7 +173,7 @@ check(plain && (await cards().first().textContent()).includes('It is 4:30 PM in 
 check(JSON.stringify(await cards().first().locator('button').allTextContents()) === '["Got it"]' && !(await cards().first().textContent()).includes('JoyCreate on your PC'), 'a plain answer has only Got it, and no "find it on your PC"');
 
 // What the PC says a job made opens on the phone, from the gateway.
-await cards().first().locator('button >> text=Got it').click(); await page.waitForTimeout(250);
+await cards().first().locator('button >> text=Got it').click(); await answered(250);
 await send({ type: 'ask', text: 'Ask ATOM to make a flyer, a logo and a post for the shop' });
 let made = false;
 for (let i = 0; i < 30 && !made; i++) { await page.waitForTimeout(700); await send({ type: 'refresh' }); made = await cards().count() === 1; }
@@ -184,7 +193,7 @@ check(mtext.includes('Saved on your phone: Documents/Flyer.docx, Pictures/Logo.p
 await shot('mobile-atom-made');
 
 // Share: the ways to share it.
-await cards().first().locator('button', { hasText: /^Share$/ }).click(); await page.waitForTimeout(300);
+await cards().first().locator('button', { hasText: /^Share$/ }).click(); await answered(300);
 const menu = page.locator('.p-done', { hasText: 'How do you want to share it?' });
 const menuBtns = await menu.locator('button').allTextContents();
 check(JSON.stringify(menuBtns) === JSON.stringify(['Joy Share link', 'Send the file', 'Not now']), `Share offers a Joy Share link and the file itself (no web link on a home address) (${JSON.stringify(menuBtns)})`);
@@ -192,10 +201,10 @@ const sendFile = JSON.parse(await menu.locator('button >> text=Send the file').g
 check(sendFile.type === 'send_file' && sendFile.path === 'Documents/Flyer.docx', 'Send the file hands over the copy on the phone');
 await shot('mobile-share-menu');
 // Joy Share: the PC makes a private link for the made file, and it goes to the share sheet.
-await menu.locator('button >> text=Joy Share link').click(); await page.waitForTimeout(300);
+await menu.locator('button >> text=Joy Share link').click(); await answered(300);
 check(shared.length === 1 && shared[0].open === '/made/0123456789abcdef0123456789abcdef/Flyer.docx' && shared[0].kind === 'document', 'Joy Share asks the PC to share that file');
 check((await page.textContent('.p-chat')).includes('joyshare-FLYERLINK'), 'the Joy Share link goes to the share sheet (here, the chat)');
-await page.locator('.p-done button >> text=Not now').click(); await page.waitForTimeout(250);
+await page.locator('.p-done button >> text=Not now').click(); await answered(250);
 check(await page.locator('.p-done', { hasText: 'How do you want to share it?' }).count() === 0, 'Not now closes the share choices');
 // Open: from the phone, in Writer.
 await cards().first().locator('button >> text=Open Flyer.docx').click();
@@ -203,7 +212,7 @@ await page.waitForSelector('.w-page', { timeout: 10000 }).catch(() => {});
 check(await page.isVisible('.w-page:has-text("Tulips for spring")'), 'Open shows the saved document in Writer');
 await send({ type: 'back' }); await page.waitForTimeout(200);
 await send({ type: 'ask', text: 'hi' }); await page.waitForTimeout(300);
-await cards().first().locator('button >> text=Got it').click(); await page.waitForTimeout(250);
+await cards().first().locator('button >> text=Got it').click(); await answered(250);
 
 // A Joy Share link someone sent: the PC gets it, then a Done card opens it.
 const link = 'joyshare-' + Buffer.from(JSON.stringify({ i: 'a'.repeat(64), n: 'Tulips.docx', s: 8000, k: 'b'.repeat(64), p: [] })).toString('base64url');
@@ -247,11 +256,11 @@ for (const [ask, name] of [['Ask ATOM to make a menu', 'Done: make a menu'], ['A
   check(seen, `a Done card comes for "${ask}"`);
 }
 check(!(await cardOf('Done: make a menu').textContent()).includes('Saved on your phone'), 'a file the PC no longer has is not saved');
-await cardOf('Done: make a menu').locator('button >> text=Open').click(); await page.waitForTimeout(400);
+await cardOf('Done: make a menu').locator('button >> text=Open').click(); await answered(400);
 check((await page.textContent('.p-chat')).includes("That file isn't on your PC any more"), 'Open on a file gone from the PC says so');
 check(await cardOf('Done: make a menu').locator('button >> text=Open').count() === 0 && (await cardOf('Done: make a menu').textContent()).includes("It isn't on your PC any more."), 'and the card drops Open and says it is gone');
 check(atomFile().find(t => t.id === 'run-5')?.gone === true, 'gone is kept, so the card stays that way');
-await cardOf('Done: make an hours sign').locator('button >> text=Open').click(); await page.waitForTimeout(400);
+await cardOf('Done: make an hours sign').locator('button >> text=Open').click(); await answered(400);
 check((await page.textContent('.p-chat')).includes("I can't reach your PC. Open JoyCreate on your PC, then tap Open again."), 'Open while JoyCreate is closed says to open it');
 check(await cardOf('Done: make an hours sign').locator('button >> text=Open').count() === 1, 'and keeps Open for another try');
 await shot('mobile-open-trouble');
@@ -275,8 +284,8 @@ await shot('mobile-open-trouble');
 
 // Files: a saved document opens in Writer (not "can't show this kind of file").
 await send({ type: 'open', app: 'files' }); await page.waitForTimeout(300);
-await page.click('.a-file:has-text("Documents")'); await page.waitForTimeout(300);
-await page.click('.a-file:has-text("Flyer.docx")'); await page.waitForTimeout(500);
+await page.click('.a-file:has-text("Documents")'); await answered(300);
+await page.click('.a-file:has-text("Flyer.docx")'); await answered(500);
 check(await page.isVisible('.w-page:has-text("Tulips for spring")'), 'Files opens a .docx in Writer');
 await shot('mobile-files-docx');
 

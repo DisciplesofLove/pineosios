@@ -8,6 +8,8 @@ pub enum Dest { Screen(String), New, Near(String), Here }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
     Go(String),
+    /// "Where is Calculator?": the view flies to that app and it pulses.
+    Find(String),
     Move { app: String, to: Dest },
     /// A new screen (or the one with that name), in a world, with these apps (none: Joy picks).
     Make { name: String, theme: String, apps: Vec<String> },
@@ -21,6 +23,10 @@ pub enum Cmd {
     Tidy,
     /// The character dances.
     Dance,
+    /// Play with Joy (play.js): "stars", "rps", "copy", or "menu" to choose.
+    Play(&'static str),
+    /// Fireworks over the screen, with these words ("": none).
+    Fireworks(&'static str),
     /// A focus bubble for so many minutes (0 ends it).
     Focus(u32),
     /// The morning show: the character walks you through your day.
@@ -192,6 +198,22 @@ pub fn parse(text: &str) -> Option<Cmd> {
         return Some(Cmd::Focus(min.clamp(1, 240)));
     }
     if matches!(l.trim_end_matches(['!', '.']), "dance" | "dance for me" | "do a dance" | "show me a dance" | "dance party" | "let's dance" | "lets dance" | "do a little dance" | "show me your moves") { return Some(Cmd::Dance) }
+    // Games: "play a game", "rock paper scissors", "I'm bored". ("Play" and a song stays music.)
+    {
+        let mut g = l.trim_end_matches(['!', '.', ' ']).replace('’', "'");
+        for p in ["can we ", "can you ", "could we ", "i want to ", "i wanna ", "let's ", "lets ", "please "] { if let Some(r) = g.strip_prefix(p) { g = r.to_string() } }
+        let g = g.trim_end_matches(" please").trim_end_matches(" with me").trim_end_matches(" with you");
+        let name = g.strip_prefix("play ").unwrap_or(g).replace([',', '-'], " ");
+        match name.split_whitespace().collect::<Vec<_>>().join(" ").as_str() {
+            "star catch" | "catch the stars" | "catch stars" => return Some(Cmd::Play("stars")),
+            "rock paper scissors" | "paper rock scissors" | "rock paper and scissors" => return Some(Cmd::Play("rps")),
+            "copy joy" | "a memory game" | "memory game" | "the memory game" => return Some(Cmd::Play("copy")),
+            _ => {}
+        }
+        if matches!(g, "play" | "play a game" | "play games" | "play some games" | "play something fun" | "play another game" | "play a different game" | "games" | "i'm bored" | "im bored" | "i am bored" | "entertain me" | "show me the games" | "what games do you have") { return Some(Cmd::Play("menu")) }
+        if matches!(g, "fireworks" | "show me fireworks" | "show me some fireworks" | "set off fireworks" | "set off some fireworks" | "light fireworks" | "launch fireworks" | "make fireworks" | "do fireworks") { return Some(Cmd::Fireworks("")) }
+        if matches!(g, "happy new year" | "happy new year joy" | "happy new year, joy" | "happy new years") { return Some(Cmd::Fireworks("Happy New Year!")) }
+    }
     // Weather in the space: "make it snow", "let it rain", "make it sunny".
     if let Some(rest) = strip(t, &["make it ", "let it ", "can you make it "]) {
         let w = rest.trim().trim_end_matches(['!', '.']).to_lowercase();
@@ -211,6 +233,17 @@ pub fn parse(text: &str) -> Option<Cmd> {
         if let Some((slot, item)) = outfit_word(rest) { return Some(Cmd::Wear { slot: slot.into(), item: item.into() }) }
     }
     if matches!(l.as_str(), "tidy up" | "tidy this screen" | "tidy up this screen" | "clean up" | "clean up this screen" | "tidy" | "organize this screen" | "tidy my screen") { return Some(Cmd::Tidy) }
+
+    // "Where is Calculator?" (an app that isn't found is left for Joy to answer as usual).
+    {
+        let q = t.trim_end_matches(['?', '.', '!']).trim();
+        if let Some(rest) = strip(q, &["where is ", "where's ", "wheres ", "where did i put ", "where did you put ", "where are ", "find me ", "find ", "locate ", "show me where "]) {
+            let mut app = tidy(rest);
+            for s in [" is", " at", " went", " go", " gone"] { if app.to_lowercase().ends_with(s) { app.truncate(app.len() - s.len()) } }
+            let app = tidy(&app);
+            if !app.is_empty() && app.split_whitespace().count() <= 3 { return Some(Cmd::Find(app)) }
+        }
+    }
 
     // Going somewhere.
     if matches!(l.as_str(), "go home" | "go to home" | "home screen" | "go to the home screen" | "go to my home screen") { return Some(Cmd::Go("Home".into())) }
@@ -297,6 +330,12 @@ mod tests {
     fn reads_space_talk() {
         assert_eq!(parse("Take me to my Work screen"), Some(Cmd::Go("Work".into())));
         assert_eq!(parse("go home"), Some(Cmd::Go("Home".into())));
+        assert_eq!(parse("Where is Calculator?"), Some(Cmd::Find("Calculator".into())));
+        assert_eq!(parse("where's my notes app"), Some(Cmd::Find("notes".into())));
+        assert_eq!(parse("where did I put the clock?"), Some(Cmd::Find("clock".into())));
+        assert_eq!(parse("show me where WhatsApp is"), Some(Cmd::Find("WhatsApp".into())));
+        assert_eq!(parse("find Telegram"), Some(Cmd::Find("Telegram".into())));
+        assert_eq!(parse("where is the nearest pharmacy that is open now"), None);
         assert_eq!(parse("take me home"), None, "directions, not the home screen");
         assert_eq!(parse("open screen 2"), Some(Cmd::Go("screen 2".into())));
         assert_eq!(parse("open Weather"), None);
@@ -324,6 +363,12 @@ mod tests {
         assert_eq!(parse("dress up in a gold cape"), Some(Cmd::Wear { slot: "cape".into(), item: "gold".into() }));
         assert_eq!(parse("tidy up"), Some(Cmd::Tidy));
         assert_eq!(parse("Dance for me!"), Some(Cmd::Dance));
+        for t in ["play a game with me", "Let's play a game!", "I'm bored.", "I’m bored", "hey joy, can we play a game?"] { assert_eq!(parse(t), Some(Cmd::Play("menu")), "{t}") }
+        assert_eq!(parse("play rock, paper, scissors with me"), Some(Cmd::Play("rps")));
+        assert_eq!(parse("Let's play Star Catch"), Some(Cmd::Play("stars")));
+        assert_eq!(parse("show me some fireworks"), Some(Cmd::Fireworks("")));
+        assert_eq!(parse("Happy New Year, Joy!"), Some(Cmd::Fireworks("Happy New Year!")));
+        for t in ["play Firework by Katy Perry", "play Wicked Game", "play the Game of Thrones theme", "text Sam happy new year"] { assert_eq!(parse(t), None, "{t}") }
         assert_eq!(parse("focus for 45 minutes"), Some(Cmd::Focus(45)));
         assert_eq!(parse("help me focus"), Some(Cmd::Focus(25)));
         assert_eq!(parse("focus for an hour"), Some(Cmd::Focus(60)));

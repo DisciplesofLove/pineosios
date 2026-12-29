@@ -11,6 +11,7 @@
 pub mod apps;
 mod local;
 pub mod mini;
+pub mod stream;
 #[cfg(feature = "remote")]
 pub mod fallback;
 #[cfg(feature = "remote")]
@@ -27,6 +28,13 @@ pub use remote::{discover_joy, is_joy_gateway, normalize_joy_url, RemoteBackend,
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// The request being asked is a call to someone the phone knows (a contact,
+/// or a number). Set by the system just before it asks; such a call can be
+/// set up on the phone itself instead of waiting on the PC.
+static QUICK_CALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_quick_call(known: bool) { QUICK_CALL.store(known, std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn quick_call() -> bool { QUICK_CALL.load(std::sync::atomic::Ordering::Relaxed) }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall { pub name: String, #[serde(default)] pub args: Value }
@@ -68,6 +76,8 @@ pub enum Outcome {
     /// `Agent::confirm`.
     NeedsConfirmation { call: ToolCall, prompt: String },
 }
+
+fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
 
 pub struct Agent {
     backend: Box<dyn AiBackend>,
@@ -123,11 +133,26 @@ impl Agent {
         self.run(host)
     }
 
+    /// The owner pressed Stop: say what was already done, and start nothing more.
+    fn stopped(&mut self, actions: Vec<ToolCall>) -> Outcome {
+        let done: Vec<String> = actions.iter().filter(|c| !tools::looks_only(&c.name)).map(tools::describe).collect();
+        let text = if done.is_empty() { "Stopped. I hadn't done anything yet.".to_string() }
+            else if done.len() == 1 { format!("Stopped. One thing was already done ({}); nothing else was started. It's under What Joy did in Settings.", done[0]) }
+            else { format!("Stopped. These were already done: {}. Nothing else was started. They're under What Joy did in Settings.", done.join("; ")) };
+        self.history.push(Msg::Assistant { text: text.clone() });
+        Outcome::Reply { text, actions }
+    }
+
     fn run(&mut self, host: &mut dyn ToolHost) -> Result<Outcome, String> {
         let specs = tools::catalog();
         let mut actions = Vec::new();
         for _ in 0..self.max_steps {
-            match self.backend.next_step(&self.history, &specs)? {
+            if stream::stopped() { return Ok(self.stopped(actions)) }
+            let step = self.backend.next_step(&self.history, &specs);
+            stream::mark(self.backend.name());
+            // Stopped while the answer was on its way: nothing more is started.
+            if stream::stopped() && step.is_ok() { return Ok(self.stopped(actions)) }
+            match step? {
                 Step::Reply(text) => {
                     self.history.push(Msg::Assistant { text: text.clone() });
                     return Ok(Outcome::Reply { text, actions });
@@ -144,7 +169,10 @@ impl Agent {
                         self.pending = Some(call.clone());
                         return Ok(Outcome::NeedsConfirmation { call, prompt });
                     }
+                    // The owner follows along: each thing Joy does is shown as it starts.
+                    if !tools::looks_only(&call.name) { stream::step(&cap(&host.describe(&call).unwrap_or_else(|| tools::describe(&call)))) }
                     let result = host.execute(&call).unwrap_or_else(|e| serde_json::json!({ "error": e }));
+                    stream::mark(&call.name);
                     actions.push(call.clone());
                     self.history.push(Msg::Tool { call, result });
                 }

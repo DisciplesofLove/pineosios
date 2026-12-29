@@ -28,6 +28,9 @@ pub struct Calendar {
     #[serde(skip)] month: Option<(i32, u32)>,
     #[serde(skip)] selected: Option<NaiveDate>,
     #[serde(skip)] adding: bool,
+    /// The event being looked at, and what only the phone's own calendar knows about it.
+    #[serde(skip)] open: Option<u64>,
+    #[serde(skip)] more: More,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -35,6 +38,39 @@ pub struct DayCell { pub day: u32, pub date: String, pub in_month: bool, pub tod
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct EventRow { pub id: u64, pub title: String, pub day: String, pub time: String, pub place: String, pub date: String }
+
+/// What the phone's own calendar adds to an event. Asked for when the event is
+/// opened and never stored: Joy keeps only the title, day, time and place.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct More {
+    /// When it ends: "YYYY-MM-DD HH:MM", or the last day of an all-day event.
+    pub until: String,
+    /// The description as the calendar has it, which may be HTML.
+    pub notes: String,
+    pub calendar: String,
+    /// The repeat rule, like "FREQ=WEEKLY;BYDAY=MO".
+    pub repeats: String,
+    pub guests: Vec<Guest>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Guest { pub name: String, /** "going", "maybe", "not going" or nothing. */ pub status: String }
+
+/// One event, opened.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct EventPage {
+    pub id: u64,
+    pub title: String,
+    pub day: String,
+    pub time: String,
+    pub place: String,
+    pub repeats: String,
+    pub guests: Vec<Guest>,
+    pub notes: String,
+    pub calendar: String,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct CalendarView {
@@ -45,7 +81,11 @@ pub struct CalendarView {
     pub events: Vec<EventRow>,
     pub upcoming: Vec<EventRow>,
     pub adding: bool,
+    #[serde(default)] pub open: Option<EventPage>,
 }
+
+/// How long before an event its reminder comes.
+const REMIND_MS: i64 = 10 * 60_000;
 
 fn today() -> NaiveDate { Local::now().date_naive() }
 
@@ -63,6 +103,63 @@ fn row(e: &Event) -> EventRow {
     }
 }
 
+fn say_repeats(rule: &str) -> String {
+    let part = |k: &str| rule.split(';').find_map(|p| p.trim().strip_prefix(k)?.strip_prefix('='));
+    let unit = match part("FREQ") { Some("DAILY") => "day", Some("WEEKLY") => "week", Some("MONTHLY") => "month", Some("YEARLY") => "year", _ => return String::new() };
+    match part("INTERVAL").and_then(|n| n.parse::<u32>().ok()).unwrap_or(1) { 0 | 1 => format!("Repeats every {unit}"), n => format!("Repeats every {n} {unit}s") }
+}
+
+/// Calendar descriptions are often HTML (Google Calendar's are): the words, with
+/// line breaks kept and the address of each link written out so it can be tapped.
+fn plain(s: &str) -> String {
+    let (mut out, mut rest, mut href) = (String::new(), s, None::<(String, usize)>);
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let name: String = rest[1..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '/').collect::<String>().to_ascii_lowercase();
+        // "<https://...>" and "a < b" are words, not tags.
+        let tag = !name.trim_matches('/').is_empty() && rest[1 + name.len()..].starts_with(|c: char| c == '>' || c.is_whitespace());
+        let Some(end) = rest.find('>').filter(|_| tag) else { out.push('<'); rest = &rest[1..]; continue };
+        match name.as_str() {
+            "br" | "br/" | "/p" | "/div" | "/ul" | "/ol" | "/h1" | "/h2" | "/h3" | "/tr" => out.push('\n'),
+            "li" => out.push_str("\n• "),
+            "a" => href = rest[..end].split_once("href=").and_then(|(_, h)| {
+                let q = h.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+                Some((h[1..].split(q).next()?.to_string(), out.len()))
+            }),
+            "/a" => if let Some((h, from)) = href.take() {
+                if h.starts_with("http") && !out[from..].contains(h.trim_end_matches('/')) { out.push(' '); out.push_str(&h) }
+            },
+            _ => {}
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    for (a, b) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] { out = out.replace(a, b) }
+    // At most one empty line in a row.
+    let mut lines: Vec<&str> = Vec::new();
+    for l in out.lines().map(str::trim) { if !l.is_empty() || lines.last().is_some_and(|p| !p.is_empty()) { lines.push(l) } }
+    lines.join("\n").trim().chars().take(8000).collect()
+}
+
+fn page(e: &Event, m: &More) -> EventPage {
+    let long = |d: NaiveDate| if d.year() == today().year() { d.format("%A, %B %-d").to_string() } else { d.format("%A, %B %-d, %Y").to_string() };
+    let r = row(e);
+    let (end_day, end_time) = m.until.split_once(' ').unwrap_or((&m.until, ""));
+    let end_time = NaiveTime::parse_from_str(end_time, "%H:%M").ok().map(when::say_time);
+    let time = match (NaiveDate::parse_from_str(end_day, "%Y-%m-%d"), end_time) {
+        (Ok(_), Some(t)) if end_day == e.date => if t == r.time { t } else { format!("{} to {t}", r.time) },
+        (Ok(d), Some(t)) if end_day > e.date.as_str() => format!("{} until {t}, {}", r.time, long(d)),
+        (Ok(d), None) if end_day > e.date.as_str() => format!("{} until {}", r.time, long(d)),
+        _ => r.time,
+    };
+    EventPage {
+        id: e.id, title: r.title, time, place: r.place,
+        day: NaiveDate::parse_from_str(&e.date, "%Y-%m-%d").map(long).unwrap_or(r.day),
+        repeats: say_repeats(&m.repeats), guests: m.guests.clone(), notes: plain(&m.notes), calendar: m.calendar.clone(),
+    }
+}
+
 fn start_ms(e: &Event) -> Option<i64> {
     let d = NaiveDate::parse_from_str(&e.date, "%Y-%m-%d").ok()?;
     let t = NaiveTime::parse_from_str(e.time.as_deref()?, "%H:%M").ok()?;
@@ -76,7 +173,10 @@ impl Calendar {
         v
     }
 
-    pub fn inner(&self) -> bool { self.adding }
+    pub fn inner(&self) -> bool { self.adding || self.open.is_some() }
+
+    /// What the phone's own calendar says about the open event.
+    pub fn set_more(&mut self, id: u64, more: More) { if self.open == Some(id) { self.more = more } }
 
     /// Two-way sync with the phone's own calendar. `events` is everything
     /// there between `from` and `to` (YYYY-MM-DD): `[{ext, title, date, time, place}]`.
@@ -155,6 +255,7 @@ impl Calendar {
                 }).ok_or("Which event?")?;
                 let i = self.events.iter().position(|e| e.id == id).ok_or("No such event")?;
                 let e = self.events.remove(i);
+                if self.open == Some(id) { self.open = None }
                 if !e.ext.is_empty() { self.gone.push(e.ext.clone()) }
                 (json!({ "deleted": e.title }), true)
             }
@@ -163,6 +264,24 @@ impl Calendar {
                 let ds = d.format("%Y-%m-%d").to_string();
                 let v: Vec<EventRow> = self.sorted().into_iter().filter(|e| e.date == ds).map(row).collect();
                 (json!({ "date": day_label(d), "events": v }), false)
+            }
+            // Look at one event: by id, or by title (the next one called that).
+            "open" => {
+                let e = match (arg_u64(a, "id"), arg_str(a, "title")) {
+                    (Some(id), _) => self.events.iter().find(|e| e.id == id),
+                    (_, Some(t)) => {
+                        let ds = t0.format("%Y-%m-%d").to_string();
+                        self.sorted().into_iter().find(|e| e.date >= ds && e.title.eq_ignore_ascii_case(t.trim()))
+                    }
+                    _ => return Err("Which event?".into()),
+                }.ok_or("That event isn't on your calendar any more.")?;
+                let (id, ext) = (e.id, e.ext.clone());
+                if let Ok(d) = NaiveDate::parse_from_str(&e.date, "%Y-%m-%d") {
+                    self.selected = Some(d);
+                    self.month = Some((d.year(), d.month()));
+                }
+                (self.adding, self.open, self.more) = (false, Some(id), More::default());
+                (json!({ "id": id, "ext": ext }), false)
             }
             "sync" => self.sync(a),
             "link" => {
@@ -190,11 +309,12 @@ impl Calendar {
                 let d = arg_str(a, "date").and_then(|d| when::parse_date(d, t0)).ok_or("Which day?")?;
                 self.selected = Some(d);
                 self.month = Some((d.year(), d.month()));
+                self.open = None;
                 (json!({}), false)
             }
             "today" => { self.selected = Some(t0); self.month = None; (json!({}), false) }
-            "new" => { self.adding = true; (json!({}), false) }
-            "back" => { self.adding = false; (json!({}), false) }
+            "new" => { self.adding = true; self.open = None; (json!({}), false) }
+            "back" => { self.adding = false; self.open = None; (json!({}), false) }
             m => return Err(format!("The calendar can't '{m}'")),
         })
     }
@@ -203,7 +323,7 @@ impl Calendar {
         let mut out = Vec::new();
         for e in self.events.iter_mut().filter(|e| !e.notified) {
             let Some(start) = start_ms(e) else { continue };
-            if now >= start - 10 * 60_000 {
+            if now >= start - REMIND_MS {
                 e.notified = true;
                 if now < start + 30 * 60_000 {
                     let mins = (start - now).max(0) / 60_000;
@@ -213,6 +333,31 @@ impl Calendar {
                 }
             }
         }
+        out
+    }
+
+    /// Events with a time still to come in the next two weeks, for the phone app to ring ten
+    /// minutes before, also when Joy isn't running (`clock.rings`, with the alarms and timers).
+    pub fn rings(&self, now: i64) -> Vec<crate::clock::Ring> {
+        let mut out: Vec<_> = self.events.iter().filter(|e| !e.notified).filter_map(|e| {
+            let start = start_ms(e)?;
+            let at = start - REMIND_MS;
+            if at <= now || at > now + 14 * 86_400_000 { return None }
+            let time = row(e).time;
+            let body = if e.place.is_empty() { format!("Starts at {time}") } else { format!("Starts at {time} · {}", e.place) };
+            Some(crate::clock::Ring { id: e.id, kind: "event".into(), at, title: e.title.clone(), body })
+        }).collect();
+        out.sort_by_key(|r| (r.at, r.id));
+        out.truncate(40);
+        out
+    }
+
+    /// Events with a time and a place that start within `within` ms from `now`, soonest
+    /// first, with their start: what a "Leave now" nudge needs.
+    pub fn going(&self, now: i64, within: i64) -> Vec<(EventRow, i64)> {
+        let mut out: Vec<_> = self.events.iter().filter(|e| !e.place.trim().is_empty())
+            .filter_map(|e| { let s = start_ms(e)?; (s > now && s <= now + within).then(|| (row(e), s)) }).collect();
+        out.sort_by_key(|(_, s)| *s);
         out
     }
 
@@ -251,6 +396,7 @@ impl Calendar {
             events: self.sorted().into_iter().filter(|e| e.date == ss).map(row).collect(),
             upcoming: self.sorted().into_iter().filter(|e| e.date >= from && e.date != ss).take(5).map(row).collect(),
             adding: self.adding,
+            open: self.open.and_then(|id| self.events.iter().find(|e| e.id == id)).map(|e| page(e, &self.more)),
         }
     }
 }
@@ -258,6 +404,40 @@ impl Calendar {
 #[cfg(test)]
 mod sync_tests {
     use super::*;
+
+    #[test]
+    fn opening_an_event() {
+        let mut c = Calendar::default();
+        c.handle("add", &json!({ "title": "Dentist", "date": "2030-01-05", "time": "3pm", "place": "12 Elm St" })).unwrap();
+        assert!(c.view().open.is_none() && !c.inner());
+        let (r, saved) = c.handle("open", &json!({ "id": 1 })).unwrap();
+        assert!(!saved && c.inner());
+        let p = c.view().open.unwrap();
+        assert_eq!((p.title.as_str(), p.day.as_str(), p.time.as_str(), p.place.as_str()), ("Dentist", "Saturday, January 5, 2030", "3:00 PM", "12 Elm St"));
+        // The phone's calendar adds the rest.
+        let more = |u: &str| More { until: u.into(), notes: "Bring <b>card</b><br><a href=\"https://x.test/f\">Form</a>".into(), repeats: "FREQ=WEEKLY;INTERVAL=2".into(), ..Default::default() };
+        c.set_more(r["id"].as_u64().unwrap(), more("2030-01-05 16:30"));
+        let p = c.view().open.unwrap();
+        assert_eq!((p.time.as_str(), p.repeats.as_str(), p.notes.as_str()), ("3:00 PM to 4:30 PM", "Repeats every 2 weeks", "Bring card\nForm https://x.test/f"));
+        c.set_more(1, more("2030-01-06 01:00"));
+        assert_eq!(c.view().open.unwrap().time, "3:00 PM until 1:00 AM, Sunday, January 6, 2030");
+        c.handle("back", &json!({})).unwrap();
+        assert!(c.view().open.is_none());
+        // By title, and gone once deleted.
+        c.handle("open", &json!({ "title": "dentist" })).unwrap();
+        assert_eq!(c.view().open.unwrap().notes, "", "nothing left over from the last one");
+        c.handle("delete", &json!({ "id": 1 })).unwrap();
+        assert!(c.view().open.is_none() && !c.inner());
+        assert!(c.handle("open", &json!({ "id": 1 })).is_err());
+    }
+
+    #[test]
+    fn descriptions_in_plain_words() {
+        assert_eq!(plain("a < b, see <https://x.test> &amp; more"), "a < b, see <https://x.test> & more");
+        assert_eq!(plain("<p>One</p><p>Two</p><ul><li>x</li><li>y</li></ul>"), "One\nTwo\n\n• x\n• y");
+        assert_eq!(plain("<a href='https://x.test/'>https://x.test</a>"), "https://x.test");
+        assert_eq!(plain("unclosed <b"), "unclosed <b");
+    }
 
     #[test]
     fn two_way_with_phone_calendar() {

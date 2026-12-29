@@ -3,7 +3,7 @@ name = "joy-p2p"
 version = "0.2.10"
 edition = "2021"
 license = "Apache-2.0"
-description = "Copy of JoyCreate's joy-p2p (joycreate-rust bd8a400): libp2p links, additions: nearby() lists peers mDNS found; public DNS on Android (no resolv.conf)"
+description = "Copy of JoyCreate's joy-p2p (joycreate-rust bd8a400): libp2p links, additions: nearby() lists peers mDNS found; public DNS on Android (no resolv.conf); quiet connections close, keep() holds chosen ones; fewer DHT queries"
 publish = false
 
 [dependencies]

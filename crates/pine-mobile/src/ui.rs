@@ -12,8 +12,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub const BRIDGE_JS: &str = include_str!("bridge.js");
+pub const QUICK_JS: &str = include_str!("quick.js");
 pub const SPACE_JS: &str = include_str!("space.js");
 pub const AVATARS_JS: &str = include_str!("avatars.js");
+pub const PLAY_JS: &str = include_str!("play.js");
+pub const ALONG_JS: &str = include_str!("along.js");
 const SPACE_CSS: &str = include_str!("space.css");
 /// pdf.js (Mozilla, Apache-2.0; assets/pdfjs/LICENSE), handed to the page
 /// the first time a PDF opens, so the page itself stays small.
@@ -64,8 +67,22 @@ pub fn blob(rt: &Runtime, a: &Value) -> String {
         "photosave" => match ok(rt.call("photo", "save", json!({ "path": a["path"], "b64": a["b64"], "replace": a["replace"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
         "svg" => match ok(rt.call("vector", "text", json!({ "path": a["path"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
         "vectorsave" => match ok(rt.call("vector", "save", json!({ "path": a["path"], "text": a["text"], "replace": a["replace"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
+        // A picture in a text, from the phone's own store. `max`: pixels on its long side.
+        "textpic" => match ok(rt.call("messages", "picture", json!({ "id": a["id"], "max": a["max"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
+        // The picture waiting to go out in a text, to show beside the Send button.
+        "textout" => match ok(rt.call("messages", "attached", json!({}))).ok().and_then(|v| v["path"].as_str().map(String::from)).filter(|p| pine_chat::picked_picture(p)).and_then(|p| std::fs::read(p).ok()) {
+            Some(b) => json!({ "mime": "image/jpeg", "b64": pine_apps::b64::encode(&b) }),
+            None => json!({ "error": "That picture isn't ready any more." }),
+        },
         "layoutimg" => match ok(rt.call("layout", "image", json!({ "asset": a["asset"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
         "slideimg" => match ok(rt.call("slides", "image", json!({ "part": a["part"] }))) { Ok(v) => v, Err(e) => json!({ "error": e }) },
+        // An app the owner made: what it kept, and keeping it (no new screen, so the app isn't redrawn).
+        "madedata" => match a["id"].as_str().and_then(crate::made::get) { Some(m) => json!({ "text": m.data }), None => json!({ "error": "That app isn't on this phone any more." }) },
+        "madesave" => match (a["id"].as_str().and_then(crate::made::get), a["data"].as_str()) {
+            (Some(mut m), Some(d)) if d.len() <= crate::made::MOST_DATA && serde_json::from_str::<Value>(d).is_ok() => { m.data = d.to_string(); match crate::made::save(&m) { Ok(()) => json!({ "text": "saved" }), Err(e) => json!({ "error": e }) } }
+            (Some(_), Some(_)) => json!({ "error": "That is more than an app can keep." }),
+            _ => json!({ "error": "That app isn't on this phone any more." }),
+        },
         w => json!({ "error": format!("unknown blob {w}") }),
     };
     // Marked so the page can't take a screen for data, or data for a screen.
@@ -195,6 +212,7 @@ const PM_CSS: &str = "\
 .p-note span{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}\
 .pm-morenotes{flex:none;align-self:center;margin:4px auto 0;padding:2px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:var(--j-ink);font-size:12px}\
 .pm-on-today .pm-morenotes{display:none}\
+.p-note{touch-action:none}.p-note,[data-note]{cursor:pointer}.p-note:active:not(:has(button:active)),.pm-tcard[data-note]:active:not(:has(.pm-tacts:active)){filter:brightness(1.35)}\
 .pm-newchat{align-self:center;flex:none;margin:0 auto 6px;padding:6px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:transparent;color:inherit;opacity:.7;font-size:12px}\
 .p-status{flex:0 0 auto;white-space:nowrap;overflow:hidden;height:auto;min-height:28px;padding-top:2px;padding-bottom:2px;line-height:1.5}\
 .a-form.col input,.a-form.col select,.a-form label input,.a-form label select{flex:0 0 auto}\
@@ -226,15 +244,42 @@ pub enum UiAction {
     /// `here`: the Joy Space screen the owner is looking at.
     /// `quiet`: asked out loud from the character in Joy Space; a plain answer shows (and is
     /// spoken) on the home screen, without opening Joy's chat.
-    Ask { text: String, #[serde(default)] here: Option<usize>, #[serde(default)] quiet: bool },
+    /// `aloud`: said out loud, and the answer will be spoken (see `pine_agent::stream`).
+    Ask { text: String, #[serde(default)] here: Option<usize>, #[serde(default)] quiet: bool, #[serde(default)] aloud: bool },
+    /// The page reports how long it was from the end of the owner's words to Joy's voice.
+    Timed { wait: u64 },
+    /// Settings > How fast Joy is: start counting afresh.
+    SpeedClear,
+    /// Change an app the owner made, in their words ("make the buttons bigger").
+    MadeChange { id: String, #[serde(default)] text: String },
+    MadeUndo { id: String },
+    MadeShare { id: String },
+    MadeRemove { id: String },
+    /// Send a taught skill to a friend who has Joy.
+    SkillShare { say: String, what: String },
+    /// Show or fold the notifications that can wait.
+    RestShow,
+    /// Everything that can wait is not important.
+    RestSkip,
+    /// Whether Joy writes replies ahead of time (the owner's answer to her question, or the switch).
+    Ahead { on: bool },
+    /// Turn a kind of nudge off or back on (Settings, Joy goes first).
+    FirstQuiet { kind: String, quiet: bool },
     Confirm { yes: bool },
     Open { app: String },
     Back,
+    /// The phone's Home button while Joy is the home screen: whatever is open closes.
+    Home,
     Dial { number: String },
     Hangup,
     JoinWifi { ssid: String },
-    /// Dismiss the n-th notification on screen.
-    Dismiss { index: usize },
+    /// Take a notification off the home screen (its ×, or swiped away), by the card's number.
+    Dismiss { id: u64 },
+    /// A tap on a notification: open what it is about. `key` for the phone's own (the rundown's
+    /// cards), `id` for the card on the home screen.
+    NoteOpen { #[serde(default)] id: u64, #[serde(default)] key: String },
+    /// A tap on one of Joy's message alerts: Messages, at that conversation.
+    OpenChat { id: String },
     /// Connect Joy to JoyCreate on the owner's PC (Settings).
     JoyConnect { url: String, #[serde(default)] key: String, #[serde(default)] model: Option<String> },
     /// Look for JoyCreate on this network.
@@ -362,6 +407,10 @@ pub enum UiAction {
     /// Autopilot: Joy answers calls, texts and email until the owner stops it (or `until`: "1 hour").
     AutopilotOn { #[serde(default)] until: String, #[serde(default)] name: Option<String>, #[serde(default)] note: Option<String> },
     AutopilotOff,
+    /// Joy talks to callers on JoyCreate's phone line.
+    AutopilotVoice { on: bool, #[serde(flatten)] set: Value },
+    /// Dials the carrier's code that sends declined calls to that line, or stops it.
+    AutopilotForward { on: bool, #[serde(flatten)] set: Value },
     /// Settings > Autopilot: who and what Joy answers (kept for next time).
     AutopilotSet { #[serde(flatten)] set: Value },
 }
@@ -373,8 +422,8 @@ pub struct MobileShell {
     /// The conversation while Joy is closed, so it is there when she is opened again.
     chat_kept: Option<Vec<Line>>,
     pub toast: Option<String>,
-    /// The notes on screen: PineOS's own by id, the phone's by Android key.
-    note_ids: Vec<(u64, Option<String>)>,
+    /// The phone's notifications just taken off the home screen (by `note_id`), and when.
+    dismissed: Vec<(u64, std::time::Instant)>,
     /// Whether the phone lets PineOS see its notifications (None: not a phone).
     phone_notes: Option<bool>,
     /// The phone's notifications as last read, for the rundown screen.
@@ -386,6 +435,16 @@ pub struct MobileShell {
     toast_seen: bool,
     /// Result of the last Joy settings action, shown under the form.
     joy_note: Option<String>,
+    /// The app Joy was called up on top of, for the request being asked (Android).
+    over: Option<String>,
+    /// The notifications that can wait are unfolded on the rundown.
+    rest_open: bool,
+    /// The app made by the owner that is open (`made.rs`).
+    made_open: Option<String>,
+    /// An app or skill from a friend, waiting for the owner's yes.
+    offered: Option<Offer>,
+    /// The last thing Joy was asked to do, for "keep that as a skill".
+    last_job: Option<String>,
     /// Gateways found by "Find my PC".
     joy_found: Vec<String>,
     /// Keys of the phone's notifications already seen, so a new text from someone can start a
@@ -785,10 +844,65 @@ struct Draft { state: &'static str, text: String }
 /// A short id for a notification's reply box.
 fn box_id(key: &str) -> String { format!("pm-dr-{:x}", key.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))) }
 
+/// A number for one of the phone's notifications that stays the same while others come and go
+/// (the page may show a slightly older list than ours). Above any id Joy's own notes get, and exact in JavaScript.
+fn note_id(key: &str) -> u64 { (key.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) >> 12) | 1 << 52 }
+
+/// Open one of the phone's notifications as a tap in the shade would: the very chat, email or
+/// call it is about. When it has nothing to open, its app opens instead.
+fn open_note(n: &PhoneNote) -> Result<(), String> {
+    match pine_hal::host::installed() {
+        Some(p) => match p.call("notifications.open", json!({ "key": n.key })) {
+            Err(_) if !n.package.is_empty() => launch(&n.package),
+            r => r.map(|_| ()),
+        },
+        // No phone (the test page): note what would have opened next to the stand-in file.
+        None => std::env::var("PINEOS_TEST_NOTES").map_err(|e| e.to_string())
+            .and_then(|f| std::fs::write(f + ".opened", &n.key).map_err(|e| e.to_string())),
+    }
+}
+
 #[derive(Clone)]
 struct PhoneNote { key: String, app: String, title: String, text: String, package: String, category: String, reply: bool }
 
 /// What the phone is showing in its notification shade: (allowed, items). None when there is no phone.
+/// Whether words said with an app of the owner's open ask for a change to it.
+fn changes_app(text: &str) -> bool {
+    let l = text.trim().to_lowercase();
+    ["make ", "change ", "add ", "remove ", "take out ", "move ", "rename ", "turn ", "put ", "show ", "hide ", "fix ", "use ", "let me ", "sort ", "can you make ", "can you add ", "i want "].iter().any(|v| l.starts_with(v))
+}
+
+/// Why an app couldn't be built or changed, in the owner's words.
+fn made_why(e: &str) -> String {
+    if e.contains("Connect Joy") || e.contains("JoyCreate connection") { "I build apps with the AI on your PC, and Joy isn't connected to it yet. Connect Joy to JoyCreate in Settings first.".into() }
+    else if e.contains("not with") { e.to_string() }
+    else { format!("I build apps with the AI on your PC, and it didn't answer: {e}") }
+}
+
+/// Something a friend sent that Joy adds only after a yes.
+#[derive(Debug, Clone)]
+enum Offer { App(crate::made::Made), Skill(String, String) }
+
+/// What a notification is: a call, a text, an email, a calendar reminder, or something else.
+fn note_kind(n: &PhoneNote) -> &'static str {
+    let (c, p) = (n.category.as_str(), n.package.as_str());
+    if c == "call" || c == "missed_call" || p.contains("dialer") || p.contains("incallui") || p.contains("telecom") { "call" }
+    else if c == "email" || p.contains("gm") && p.contains("google") || p.contains("mail") || p.contains("outlook") { "email" }
+    else if c == "msg" || p.contains("messag") || p.contains("mms") || p.contains("whatsapp") || p.contains("telegram") || p.contains("signal") { "text" }
+    else if c == "event" || c == "reminder" || p.contains("calendar") { "event" }
+    else { "other" }
+}
+
+/// Whether a notification needs the owner: a call, a reminder, or a message from a person
+/// that can be answered. Offers, codes and news can wait. A first cut by its looks alone;
+/// the owner's own sorting always wins.
+fn needs_you(n: &PhoneNote, kind: &str) -> bool {
+    let t = format!("{} {}", n.title, n.text).to_lowercase();
+    let noise = ["% off", "sale ends", "unsubscribe", "verification code", "your code is", "promo", "deal of", "limited time", "newsletter"];
+    if n.category == "promo" || n.category == "recommendation" || n.category == "social" && !n.reply || noise.iter().any(|w| t.contains(w)) { return false }
+    match kind { "call" | "event" => true, "text" | "email" => true, _ => n.reply }
+}
+
 fn phone_notifications() -> Option<(bool, Vec<PhoneNote>)> {
     let v = match pine_hal::host::installed() {
         Some(p) => p.call("notifications.list", Value::Null).ok()?,
@@ -1017,6 +1131,43 @@ impl MobileShell {
         self.chat_kept = Some(kept);
     }
 
+    /// Joy goes first (Android asks every 12 s, also with the screen off): the one thing for
+    /// the lock screen, and the nudges that are due now, each once.
+    pub fn first_look(&mut self, rt: &Runtime) -> Value {
+        let st = ok(rt.call("first", "look", json!({}))).unwrap_or(Value::Null);
+        let on = |k: &str| st["kinds"].as_array().into_iter().flatten().any(|x| x["kind"] == k && x["on"] == true);
+        let mut one = Value::Null;
+        if on("one") {
+            let items = phone_notifications().map(|(_, i)| i).unwrap_or_default();
+            let triage = self.triage.get_or_insert_with(load_triage).clone();
+            let who: Vec<String> = items.iter().filter(|n| match triage.get(&n.key).map(String::as_str) { Some("mine") => true, None => needs_you(n, note_kind(n)), _ => false })
+                .map(|n| if n.title.is_empty() { n.app.clone() } else { n.title.clone() }).collect();
+            let ready = self.drafts.lock().unwrap().iter().filter(|(k, d)| d.state == "ready" && items.iter().any(|n| &n.key == *k && n.reply)).count();
+            let names = match who.len() { 0 => String::new(), 1 => who[0].clone(), 2 => format!("{} and {}", who[0], who[1]), n => format!("{}, {} and {} more", who[0], who[1], n - 2) };
+            let wrote = match ready { 0 => "", 1 => " A reply is written and ready to send.", _ => " Replies are written and ready to send." };
+            one = match who.len() {
+                0 => match &st["next"] {
+                    Value::Null => Value::Null,
+                    e => json!({ "title": format!("Next: {}", e["title"].as_str().unwrap_or("")), "body": format!("{} at {}{}", e["day"].as_str().unwrap_or(""), e["time"].as_str().unwrap_or(""),
+                        e["place"].as_str().filter(|p| !p.is_empty()).map(|p| format!(", {p}")).unwrap_or_default()) }),
+                },
+                1 => json!({ "title": format!("{names} needs you"), "body": format!("Open Joy to answer.{wrote}") }),
+                n => json!({ "title": format!("{n} things need you"), "body": format!("{names}.{wrote}") }),
+            };
+        }
+        json!({ "one": one, "nudges": st["nudges"] })
+    }
+
+    /// The owner swiped one of Joy's nudges away. The second time in a row for a kind, she
+    /// stops sending it and says so once, in her chat and back to the phone.
+    pub fn first_wave(&mut self, rt: &Runtime, kind: &str) -> Value {
+        let r = ok(rt.call("first", "wave", json!({ "kind": kind }))).unwrap_or(Value::Null);
+        if let Some(said) = r["said"].as_str() {
+            match self.chat.as_mut() { Some(chat) => chat.push(Line::Joy(said.into())), None => self.chat_kept.get_or_insert_with(load_chat).push(Line::Joy(said.into())) }
+        }
+        r
+    }
+
     /// For the phone's own background check (Android, every 12 s even with the screen off or
     /// locked, when the page itself is paused): keeps ATOM's jobs up to date, and when `notify`
     /// (PineOS isn't on screen) returns each newly finished job once, for a notification.
@@ -1116,14 +1267,7 @@ impl MobileShell {
             if self.phone_items.iter().any(|n| n.key == key) && !t.contains_key(key) { t.insert(key.into(), "joy".into()); save_triage(t); }
         }
         let items = &self.phone_items;
-        let kind = |n: &PhoneNote| -> &'static str {
-            let (c, p) = (n.category.as_str(), n.package.as_str());
-            if c == "call" || c == "missed_call" || p.contains("dialer") || p.contains("incallui") || p.contains("telecom") { "call" }
-            else if c == "email" || p.contains("gm") && p.contains("google") || p.contains("mail") || p.contains("outlook") { "email" }
-            else if c == "msg" || p.contains("messag") || p.contains("mms") || p.contains("whatsapp") || p.contains("telegram") || p.contains("signal") { "text" }
-            else if c == "event" || c == "reminder" || p.contains("calendar") { "event" }
-            else { "other" }
-        };
+        let kind = note_kind;
         // Jobs ATOM is doing on the PC (kept up to date by atom_tick).
         let tasks = self.atom.get_or_insert_with(load_atom).clone();
         // Who handles what: the owner sorts each notification once; ones that left the phone are forgotten.
@@ -1134,10 +1278,18 @@ impl MobileShell {
         }
         let triage = triage.clone();
         let of = |n: &PhoneNote| triage.get(&n.key).map(String::as_str).unwrap_or("");
-        let (to_sort, mine, skip) = (items.iter().filter(|n| of(n) == "").count(), items.iter().filter(|n| of(n) == "mine").count(), items.iter().filter(|n| of(n) == "skip").count());
+        let (mine, skip) = (items.iter().filter(|n| of(n) == "mine").count(), items.iter().filter(|n| of(n) == "skip").count());
+        // Joy sorts what the owner hasn't: what needs them goes on top, the rest waits in one line.
+        let needs = |n: &PhoneNote| of(n) == "" && needs_you(n, kind(n));
+        let rest = |n: &PhoneNote| of(n) == "" && !needs_you(n, kind(n));
+        let (need, wait) = (items.iter().filter(|n| needs(n)).count(), items.iter().filter(|n| rest(n)).count());
+        let first = ok(rt.call("first", "status", json!({}))).unwrap_or(Value::Null);
+        let ahead = first["ahead"].as_bool();
         let with_joy = items.iter().filter(|n| of(n) == "joy").count();
         // Joy starts on anything handed to it that it hasn't written for yet. Only that one item goes to the owner's PC.
-        for n in items.iter().filter(|n| of(n) == "joy") {
+        // With "replies ready and waiting" on, she also starts on the newest few that need an answer.
+        let early: Vec<&PhoneNote> = if ahead == Some(true) { items.iter().filter(|n| needs(n) && n.reply).take(3).collect() } else { vec![] };
+        for n in items.iter().filter(|n| of(n) == "joy").chain(early.iter().copied()) {
             let mut d = self.drafts.lock().unwrap();
             if d.contains_key(&n.key) { continue }
             d.insert(n.key.clone(), Draft { state: "working", text: String::new() });
@@ -1160,12 +1312,13 @@ impl MobileShell {
         self.drafts.lock().unwrap().retain(|k, _| items.iter().any(|n| &n.key == k));
         let drafts = self.drafts.lock().unwrap().clone();
         let waiting = tasks.iter().filter(|t| t.status == "waiting").count();
-        let count = to_sort + mine + with_joy + events.len() + waiting;
+        let count = need + wait + mine + with_joy + events.len() + waiting;
         let sum = if items.is_empty() {
             match count { 0 => "You're all caught up.".to_string(), 1 => "1 thing to catch up on.".to_string(), n => format!("{n} things to catch up on.") }
         } else {
             let mut parts = vec![];
-            if to_sort > 0 { parts.push(format!("{to_sort} to sort")) }
+            if need > 0 { parts.push(format!("{need} {} you", if need == 1 { "needs" } else { "need" })) }
+            if wait > 0 { parts.push(format!("{wait} can wait")) }
             if mine > 0 { parts.push(format!("{mine} for you")) }
             if with_joy > 0 { parts.push(format!("{with_joy} with Joy")) }
             if skip > 0 { parts.push(format!("{skip} not important")) }
@@ -1231,11 +1384,11 @@ impl MobileShell {
                 let card = |n: &PhoneNote, acts: String| {
                     let who = if n.title.is_empty() { n.app.as_str() } else { n.title.as_str() };
                     let l = label(kind(n));
-                    format!("<div class=\"pm-tcard p-glass\"><small>{}{}</small><b>{}</b><span>{}</span><div class=\"pm-tacts\">{acts}</div></div>",
-                        esc(&n.app), if l.is_empty() || n.app.eq_ignore_ascii_case(l) { String::new() } else { format!(" · {l}") }, esc(who), esc(&n.text.chars().take(160).collect::<String>()))
+                    format!("<div class=\"pm-tcard p-glass\" data-note=\"{}\"><small>{}{}</small><b>{}</b><span>{}</span><div class=\"pm-tacts\">{acts}</div></div>",
+                        esc(&n.key), esc(&n.app), if l.is_empty() || n.app.eq_ignore_ascii_case(l) { String::new() } else { format!(" · {l}") }, esc(who), esc(&n.text.chars().take(160).collect::<String>()))
                 };
                 let sort = |n: &PhoneNote, label: &str, to: &str, primary: bool| send_btn(label, json!({ "type": "sort", "key": n.key, "to": to }), None, primary);
-                let open = |n: &PhoneNote| if n.package.is_empty() { String::new() } else { format!("<button class=\"pm-topen\" data-pkg=\"{}\">Open</button>", esc(&n.package)) };
+                let open = |n: &PhoneNote| if n.package.is_empty() { String::new() } else { format!("<button class=\"pm-topen\" data-note=\"{}\">Open</button>", esc(&n.key)) };
                 if with_joy > 0 {
                     h.push_str("<h4>Joy is handling</h4>");
                     for n in items.iter().filter(|n| of(n) == "joy") {
@@ -1254,12 +1407,45 @@ impl MobileShell {
                         h.push_str(&card(n, acts));
                     }
                 }
-                if to_sort > 0 {
-                    h.push_str("<h4>Sort these</h4>");
-                    for n in items.iter().filter(|n| of(n) == "").take(12) {
-                        h.push_str(&card(n, sort(n, "I'll handle it", "mine", true) + &sort(n, "Joy handles it", "joy", false) + &sort(n, "Not important", "skip", false) + &open(n)));
+                if need > 0 {
+                    h.push_str("<h4>Needs you</h4>");
+                    // Asked once: a reply waiting means each of these messages goes to the owner's AI.
+                    if ahead.is_none() && items.iter().any(|n| needs(n) && n.reply) {
+                        h.push_str(&format!("<div class=\"pm-tcard p-glass pm-ahead\"><b>Want replies ready and waiting?</b><span>Joy can write a reply to each message that needs one, so you only tap Send. Each of those messages goes to the AI on your PC.</span><div class=\"pm-tacts\">{}{}</div></div>",
+                            send_btn("Yes, write them", json!({ "type": "ahead", "on": true }), None, true), send_btn("Not now", json!({ "type": "ahead", "on": false }), None, false)));
                     }
-                    if to_sort > 12 { h.push_str(&format!("<p class=\"pm-tsum\">and {} more after these.</p>", to_sort - 12)) }
+                    for n in items.iter().filter(|n| needs(n)).take(12) {
+                        let sorts = sort(n, "I'll handle it", "mine", false) + &sort(n, "Not important", "skip", false) + &open(n);
+                        let who = if n.title.is_empty() { n.app.as_str() } else { n.title.as_str() };
+                        let acts = match drafts.get(&n.key).filter(|_| ahead == Some(true) && n.reply) {
+                            Some(d) if d.state == "ready" => format!("<label class=\"pm-dlabel\">Joy's reply to {}. Change it if you like.<textarea class=\"pm-dtext\" id=\"{id}\" rows=\"3\">{}</textarea></label>\
+                                <button class=\"pm-send primary\" data-from=\"{id}\" data-send=\"{}\">Send</button>{sorts}",
+                                esc(who), esc(&d.text), esc(&json!({ "type": "draft_send", "key": n.key }).to_string()), id = box_id(&n.key)),
+                            Some(d) if d.state == "sent" => format!("<p class=\"pm-dnote\">Sent: {}</p><button class=\"pm-tdone\" data-key=\"{}\">Done</button>", esc(&d.text), esc(&n.key)),
+                            Some(d) if d.state == "working" => format!("<p class=\"pm-dnote pm-dwork\">Joy is writing a reply for you…</p>{sorts}"),
+                            _ => sort(n, "I'll handle it", "mine", true) + &sort(n, "Joy handles it", "joy", false) + &sort(n, "Not important", "skip", false) + &open(n),
+                        };
+                        h.push_str(&card(n, acts));
+                    }
+                    if need > 12 { h.push_str(&format!("<p class=\"pm-tsum\">and {} more after these.</p>", need - 12)) }
+                }
+                if wait > 0 {
+                    // One line for everything that can wait: how many, and from where.
+                    let mut from: Vec<(String, usize)> = vec![];
+                    for n in items.iter().filter(|n| rest(n)) {
+                        match from.iter_mut().find(|(a, _)| *a == n.app) { Some(p) => p.1 += 1, None => from.push((n.app.clone(), 1)) }
+                    }
+                    from.sort_by(|a, b| b.1.cmp(&a.1));
+                    let said: Vec<String> = from.iter().take(4).map(|(a, c)| format!("{c} from {a}")).collect();
+                    h.push_str(&format!("<div class=\"pm-tcard p-glass pm-rest\"><span><b>{wait} can wait</b>: {}{}.</span><div class=\"pm-tacts\">{}{}</div></div>",
+                        esc(&said.join(", ")), if from.len() > 4 { " and more" } else { "" },
+                        send_btn(if self.rest_open { "Hide them" } else { "Show them" }, json!({ "type": "rest_show" }), None, false),
+                        send_btn("None of these matter", json!({ "type": "rest_skip" }), None, false)));
+                    if self.rest_open {
+                        for n in items.iter().filter(|n| rest(n)).take(12) {
+                            h.push_str(&card(n, sort(n, "I'll handle it", "mine", true) + &sort(n, "Joy handles it", "joy", false) + &sort(n, "Not important", "skip", false) + &open(n)));
+                        }
+                    }
                 }
                 if mine > 0 {
                     h.push_str("<h4>For you</h4>");
@@ -1280,7 +1466,7 @@ impl MobileShell {
                     h.push_str(&format!("<h4>Not important ({skip})</h4><div class=\"pm-tcard p-glass pm-skip\">"));
                     for n in items.iter().filter(|n| of(n) == "skip").take(8) {
                         let who = if n.title.is_empty() { n.text.as_str() } else { n.title.as_str() };
-                        h.push_str(&format!("<div class=\"pm-srow\"><span>{}: {}</span>{}</div>", esc(&n.app), esc(&who.chars().take(60).collect::<String>()), sort(n, "Put back", "", false)));
+                        h.push_str(&format!("<div class=\"pm-srow\" data-note=\"{}\"><span>{}: {}</span>{}</div>", esc(&n.key), esc(&n.app), esc(&who.chars().take(60).collect::<String>()), sort(n, "Put back", "", false)));
                     }
                     h.push_str(&format!("<div class=\"pm-tacts\">{}</div></div>", send_btn("Clear them from my phone", json!({ "type": "skip_clear" }), None, false)));
                 }
@@ -1366,6 +1552,15 @@ impl MobileShell {
                 Some(n) => { self.cue(json!({ "go": n })); format!("Here's your {} screen.", home(self).name(n)) }
                 None => format!("You don't have a screen called {name} yet. Say \"make me a {} screen\" and I'll build it.", name.to_lowercase()),
             },
+            Cmd::Find(app) => {
+                // Not an app here: Joy answers as usual ("find a pharmacy" is a question for Joy).
+                let (name, key) = self.find_app(&app)?;
+                let h = home(self);
+                if !h.shows(&key, extra_tile(&key)) { return Some(format!("{name} isn't on your home screen. It's in All apps, and you can hold it there to add it.")) }
+                let at = h.place(&key).page;
+                self.cue(json!({ "go": at, "face": key, "find": key }));
+                match h.place(&key).group { Some(g) => format!("{name} is in your {g} group."), None => format!("Here's {name}, on your {} screen.", h.name(at)) }
+            }
             Cmd::Move { app, to } => {
                 let (name, key) = self.find_app(&app)?;
                 let h = home(self);
@@ -1490,6 +1685,16 @@ impl MobileShell {
                 self.cue(json!({ "dance": true }));
                 "Watch my moves!".into()
             }
+            Cmd::Play(what) => {
+                self.page = None;
+                self.cue(json!({ "play": what }));
+                "Yay, let's play!".into()
+            }
+            Cmd::Fireworks(words) => {
+                self.page = None;
+                self.cue(json!({ "fireworks": true, "words": words }));
+                if words.is_empty() { "Ooh! Look up!".into() } else { "Happy New Year! 🎉".into() }
+            }
             Cmd::Weather(kind) => {
                 self.cue(json!({ "weather": kind }));
                 match kind.as_str() {
@@ -1578,6 +1783,25 @@ impl MobileShell {
         if matches!(text.to_lowercase().trim_end_matches(['.', '!']), "new chat" | "clear chat" | "clear the chat" | "start over" | "start a new chat") {
             return self.act(rt, UiAction::ChatNew);
         }
+        // An app or a skill a friend sent as a code: say what it is and ask before adding it.
+        if text.contains("joyapp:") || text.contains("joyskill:") {
+            let line = if let Some(m) = crate::made::from_code(&text) {
+                self.chat_mut().push(Line::You("Pasted an app from a friend".into()));
+                let q = format!("\"{}\" is an app someone made with their Joy. It runs closed off from the rest of your phone: no internet, no files, only what you type into it. Add it to your home screen?", m.name);
+                self.offered = Some(Offer::App(m));
+                Line::Confirm(q)
+            } else if let Some((say, what)) = crate::made::skill_from_code(&text) {
+                self.chat_mut().push(Line::You("Pasted a skill from a friend".into()));
+                let q = format!("This is a skill someone taught their Joy. When you say \"{say}\", I would: {what} I still ask before anything is sent, called or paid. Add it?");
+                self.offered = Some(Offer::Skill(say, what));
+                Line::Confirm(q)
+            } else {
+                self.chat_mut().push(Line::You("Pasted a code from a friend".into()));
+                Line::Joy("That code is cut short or damaged. Ask your friend to send it again, and paste all of it.".into())
+            };
+            self.chat_mut().push(line);
+            return;
+        }
         // JoyCreate's "Connect your phone" QR code: pair with that PC or cloud in one step.
         // The code holds a key, so it is never shown or kept in the chat.
         if text.contains("joy://pair") {
@@ -1590,7 +1814,27 @@ impl MobileShell {
             self.chat_mut().push(Line::Joy(said));
             return;
         }
+        // Someone's Joy code, scanned or tapped: their chat opens, with their name on it.
+        if pine_chat::person::is_code(&text) {
+            match ok(rt.call("messages", "new", json!({ "to": text }))) {
+                Ok(v) => {
+                    self.chat_close();
+                    self.app_page(rt, "messages", false);
+                    self.toast = v["toast"].as_str().map(String::from);
+                }
+                Err(e) => {
+                    self.chat_mut().push(Line::You("📷 Opened a Joy code".into()));
+                    self.chat_mut().push(Line::Joy(e));
+                }
+            }
+            return;
+        }
         self.chat_mut().push(Line::You(text.clone()));
+        // A joke, a coin, dice: answered here at once, with or without the PC.
+        if let Some(said) = crate::fun::answer(&text) {
+            self.chat_mut().push(Line::Joy(said));
+            return;
+        }
         // Joy Space by voice or typing: go to a screen, move an app, make a screen, a world, an avatar.
         if let Some(cmd) = crate::spacetalk::parse(&text) {
             if let Some(said) = self.space_talk(rt, cmd, here) {
@@ -1604,7 +1848,7 @@ impl MobileShell {
         // "Scan a code": the camera reads a JoyCreate QR (connect, join a team, join a meeting).
         if matches!(text.trim().trim_end_matches(['.', '!']).to_lowercase().as_str(), "scan" | "scan a code" | "scan code" | "scan qr" | "scan a qr code" | "scan qr code" | "scan the code" | "open the scanner" | "open scanner") {
             let said = match pine_hal::host::installed().map(|p| p.call("scan.open", json!({}))) {
-                Some(Ok(_)) => "Point the camera at the code in JoyCreate.".to_string(),
+                Some(Ok(_)) => "Point the camera at a friend's Joy code, or a code in JoyCreate.".to_string(),
                 Some(Err(e)) => e,
                 None => "Scanning works on the phone.".into(),
             };
@@ -1679,6 +1923,17 @@ impl MobileShell {
         }
         // "Make me an app that…": App Builder on the PC builds it; it arrives in the Joy Store.
         if let Some(job) = app_request(&text) {
+            // First right here: the AI on the PC writes a small app in a minute or two, and it opens
+            // on this phone. Asked for App Builder by name, or if that fails, the bigger build on the PC.
+            if !text.to_lowercase().contains("app builder") {
+                if let Ok(said) = self.make_app(text.trim().trim_end_matches(['.', '!', '?'])) {
+                    // Her words stay in the chat; the chat steps aside so the new app is what's on screen.
+                    self.chat_mut().push(Line::Joy(said.clone()));
+                    self.chat_close();
+                    self.toast = Some(said);
+                    return;
+                }
+            }
             let line = match self.hand_to_pc(rt, &job) {
                 Ok(false) => SAVED_FOR_PC.to_string(),
                 Ok(true) => "I'm building that app on your PC with App Builder. When it's ready it shows up in your Joy Store here, and I'll tell you.".to_string(),
@@ -1699,6 +1954,25 @@ impl MobileShell {
         }
         if let Some(said) = missed(&text) {
             self.chat_mut().push(Line::Joy(said));
+            return;
+        }
+        // With an app of theirs open, "make the buttons bigger" changes that app.
+        if let Some(id) = self.made_open.clone().filter(|_| matches!(self.page, Some(Page::Soon { .. })) && changes_app(&text)) {
+            let line = self.change_app(&id, &text);
+            self.chat_mut().push(Line::Joy(line));
+            return;
+        }
+        // "Keep that as a skill called heading home": the job Joy just did, by its new name.
+        if let Some(words) = crate::made::keep_as(&text) {
+            let line = match (&self.last_job, words.is_empty()) {
+                (None, _) => "There's nothing to keep yet. Ask me to do the job once, then say \"keep that as a skill called\" and the words you want to use.".to_string(),
+                (Some(_), true) => "What should I call it? Say \"keep that as a skill called\" and the words you want to use, like \"heading home\".".to_string(),
+                (Some(job), false) => match ok(rt.call("routines", "add", json!({ "when": format!("when I say {words}"), "do": job, "name": words }))) {
+                    Ok(_) => format!("Kept. Say \"{words}\" and I'll do it again: {job} You can see it, or send it to a friend, in Settings under Routines and skills."),
+                    Err(e) => format!("I couldn't keep that. {e}"),
+                },
+            };
+            self.chat_mut().push(Line::Joy(line));
             return;
         }
         // "Open the time zone settings": the phone's own screen for it (Android).
@@ -1810,7 +2084,48 @@ impl MobileShell {
             self.chat_mut().push(Line::Joy(line));
             return;
         }
-        self.agent(rt, "ask", json!({ "text": text }));
+        // Asked from on top of another app: Joy is told which, so "this" and "here" mean that app.
+        let note = self.over.take().map(|app| format!("The owner called you up on top of the app \"{app}\", which is still on the screen behind you. \"This\", \"here\" and \"this screen\" mean what that app is showing; the tool screen.read shows it to you.")).unwrap_or_default();
+        self.last_job = Some(text.clone());
+        self.agent(rt, "ask", if note.is_empty() { json!({ "text": text }) } else { json!({ "text": text, "note": note }) });
+    }
+
+    /// Hands text to the phone's share sheet (a file stands in on the test page).
+    fn share_out(&mut self, text: &str, done: &str) {
+        let sent = match pine_hal::host::installed() {
+            Some(p) => p.call("intent.share", json!({ "text": text })).map(|_| ()),
+            None => std::env::var("PINEOS_TEST_SHARE").map_err(|_| "Sharing works from a phone.".to_string()).and_then(|f| std::fs::write(f, text).map_err(|e| e.to_string())),
+        };
+        self.toast = Some(match sent { Ok(()) => done.to_string(), Err(e) => format!("That didn't share. {e}") });
+    }
+
+    /// Builds the app the owner asked for and opens it. Returns what Joy says.
+    fn make_app(&mut self, about: &str) -> Result<String, String> {
+        pine_agent::stream::step("Working out what your app needs");
+        pine_agent::stream::step("Writing it on your PC. This can take a minute or two");
+        match crate::made::make(about, joy::write) {
+            Ok(m) => {
+                pine_agent::stream::step("Putting it on your home screen");
+                let said = format!("\"{}\" is ready and on your home screen. Open it and try it. To change anything, open it and tell me, like \"make the buttons bigger\".", m.name);
+                self.made_open = Some(m.id.clone());
+                self.page = Some(Page::Soon { name: m.name });
+                Ok(said)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Changes an app in the owner's words. Returns what Joy says.
+    fn change_app(&mut self, id: &str, what: &str) -> String {
+        let Some(mut m) = crate::made::get(id) else { return "That app isn't on this phone any more.".into() };
+        pine_agent::stream::step(&format!("Changing {} on your PC", m.name));
+        match crate::made::change(&mut m, what, joy::write) {
+            Ok(()) => {
+                if matches!(self.page, Some(Page::Soon { .. })) && self.made_open.as_deref() == Some(id) { self.page = Some(Page::Soon { name: m.name.clone() }) }
+                format!("Done. Have a look at {}. If it isn't right, tap \"Undo last change\" under it.", m.name)
+            }
+            Err(e) => format!("I couldn't change it, so {} is as it was. {}", m.name, made_why(&e)),
+        }
     }
 
     /// Start a job on the PC (ATOM) and follow it on the rundown and in Joy Space.
@@ -1881,25 +2196,46 @@ impl MobileShell {
         match &self.page { Some(Page::App { view }) => Some(view.app()), _ => None }
     }
 
-    fn call_page(&mut self, v: Option<Value>) {
-        if let Some(v) = v {
-            self.page = Some(Page::Phone { call_state: v["state"].as_str().unwrap_or("idle").into() });
+    /// Show (or redraw) the Phone screen: recent calls, contacts and the keypad.
+    fn phone_page(&mut self, rt: &Runtime, fresh: bool) {
+        if let Some(view) = self.call(rt, "phone", "book", json!({ "fresh": fresh })).and_then(|v| serde_json::from_value(v).ok()) {
+            self.page = Some(Page::Phone { view });
         }
     }
 
     /// Ask Joy without the screen (Siri, a Shortcut): the answer in words, and
     /// whether Joy has to be opened to finish (a Yes / Not now, a Done card).
-    pub fn ask_aloud(&mut self, rt: &Runtime, text: &str) -> (String, bool) {
+    pub fn ask_aloud(&mut self, rt: &Runtime, text: &str) -> (String, bool) { self.ask_over(rt, text, None, false) }
+
+    /// The same from Joy's small card on top of another app (Android). `app`: the
+    /// app underneath; `aloud`: the phone's voice says the answer as it arrives.
+    pub fn ask_over(&mut self, rt: &Runtime, text: &str, app: Option<&str>, aloud: bool) -> (String, bool) {
         let was_open = self.chat.is_some();
-        self.act(rt, UiAction::Ask { text: text.into(), here: None, quiet: true });
+        self.over = app.filter(|a| !a.trim().is_empty()).map(String::from);
+        self.act(rt, UiAction::Ask { text: text.into(), here: None, quiet: true, aloud });
+        self.over = None;
         if !was_open { if let Some(t) = self.toast.take() { return (t, false) } }
         let said = self.chat.as_ref().and_then(|c| c.iter().rev().find_map(|l| match l { Line::Joy(t) | Line::Confirm(t) => Some(t.clone()), _ => None })).unwrap_or_default();
         (said, true)
     }
 
+    /// Joy's last line is a question that needs a tap on Yes or Not now.
+    pub fn wants_yes(&self) -> bool { matches!(self.chat.as_ref().and_then(|c| c.last()), Some(Line::Confirm(_))) }
+
+    /// Yes or Not now, tapped on Joy's small card: what she says next, and whether more needs Joy open.
+    pub fn answer_over(&mut self, rt: &Runtime, yes: bool) -> (String, bool) {
+        self.act(rt, UiAction::Confirm { yes });
+        let said = self.chat.as_ref().and_then(|c| c.iter().rev().find_map(|l| match l { Line::Joy(t) | Line::Confirm(t) => Some(t.clone()), _ => None })).unwrap_or_default();
+        let more = matches!(self.chat.as_ref().and_then(|c| c.last()), Some(Line::Confirm(_)));
+        if !more { self.chat_close() }
+        (said, more)
+    }
+
     pub fn act(&mut self, rt: &Runtime, a: UiAction) {
         let a_kind = match &a { UiAction::MailSend { .. } => MailKind::Send, UiAction::MailOpen { .. } => MailKind::Open, _ => MailKind::Drop };
         // A toast stays for one background refresh (about three seconds).
+        // (A time the page reports is no action of the owner's: what is on screen stays.)
+        if let UiAction::Timed { wait } = a { return crate::speed::voiced(wait) }
         if a != UiAction::Refresh || std::mem::take(&mut self.toast_seen) { self.toast = None }
         // Opening a PineOS app from All apps (Writer...) puts the app in front.
         if matches!(a, UiAction::Open { .. }) { self.drawer = None }
@@ -2265,8 +2601,27 @@ impl MobileShell {
                 }
                 _ => if self.chat.is_some() { self.chat_close() } else { self.page = None },
             },
+            UiAction::Home => {
+                (self.drawer, self.menu, self.tile_menu, self.key_menu, self.open_group) = (None, None, None, None, None);
+                if self.chat.is_some() { self.chat_close() }
+                self.page = None;
+            }
             UiAction::AppCall { method, args } => {
                 let (svc, m) = method.split_once('.').unwrap_or((method.as_str(), ""));
+                // The Phone screen's ways into other screens: text someone, add a contact,
+                // and Joy's permissions in the phone's Settings.
+                match (svc, m) {
+                    ("phone", "text") => {
+                        self.act(rt, UiAction::Open { app: "messages".into() });
+                        return self.act(rt, UiAction::AppCall { method: "messages.new".into(), args });
+                    }
+                    ("phone", "new") => {
+                        self.act(rt, UiAction::Open { app: "contacts".into() });
+                        return self.act(rt, UiAction::AppCall { method: "contacts.new".into(), args });
+                    }
+                    ("phone", "allow") => return self.act(rt, UiAction::PhoneSettings { page: "joy".into() }),
+                    _ => {}
+                }
                 // Files: a document, sheet, deck or PDF opens in the phone's own app for it.
                 if (svc, m) == ("files", "open") {
                     if let Some(app) = args["path"].as_str().and_then(app_for) {
@@ -2302,7 +2657,7 @@ impl MobileShell {
                 }
                 if let Some(v) = self.call(rt, svc, m, args) {
                     // A search result or store tile that leads somewhere else.
-                    if let Some(text) = v["ask"].as_str() { self.page = None; return self.act(rt, UiAction::Ask { text: text.into(), here: None, quiet: false }) }
+                    if let Some(text) = v["ask"].as_str() { self.page = None; return self.act(rt, UiAction::Ask { text: text.into(), here: None, quiet: false, aloud: false }) }
                     if let Some(app) = v["open"].as_str() {
                         // From Joy's chat (a Done card's Open): the app comes up in front.
                         if self.chat.is_some() { self.chat_close() }
@@ -2322,16 +2677,38 @@ impl MobileShell {
                         }
                     }
                     match (svc, m) {
-                        ("phone", "dial") => return self.call_page(Some(v)),
+                        ("phone", "dial") => return self.phone_page(rt, false),
                         ("sms", "send") => self.toast = Some(format!("Text sent to {}.", v["to"].as_str().unwrap_or("them"))),
                         _ => {}
                     }
                 }
                 if let Some(app) = self.open_app() { self.app_page(rt, app, false) }
+                if matches!(self.page, Some(Page::Phone { .. })) { self.phone_page(rt, false) }
             }
-            UiAction::Ask { text, here, quiet } => {
+            UiAction::Timed { .. } => {}
+            UiAction::SpeedClear => crate::speed::clear(),
+            UiAction::RestShow => self.rest_open = !self.rest_open,
+            UiAction::RestSkip => {
+                let keys: Vec<String> = self.phone_items.iter().filter(|n| !needs_you(n, note_kind(n))).map(|n| n.key.clone()).collect();
+                let t = self.triage.get_or_insert_with(load_triage);
+                for k in keys { t.entry(k).or_insert_with(|| "skip".into()); }
+                save_triage(t);
+                self.rest_open = false;
+            }
+            UiAction::Ahead { on } => { let _ = rt.call("first", "ahead", json!({ "on": on })); if !on { self.toast = Some("OK. You can turn it on later in Settings, under Joy goes first.".into()) } }
+            UiAction::FirstQuiet { kind, quiet } => { let _ = rt.call("first", "quiet", json!({ "kind": kind, "quiet": quiet })); }
+            UiAction::Ask { text, here, quiet, aloud } => {
                 let was_open = self.chat.is_some();
+                pine_agent::stream::begin(aloud);
+                let asked_at = self.chat.as_ref().map_or(0, |c| c.len());
                 self.ask(rt, text, here);
+                // What Joy ended up saying, to tell whether her voice already has all of it.
+                let said: Vec<String> = self.chat.as_ref().map(|c| c.iter().skip(asked_at).filter_map(|l| match l { Line::Joy(t) => Some(t.clone()), _ => None }).collect()).unwrap_or_default();
+                let (timing, whole) = pine_agent::stream::end(if said.len() == 1 { &said[0] } else { "" });
+                let quick = timing.steps.is_empty() || pine_agent::fallback::was_quick();
+                crate::speed::record(&timing, aloud, quick);
+                // The voice is told the answer is over, and whether it has said all of it already.
+                if aloud { if let Some(p) = pine_hal::host::installed() { let _ = p.call("voice.part", json!({ "done": true, "whole": whole })); } }
                 // Asked from the character: a plain answer is said on the home screen. A question
                 // that needs a tap (Yes / Not now, a Done card) opens Joy as usual.
                 if quiet && !was_open {
@@ -2341,13 +2718,47 @@ impl MobileShell {
                     }
                 }
             }
+            // A friend's app or skill, after the owner's yes.
+            UiAction::Confirm { yes } if self.offered.is_some() => {
+                self.chat_mut().push(Line::You(if yes { "Yes" } else { "Not now" }.into()));
+                let line = match (self.offered.take(), yes) {
+                    (_, false) => "OK, I left it out.".to_string(),
+                    (Some(Offer::App(m)), true) => match crate::made::save(&m) { Ok(()) => format!("\"{}\" is on your home screen.", m.name), Err(e) => format!("I couldn't add it. {e}") },
+                    (Some(Offer::Skill(say, what)), true) => match ok(rt.call("routines", "add", json!({ "when": format!("when I say {say}"), "do": what, "name": say }))) {
+                        Ok(_) => format!("Added. Say \"{say}\" and I'll do it."),
+                        Err(e) => format!("I couldn't add it. {e}"),
+                    },
+                    (None, true) => String::new(),
+                };
+                self.chat_mut().push(Line::Joy(line));
+            }
+            UiAction::MadeChange { id, text } => {
+                let said = if text.trim().is_empty() { "Type what to change first, like \"make the buttons bigger\".".to_string() } else { self.change_app(&id, text.trim()) };
+                self.toast = Some(said);
+            }
+            UiAction::MadeUndo { id } => if let Some(mut m) = crate::made::get(&id) {
+                self.toast = Some(match crate::made::undo(&mut m) { Ok(()) => "The last change is undone.".into(), Err(e) => e });
+            },
+            UiAction::MadeShare { id } => if let Some(m) = crate::made::get(&id) {
+                let text = format!("I made an app with Joy: {}. To get it, copy this whole message and paste it into Joy.\n\n{}", m.name, crate::made::code(&m));
+                self.share_out(&text, "The app's code is ready. What you typed into the app is not in it.");
+            },
+            UiAction::MadeRemove { id } => { crate::made::remove(&id); self.made_open = None; self.page = None; self.toast = Some("That app is removed.".into()); }
+            UiAction::SkillShare { say, what } => {
+                let text = format!("I taught Joy a skill: \"{say}\". To get it, copy this whole message and paste it into Joy.\n\n{}", crate::made::skill_code(&say, &what));
+                self.share_out(&text, "The skill's code is ready.");
+            }
             UiAction::Confirm { yes } => {
                 self.chat_mut().push(Line::You(if yes { "Yes" } else { "Not now" }.into()));
                 self.agent(rt, "confirm", json!({ "approve": yes }));
             }
+            UiAction::Open { app } if app.starts_with("made-") => match crate::made::get(&app[5..]) {
+                Some(m) => { self.made_open = Some(m.id); self.page = Some(Page::Soon { name: m.name }); }
+                None => self.toast = Some("That app isn't on this phone any more.".into()),
+            },
             UiAction::Open { app } => match app.as_str() {
                 "create" => { self.chat_mut(); }
-                "phone" => { let v = self.call(rt, "phone", "state", Value::Null); self.call_page(v.or(Some(json!({})))) }
+                "phone" => self.phone_page(rt, true),
                 "messages" => self.app_page(rt, "messages", true),
                 "settings" => {
                     let v = self.call(rt, "wifi", "scan", Value::Null).unwrap_or(Value::Null);
@@ -2366,17 +2777,57 @@ impl MobileShell {
                 }
                 other => self.page = Some(Page::Soon { name: app_label(other).into() }),
             },
-            UiAction::Dial { number } => { let v = self.call(rt, "phone", "dial", json!({ "number": number })); self.call_page(v) }
-            UiAction::Hangup => { let v = self.call(rt, "phone", "hangup", Value::Null); self.call_page(v) }
+            UiAction::Dial { number } => {
+                // Dialled on the keypad, so that's where hanging up goes back to.
+                self.call(rt, "phone", "tab", json!({ "tab": "keypad" }));
+                if self.call(rt, "phone", "dial", json!({ "number": number })).is_some() { self.phone_page(rt, false) }
+            }
+            UiAction::Hangup => if self.call(rt, "phone", "hangup", Value::Null).is_some() { self.phone_page(rt, false) },
             UiAction::JoinWifi { ssid } => {
                 self.call(rt, "wifi", "connect", json!({ "ssid": ssid }));
                 if let Some(Page::Settings { .. }) = self.page { self.act(rt, UiAction::Open { app: "settings".into() }) }
             }
-            UiAction::Dismiss { index } => match self.note_ids.get(index).cloned() {
-                Some((_, Some(key))) => { if let Some(p) = pine_hal::host::installed() { let _ = p.call("notifications.dismiss", json!({ "key": key })); } }
-                Some((id, None)) => { self.call(rt, "notify", "dismiss", json!({ "id": id })); }
-                None => {}
+            UiAction::Dismiss { id } => match self.phone_items.iter().find(|n| note_id(&n.key) == id) {
+                Some(n) => {
+                    if let Some(p) = pine_hal::host::installed() { let _ = p.call("notifications.dismiss", json!({ "key": n.key })); }
+                    self.dismissed.push((id, std::time::Instant::now()));
+                }
+                None => { self.call(rt, "notify", "dismiss", json!({ "id": id })); }
             },
+            UiAction::NoteOpen { id, key } => {
+                // One of the phone's own.
+                if let Some(n) = self.phone_items.iter().find(|n| if key.is_empty() { note_id(&n.key) == id } else { n.key == key }).cloned() {
+                    if let Err(e) = open_note(&n) { self.toast = Some(e) }
+                    return;
+                }
+                // One of Joy's: it opens its app here, and is then read.
+                let own = self.call(rt, "notify", "list", Value::Null).and_then(|l| l.as_array()?.iter().find(|n| n["id"] == id).cloned());
+                let Some(n) = own else { self.toast = Some("That notification is gone already.".into()); return };
+                self.call(rt, "notify", "dismiss", json!({ "id": id }));
+                match n["app"].as_str().unwrap_or("") {
+                    "Messages" => {
+                        // The conversation with news from whoever the notification names.
+                        let st = self.call(rt, "messages", "status", json!({})).unwrap_or(Value::Null);
+                        let chat = st["news"].as_array().into_iter().flatten().filter(|c| c["title"] == n["title"])
+                            .max_by_key(|c| (c["last"] == n["body"], c["at"].as_i64())).and_then(|c| c["id"].as_str());
+                        self.act(rt, match chat { Some(id) => UiAction::OpenChat { id: id.into() }, None => UiAction::Open { app: "messages".into() } })
+                    }
+                    "Phone" => self.act(rt, UiAction::Open { app: "phone".into() }),
+                    "Clock" => self.act(rt, UiAction::Open { app: "clock".into() }),
+                    "Calendar" => {
+                        self.act(rt, UiAction::Open { app: "calendar".into() });
+                        // The event itself, if it is still there.
+                        if ok(rt.call("calendar", "open", json!({ "title": n["title"] }))).is_ok() { self.app_page(rt, "calendar", false) }
+                    }
+                    joy_wireless::BRAND => self.act(rt, UiAction::Open { app: "plan".into() }),
+                    _ => self.act(rt, UiAction::OpenJoy),
+                }
+            }
+            UiAction::OpenChat { id } => {
+                // Opening Messages starts at its list, so the conversation comes second.
+                self.act(rt, UiAction::Open { app: "messages".into() });
+                self.act(rt, UiAction::AppCall { method: "messages.open".into(), args: json!({ "id": id }) });
+            }
             UiAction::Feedback => if let Some(p) = pine_hal::host::installed() {
                 let info = p.call("app.info", Value::Null).unwrap_or(Value::Null);
                 let mode = ok(rt.call("system", "info", Value::Null)).map(|i| i["ai"].as_str().unwrap_or("local").to_string()).unwrap_or_default();
@@ -2410,6 +2861,11 @@ impl MobileShell {
                 Err(e) => self.toast = Some(e),
             },
             UiAction::AutopilotSet { set } => if let Err(e) = ok(rt.call("autopilot", "set", set)) { self.toast = Some(e) },
+            UiAction::AutopilotVoice { on, set } => match ok(rt.call("autopilot", "set", set)).and_then(|_| ok(rt.call("autopilot", "voice", json!({ "on": on })))) {
+                Ok(_) => self.toast = Some(if on { "One more step: send the calls Joy declines to her number." } else { "Joy texts callers instead." }.into()),
+                Err(e) => self.toast = Some(e),
+            },
+            UiAction::AutopilotForward { on, set } => if let Err(e) = ok(rt.call("autopilot", "set", set)).and_then(|_| ok(rt.call("autopilot", "forward", json!({ "on": on })))) { self.toast = Some(e) },
             UiAction::QuickPhone { on } => {
                 let off = quick_off_flag();
                 if on { let _ = std::fs::remove_file(&off); } else { let _ = std::fs::write(&off, b"1"); }
@@ -2535,21 +2991,25 @@ impl MobileShell {
         if let Some(app) = self.open_app() {
             if let Ok(view) = ok(rt.call(app, "view", Value::Null)) { if let Some(view) = View::from_bus(&view) { self.page = Some(Page::App { view }) } }
         }
+        s.call = ok(rt.call("phone", "now", Value::Null)).ok().and_then(|v| serde_json::from_value(v).ok()).flatten();
+        // The same for Phone: a call that just ended joins Recents, and End goes away.
+        if matches!(self.page, Some(Page::Phone { .. })) {
+            if let Some(view) = ok(rt.call("phone", "book", Value::Null)).ok().and_then(|v| serde_json::from_value(v).ok()) { self.page = Some(Page::Phone { view }) }
+        }
         // The shell shows the first three; remember their ids for Dismiss.
         // The phone's own notifications come first, newest on top (when the owner allowed it).
-        let mut keys: Vec<Option<String>> = vec![None; s.notes.len()];
         self.phone_notes = None;
         self.phone_items.clear();
         if let Some((on, items)) = phone_notifications() {
             self.phone_notes = Some(on);
             self.phone_items = items.clone();
-            for (i, n) in items.into_iter().enumerate() {
-                s.notes.insert(i, Note { id: 1_000_000 + i as u64, app: n.app, title: n.title, body: n.text, when: String::new() });
-                keys.insert(i, Some(n.key));
+            // Android takes a moment to clear one: until then, don't bring its card back.
+            self.dismissed.retain(|(_, at)| at.elapsed().as_millis() < 2500);
+            for (i, n) in items.into_iter().filter(|n| !self.dismissed.iter().any(|(id, _)| *id == note_id(&n.key))).enumerate() {
+                s.notes.insert(i, Note { id: note_id(&n.key), app: n.app, title: n.title, body: n.text, when: String::new() });
             }
         }
         self.heard_tick(rt);
-        self.note_ids = s.notes.iter().zip(keys).take(3).map(|(n, k)| (n.id, k)).collect();
         s.page = self.page.clone();
         s.chat = self.chat.clone();
         s.toast = self.toast.clone();
@@ -2596,6 +3056,13 @@ impl MobileShell {
             if !added.is_empty() {
                 const END: &str = "</div><button class=\"pm-all\"";
                 if let Some(i) = html.find(END) { html.insert_str(i, &added) }
+            }
+            // Apps the owner made by asking Joy.
+            let made: String = crate::made::list().iter().map(|m| format!("<button class=\"p-app pm-madeapp\" data-app=\"made-{}\"><i>{}</i><span>{}</span></button>",
+                esc(&m.id), esc(&m.name.chars().next().unwrap_or('A').to_uppercase().to_string()), esc(&m.name))).collect();
+            if !made.is_empty() {
+                const END: &str = "</div><button class=\"pm-all\"";
+                if let Some(i) = html.find(END) { html.insert_str(i, &made) }
             }
             let pins = self.pins.get_or_insert_with(load_pins);
             if !pins.is_empty() {
@@ -2671,10 +3138,28 @@ impl MobileShell {
                 <button class=\"pm-mopen primary\" data-pkg=\"{p}\">Open</button><button class=\"pm-mpin\" data-pkg=\"{p}\">{}</button><button class=\"pm-mcancel\">Cancel</button></div></div>",
                 esc(name), if pinned { "Remove from home screen" } else { "Add to home screen" }, p = esc(package)));
         }
+        // An app the owner made: its page, closed off in a frame, with a box to change it by asking.
+        if !matches!(self.page, Some(Page::Soon { .. })) { self.made_open = None }
+        if let Some(m) = self.made_open.as_deref().and_then(crate::made::get) {
+            const EMPTY: &str = "<p class=\"p-empty\">";
+            if let Some((i, j)) = html.find(EMPTY).and_then(|i| Some((i, i + html[i..].find("</p>")? + 4))) {
+                let act = |label: &str, a: Value| send(label, a, "");
+                let app = format!("<div class=\"pm-made\" data-made=\"{id}\"><iframe class=\"pm-mframe\" title=\"{name}\" sandbox=\"allow-scripts allow-forms\" srcdoc=\"{doc}\"></iframe>\
+                    <div class=\"pm-mbar\"><input id=\"pm-mchange\" type=\"text\" placeholder=\"Tell Joy what to change\" autocomplete=\"off\"><button class=\"pm-send primary\" data-from=\"pm-mchange\" data-send=\"{change}\">Change</button></div>\
+                    <div class=\"pm-tacts\">{undo}{share}{remove}</div>{friend}</div>",
+                    id = esc(&m.id), name = esc(&m.name), doc = esc(&crate::made::frame(&m)),
+                    change = esc(&json!({ "type": "made_change", "id": m.id }).to_string()),
+                    undo = if m.prev.is_some() { act("Undo last change", json!({ "type": "made_undo", "id": m.id })) } else { String::new() },
+                    share = act("Send to a friend", json!({ "type": "made_share", "id": m.id })),
+                    remove = act("Remove this app", json!({ "type": "made_remove", "id": m.id })),
+                    friend = if m.friend { "<p class=\"pm-hint\">A friend made this app. It can't reach the internet or anything else on your phone.</p>" } else { "" });
+                html.replace_range(i..j, &app);
+            }
+        }
         if settings {
             // The shared shell has no Joy settings; add ours at the top of the page.
             const BODY: &str = "<div class=\"p-page-body\">";
-            if let Some(i) = html.find(BODY) { html.insert_str(i + BODY.len(), &(autopilot_panel(rt) + &self.joy_panel() + &activity_panel(rt) + &receipts_panel(rt) + &memory_panel(rt) + &routines_panel(rt) + &hands_panel(rt) + &thinks_panel() + &link_panel() + &phone_ai_panel() + &phone_settings_panel() + &about_panel() + &self.notif_panel())) }
+            if let Some(i) = html.find(BODY) { html.insert_str(i + BODY.len(), &(autopilot_panel(rt) + &self.joy_panel() + &activity_panel(rt) + &receipts_panel(rt) + &memory_panel(rt) + &routines_panel(rt) + &hands_panel(rt) + &thinks_panel() + &first_panel(rt) + &speed_panel() + &link_panel() + &phone_ai_panel() + &phone_settings_panel() + &about_panel() + &self.notif_panel())) }
         }
         html
     }
@@ -2860,7 +3345,10 @@ fn routines_panel(rt: &Runtime) -> String {
             esc(r["name"].as_str().unwrap_or("")), esc(r["when"].as_str().unwrap_or("")), if on { "" } else { " · paused" },
             esc(r["do"].as_str().unwrap_or("")),
             send(if on { "Pause" } else { "Turn on" }, json!({ "type": "routine_pause", "id": id, "on": !on }), ""),
-            send("Delete", json!({ "type": "routine_remove", "id": id }), "")));
+            // A skill can go to a friend who has Joy: its words and what it does, nothing else.
+            r["when"].as_str().filter(|_| r["skill"] == true).and_then(|w| w.split('"').nth(1))
+                .map(|say| send("Send to a friend", json!({ "type": "skill_share", "say": say, "what": r["do"] }), "")).unwrap_or_default()
+                + &send("Delete", json!({ "type": "routine_remove", "id": id }), "")));
     }
     h.push_str("</div>");
     h
@@ -2875,6 +3363,8 @@ fn autopilot_events(v: &Value, max: usize) -> String {
         let line = match s("did") {
             "replied" => format!("Joy wrote: {}", short(s("reply"), 220)),
             "working" => "Joy is answering…".into(),
+            "talking" => "Joy is taking this call…".into(),
+            "talked" => "Joy talked with them".into(),
             "rang" => format!("It rang: {}", s("why")),
             _ if !s("reply").is_empty() => format!("Joy wrote: {} Left for you: {}", short(s("reply"), 220), s("why")),
             _ => format!("Left for you: {}", s("why")),
@@ -2893,7 +3383,7 @@ fn autopilot_card(v: &Value) -> String {
             send_btn("Set up and turn on", json!({ "type": "open", "app": "settings" }), None, false));
     }
     let until = v["until_text"].as_str().filter(|u| !u.is_empty()).map(|u| format!(" until {}", u.trim_start_matches("at "))).unwrap_or_default();
-    let blind = if v["access"] != true && (v["texts"] == true || v["email"] == true) { "<p class=\"pm-note\">Joy can't see new texts and email right now, so she can't answer them. Turn phone notifications for Joy off and on again.</p><div class=\"pm-btns\"><button class=\"pm-notif-btn primary\">Open notification access</button></div>" } else { "" };
+    let blind = if v["access"] != true && (v["texts"] == true || v["email"] == true) { "<p class=\"pm-note\">Joy can't see new texts and email right now, so she can't answer them. Turn on notification access for Joy.</p><div class=\"pm-btns\"><button class=\"pm-notif-btn primary\">Open notification access</button></div>" } else { "" };
     let stranger = v["who"] == "contacts" && v["events"].as_array().into_iter().flatten().any(|e| e["did"] == "held" && e["kind"] == "text" && e["why"].as_str().is_some_and(|w| w.contains("contacts")));
     let everyone = if stranger { send_btn("Answer people I don't know too", json!({ "type": "autopilot_set", "who": "everyone" }), None, false) } else { String::new() };
     format!("<div class=\"pm-tcard p-glass pm-pilot on\"><small>Autopilot is on{}</small><span>{}</span>{blind}{}<div class=\"pm-tacts\">{everyone}{}</div></div>",
@@ -2912,10 +3402,10 @@ fn autopilot_panel(rt: &Runtime) -> String {
             send_btn("Turn off", json!({ "type": "autopilot_off" }), None, true)));
     } else {
         h.push_str("<b>Off</b><p class=\"pm-hint\">When you turn it on, Joy talks with people for you and says she's your AI assistant. She never agrees to plans, talks money or shares anything about you; those wait for you. \
-            Callers go to voicemail and get a text from Joy. Anyone who calls twice in 5 minutes rings through.</p>");
+            Callers get a text from Joy, or talk to her if you turn that on below. Anyone who calls twice in 5 minutes rings through.</p>");
     }
     if v["access"] != true && (v["texts"] == true || v["email"] == true) {
-        h.push_str("<p class=\"pm-note\">Joy can't see new texts and email yet. Turn on phone notifications for her. If they're already on, turn them off and on again.</p><div class=\"pm-btns\"><button class=\"pm-notif-btn primary\">Turn on notifications</button></div>");
+        h.push_str("<p class=\"pm-note\">Joy can't see new texts and email yet, so she can't answer them. Turn on notification access for Joy. If it's already on, turn it off and on again. If Android says \"Restricted setting\", open your phone's Settings, Apps, Joy, tap the three dots and choose Allow restricted settings, then try again.</p><div class=\"pm-btns\"><button class=\"pm-notif-btn primary\">Turn on notifications</button></div>");
     }
     h.push_str(&format!("<label>Your name, as people know you<input class=\"pm-dtext\" id=\"pm-ap-name\" maxlength=\"40\" autocomplete=\"off\" value=\"{}\"></label>\
         <label>Why you can't answer (people see this)<input class=\"pm-dtext\" id=\"pm-ap-note\" maxlength=\"120\" autocomplete=\"off\" placeholder=\"Driving, back around 5\" value=\"{}\"></label>",
@@ -2934,6 +3424,7 @@ fn autopilot_panel(rt: &Runtime) -> String {
         h.push_str(&btn(&format!("{}{label}", if yes { "✓ " } else { "" }), set(id, json!(!yes)), yes));
     }
     h.push_str("</div>");
+    if v["calls"] == true { h.push_str(&autopilot_voice(&v, &btn)) }
     if on { h.push_str(&format!("<div class=\"pm-btns\">{}</div>", btn("Save name and note", json!({ "type": "autopilot_set" }), false))) }
     else {
         h.push_str("<p class=\"pm-hint\">Turn on for</p><div class=\"pm-btns pm-start\">");
@@ -2943,6 +3434,33 @@ fn autopilot_panel(rt: &Runtime) -> String {
     let events = autopilot_events(&v, 12);
     if !events.is_empty() { h.push_str(&format!("<b>{}</b>{events}", if on { "So far" } else { "Last time" })) }
     h.push_str("</div>");
+    h
+}
+
+/// "Joy talks to callers" in Autopilot's settings: the switch, and sending declined calls to her line.
+fn autopilot_voice(v: &Value, btn: &dyn Fn(&str, Value, bool) -> String) -> String {
+    if v["voice"] != true {
+        return format!("<p class=\"pm-hint\">Talk to callers</p><p class=\"pm-hint\">Joy can pick up and talk, on the phone line in your JoyCreate. Your PC has to be on. When it isn't, callers get a text.</p><div class=\"pm-btns\">{}</div>",
+            btn("Let Joy talk to callers", json!({ "type": "autopilot_voice", "on": true }), false));
+    }
+    let f = &v["forward"];
+    let mut h = format!("<p class=\"pm-hint\">Talk to callers</p><b>On, from {}</b>", esc(v["line"].as_str().unwrap_or("")));
+    h.push_str(match v["voice_works"].as_bool() {
+        Some(true) => "<p class=\"pm-hint\">The last call got through to Joy.</p>",
+        Some(false) => "<p class=\"pm-note\">The last call didn't get to Joy, so she texted the caller. Set up forwarding again below.</p>",
+        None => "<p class=\"pm-hint\">Not tried yet. After the step below, ask someone to call you while Autopilot is on.</p>",
+    });
+    if let Some(how) = f["how"].as_str() { h.push_str(&format!("<p class=\"pm-hint\">{}</p>", esc(how))) }
+    h.push_str("<div class=\"pm-btns\">");
+    if f["on"].is_string() {
+        h.push_str(&btn("Send declined calls to Joy", json!({ "type": "autopilot_forward", "on": true }), v["voice_works"] != true));
+        h.push_str(&btn("Stop sending them", json!({ "type": "autopilot_forward", "on": false }), false));
+    }
+    h.push_str(&btn("Text callers instead", json!({ "type": "autopilot_voice", "on": false }), false));
+    h.push_str("</div>");
+    if f["can"] == true {
+        h.push_str("<p class=\"pm-hint\">This is a setting at your carrier, and it stays until you stop it. With Autopilot off, a call you decline goes to your business line instead of voicemail. Your carrier may charge for forwarded minutes.</p>");
+    }
     h
 }
 
@@ -2968,6 +3486,35 @@ fn hands_panel(rt: &Runtime) -> String {
     }
     h.push_str("</div>");
     h
+}
+
+/// "Joy goes first" in Settings: what she brings up without being asked, each with a switch.
+fn first_panel(rt: &Runtime) -> String {
+    let st = ok(rt.call("first", "status", json!({}))).unwrap_or(Value::Null);
+    let mut rows = String::new();
+    let row = |name: &str, on: bool, action: Value| format!("<div class=\"pm-frow\"><span>{}</span><button data-send=\"{}\">{}</button></div>", esc(name), esc(&action.to_string()), if on { "On. Turn off" } else { "Off. Turn on" });
+    for k in st["kinds"].as_array().into_iter().flatten() {
+        let on = k["on"] == true;
+        rows.push_str(&row(k["name"].as_str().unwrap_or(""), on, json!({ "type": "first_quiet", "kind": k["kind"], "quiet": on })));
+    }
+    let ahead = st["ahead"] == true;
+    rows.push_str(&row("Replies ready and waiting", ahead, json!({ "type": "ahead", "on": !ahead })));
+    format!("<div class=\"pm-form p-glass pm-first\"><b>Joy goes first</b><p class=\"pm-hint\">What Joy brings up without being asked. Swipe the same kind of nudge away twice in a row and she stops sending it; turn it back on here.</p>{rows}\
+        <p class=\"pm-hint\">\"Leave now\" needs an event with a time and a place Joy knows on the map (say \"remember this place as Mom's house\" when you're there). The drive time is a guess from the distance, not from traffic. \
+        With replies ready and waiting, each message that needs an answer goes to the AI on your PC.</p></div>")
+}
+
+/// "How fast Joy is" in Settings: what this phone measured for the newest requests.
+fn speed_panel() -> String {
+    let all = crate::speed::list();
+    let lines = crate::speed::summary(&all);
+    let body: String = if lines.is_empty() {
+        "<p class=\"pm-hint\">Nothing measured yet. Ask Joy a few things out loud and come back.</p>".into()
+    } else {
+        lines.iter().map(|l| format!("<p class=\"pm-hint\">{}</p>", esc(l))).collect()
+    };
+    let btn = if all.is_empty() { String::new() } else { format!("<div class=\"pm-btns\"><button data-send=\"{}\">Start counting again</button></div>", esc(&json!({ "type": "speed_clear" }).to_string())) };
+    format!("<div class=\"pm-form p-glass pm-speed\"><b>How fast Joy is</b>{body}<p class=\"pm-hint\">Only times are kept, never what you asked.</p>{btn}</div>")
 }
 
 fn quick_off_flag() -> std::path::PathBuf { pine_core::runtime_dir().join("joy-quick-off") }
@@ -3274,11 +3821,12 @@ fn swap_names(html: String) -> String {
 /// A whole page: the screen plus the bridge script.
 /// The clock is left empty here; bridge.js fills in the device's local time.
 pub fn page(screen: &str) -> String {
+    let jokes = crate::fun::JOKES;
     format!(
         "<!doctype html><html><head><meta charset=utf-8>\
          <meta name=viewport content=\"width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no\">\
          <style>html,body{{margin:0;height:100%;background:#06071a;overflow:hidden}}#pine-root,#pine-root>.p-screen{{height:100%}}{PM_CSS}{SPACE_CSS}</style>\
-         </head><body><div id=pine-root>{screen}</div><script>{APPS_JS}</script><script>{AVATARS_JS}</script><script>{SPACE_JS}</script><script>{BRIDGE_JS}</script></body></html>"
+         </head><body><div id=pine-root>{screen}</div><script>{APPS_JS}</script><script>{AVATARS_JS}</script><script>window.pineJokes={jokes};{PLAY_JS}</script><script>{SPACE_JS}</script><script>{ALONG_JS}</script><script>{QUICK_JS}</script><script>{BRIDGE_JS}</script></body></html>"
     )
 }
 

@@ -31,13 +31,7 @@ pub struct Entry {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Activity { pub next: u64, pub items: Vec<Entry> }
 
-/// Tools that only read or look: not worth listing.
-fn looks_only(tool: &str) -> bool {
-    let m = tool.rsplit('.').next().unwrap_or("");
-    matches!(m, "list" | "search" | "find" | "read" | "now" | "today" | "upcoming" | "catalog" | "inbox" | "scan"
-        | "battery" | "eval" | "calls" | "get" | "plan" | "plans" | "sim" | "network" | "transcript" | "look" | "state"
-        | "recall" | "show" | "status" | "setup" | "scroll" | "back")
-}
+use pine_agent::tools::looks_only;
 
 /// The call that takes `call` back, given what it returned.
 pub fn undo_for(call: &ToolCall, result: &Value) -> Option<ToolCall> {
@@ -67,7 +61,9 @@ pub fn say(call: &ToolCall) -> String {
     });
     let or = |k: &str, alt: &str| s(k).unwrap_or_else(|| alt.to_string());
     match call.name.as_str() {
-        "phone.dial" => format!("Called {}", or("number", "someone")),
+        "phone.dial" => format!("Called {}", s("name").unwrap_or_else(|| or("number", "someone"))),
+        "maps.go" => format!("Started directions to {}", or("to", "a place")),
+        "sms.send_photo" => format!("Texted your newest picture to {}", or("to", "someone")),
         "phone.hangup" => "Ended a call".into(),
         "phone.answer" => "Answered a call".into(),
         "sms.send" => format!("Texted {}", or("to", "someone")),

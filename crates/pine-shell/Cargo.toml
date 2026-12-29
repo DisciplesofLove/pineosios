@@ -26,6 +26,7 @@ serde.workspace = true
 serde_json.workspace = true
 pine-apps.workspace = true
 dioxus-ssr = "0.7"
+qrcodegen = "1.8"
 pine-core = { workspace = true, optional = true }
 tokio = { version = "1", features = ["rt", "time"], optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"], optional = true }

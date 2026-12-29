@@ -32,6 +32,10 @@ impl Modem for SimModem {
         Ok(Location { lat: 45.5231, lon: -122.6765, accuracy: Some(8.0), altitude: Some(15.0), speed_kmh: Some(0.0), source: "sim".into() })
     }
     fn call_state(&self) -> CallState { self.state.unwrap_or(CallState::Idle) }
+    fn call_now(&self) -> CallNow {
+        let state = match (&self.state, &self.ringing) { (Some(s), _) => *s, (None, Some(_)) => CallState::Ringing, _ => CallState::Idle };
+        CallNow { state, number: self.ringing.clone().unwrap_or_else(|| self.dialed.clone()), incoming: self.ringing.is_some(), since: 0 }
+    }
     fn send_sms(&mut self, to: &str, body: &str) -> Result<()> {
         self.sent.push(Sms { from: format!("me->{to}"), body: body.into() });
         Ok(())
