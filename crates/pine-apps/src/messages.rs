@@ -8,6 +8,10 @@ pub struct MessagesView {
     /// This person's chat address (`jc…` or a wallet `0x…`) and name.
     pub address: String,
     pub name: String,
+    /// What this person's Joy code says when scanned, while "My Joy code" is showing.
+    #[serde(default)] pub code: String,
+    /// Whether the person in the open Joy chat is nearby, online or away ("" = not known).
+    #[serde(default)] pub around: String,
     /// Other computers this phone is linked with on the p2p network right now.
     pub peers: usize,
     /// Devices on the same Wi-Fi found by mDNS.
@@ -26,15 +30,32 @@ pub struct MessagesView {
     pub open: Option<Thread>,
     /// The "new chat" form is showing.
     pub adding: bool,
-    /// "My address" card is showing.
+    /// In the new message form: what was typed to find someone to text, and
+    /// the contacts with a number that fit.
+    #[serde(default)] pub who: String,
+    #[serde(default)] pub contacts: Vec<TextTo>,
+    /// The "My Joy code" page is showing.
     pub showing_me: bool,
     pub query: String,
+    /// An Android phone: its own texting app is there for what Joy can't send.
+    #[serde(default)] pub phone: bool,
+    /// A picture is waiting to go out with the next Send in the open text conversation.
+    #[serde(default)] pub attached: bool,
+}
+
+/// Someone to start a text with.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TextTo {
+    pub name: String,
+    pub number: String,
+    pub initials: String,
+    pub hue: u16,
 }
 
 /// One row in the list.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ThreadRow {
-    /// `chat:<conversation id>` or `sms:<number>`.
+    /// `chat:<conversation id>`, `sms:<number>` or `texts:<numbers>` (a group text).
     pub id: String,
     pub title: String,
     pub last: String,
@@ -62,6 +83,10 @@ pub struct Thread {
     /// devices): kept as history, nothing can be sent in it.
     #[serde(default)]
     pub history: bool,
+    /// A group text, or a business that takes no texts: read here, answered in
+    /// the phone's own texting app, and why.
+    #[serde(default)]
+    pub elsewhere: String,
     /// The other people here, each of whom can be blocked (or unblocked).
     #[serde(default)]
     pub people: Vec<Person>,
@@ -86,4 +111,7 @@ pub struct Bubble {
     pub at: i64,
     /// "in", "queued" (waiting for them to come online), "sent" or "failed".
     pub state: String,
+    /// Pictures and other files in a text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<pine_hal::TextFile>,
 }

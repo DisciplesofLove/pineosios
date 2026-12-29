@@ -20,6 +20,8 @@ pub mod memory;
 pub mod autopilot;
 #[path = "later.rs"]
 pub mod later;
+#[path = "first.rs"]
+pub mod first;
 
 use pine_apps::routines::{Routines, Run};
 
@@ -44,13 +46,15 @@ pub struct PhoneSettings {
     #[serde(default = "yes")] pub record_calls: bool,
     /// Share where the phone is with JoyCreate.
     #[serde(default = "yes")] pub share_location: bool,
+    /// The owner said "Not now" to making Joy the phone app: the Phone screen stops asking.
+    #[serde(default)] pub phone_app_later: bool,
 }
 fn yes() -> bool { true }
-impl Default for PhoneSettings { fn default() -> Self { PhoneSettings { record_calls: true, share_location: true } } }
+impl Default for PhoneSettings { fn default() -> Self { PhoneSettings { record_calls: true, share_location: true, phone_app_later: false } } }
 
 /// Calls the watcher is following, by the modem's call index.
 #[derive(Default)]
-struct CallWatch { calls: std::collections::HashMap<u32, Followed>, recorder: Option<(pine_hal::recorder::Recorder, Followed)>, os_log_at: i64 }
+struct CallWatch { calls: std::collections::HashMap<u32, Followed>, recorder: Option<(pine_hal::recorder::Recorder, Followed)>, os_log_at: i64, os_log_trouble: bool, on_call: bool, hung_at: i64 }
 
 #[derive(Clone, Debug)]
 struct Followed { log_id: String, incoming: bool, answered_ms: i64, number: String, name: String }
@@ -63,6 +67,12 @@ pub struct System {
     queued: Vec<Run>,
     /// When the phone last looked where it is for arrive/leave routines (ms).
     placed_at: i64,
+    /// The alarms and timers the phone app was last told to ring (`clock.rings`).
+    told_rings: Option<Vec<pine_apps::clock::Ring>>,
+    /// What Joy brings up on her own, and the kinds the owner waved off (`first.*`).
+    first: first::First,
+    /// When the phone last looked where it is for a "Leave now" nudge (ms).
+    first_at: i64,
 }
 
 /// Runs Joy's tool calls on the phone and notes each one in "What Joy did".
@@ -105,9 +115,10 @@ impl System {
         if let Err(e) = pine_receipts::install(apps.data_dir()) { eprintln!("pineos: no inference receipts: {e:#}") }
         // Model weights on the phone checked by hash on download and before every load (as JoyCreate).
         if let Err(e) = pine_receipts::weights::install(apps.data_dir()) { eprintln!("pineos: no model hash checks: {e:#}") }
+        let first = pine_apps::store::load(apps.data_dir(), "joy-first");
         System {
             devices: Devices { hal, notes: NotificationCenter::default(), carrier: joy_wireless::Carrier::from_env(), apps, watch: CallWatch::default(), settings, last_place: None, hands, memory, routines, autopilot, later },
-            agent: Agent::new(pick_backend()), activity, news: Vec::new(), queued: Vec::new(), placed_at: 0,
+            agent: Agent::new(pick_backend()), activity, news: Vec::new(), queued: Vec::new(), placed_at: 0, told_rings: None, first, first_at: 0,
         }
     }
 
@@ -117,6 +128,10 @@ impl System {
     /// `ask`, with a note about the request itself (when it was asked, for a saved one).
     fn ask_with(&mut self, text: &str, note: &str) -> Result<pine_agent::Outcome, String> {
         let known = format!("{note}\n{}", self.devices.memory.relevant(text));
+        // "Call Mom": someone in the contacts, so the phone can set the call up itself.
+        let low = text.trim().to_lowercase();
+        let who = ["call ", "dial "].iter().find(|p| low.starts_with(**p)).and_then(|p| text.trim().get(p.len()..)).map(|w| w.trim().trim_end_matches(['.', '!', '?']));
+        pine_agent::set_quick_call(who.is_some_and(|w| !w.is_empty() && self.devices.apps.resolve_number(w).is_some()));
         let mut host = Recorder { dev: &mut self.devices, log: &mut self.activity, changed: false };
         let out = self.agent.ask_knowing(text, &known, &mut host);
         if host.changed { let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-activity", &self.activity); }
@@ -219,6 +234,49 @@ impl System {
         json!({ "ran": n, "waiting": self.queued.len() })
     }
 
+    /// Joy goes first (`first.*`): what she brings up unasked, and the quiet rule.
+    fn first(&mut self, method: &str, p: &Value) -> Value {
+        let kind = p["kind"].as_str().unwrap_or("");
+        match method {
+            // Every 12 s or so from the phone app: is it time to leave for something?
+            "look" => {
+                let now = pine_apps::store::now_ms();
+                let before = self.first.take();
+                for n in before { self.first.offer_again(n) }
+                if !self.first.is_quiet("leave") {
+                    let going: Vec<_> = self.devices.apps.calendar.going(now, 4 * 3_600_000).into_iter()
+                        .filter_map(|(e, start)| Some((self.devices.memory.spot(&e.place)?, e, start))).collect();
+                    // Where the phone is: looked up at most every 4 minutes, and only with somewhere to go.
+                    if !going.is_empty() && now - self.first_at > 4 * 60_000 {
+                        self.first_at = now;
+                        let _ = self.devices.execute(&ToolCall { name: "location.get".into(), args: json!({}) });
+                    }
+                    let here = self.devices.last_place.as_ref().and_then(|l| Some((l["lat"].as_f64()?, l["lon"].as_f64()?)));
+                    if let Some(here) = here {
+                        for (spot, e, start) in going {
+                            let m = pine_apps::routines::distance_m(here, spot);
+                            if let Some(mut n) = first::leave_nudge(e.id, &e.date, &e.title, &e.time, &e.place, start, now, m) {
+                                n.to = format!("{},{}", spot.0, spot.1);
+                                if self.first.offer(n, now) { self.save_first() }
+                            }
+                        }
+                    }
+                }
+                let next = self.devices.apps.calendar.next_event();
+                let mut st = self.first.status();
+                st["nudges"] = json!(self.first.take());
+                st["next"] = json!(next.filter(|e| e.time != "All day").map(|e| json!({ "title": e.title, "time": e.time, "day": e.day, "place": e.place })));
+                st
+            }
+            "wave" => { let said = self.first.wave(kind); self.save_first(); json!({ "said": said }) }
+            "took" => { self.first.took(kind); self.save_first(); Value::Null }
+            "quiet" => { self.first.set_quiet(kind, p["quiet"] == true); self.save_first(); self.first.status() }
+            "ahead" => { self.first.ahead = p["on"].as_bool(); self.save_first(); self.first.status() }
+            _ => self.first.status(),
+        }
+    }
+    fn save_first(&self) { let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-first", &self.first); }
+
     pub fn agent_backend(&self) -> &str { self.agent.backend_name() }
 
     pub fn handle(&mut self, req: &Request) -> Response {
@@ -249,7 +307,8 @@ impl System {
                             let _ = pine_apps::store::save(self.devices.apps.data_dir(), "joy-routines", &self.devices.routines);
                             self.ask(&run.what)
                         }
-                        None => self.ask(t),
+                        // `note`: something about the request itself (where the owner was when asking).
+                        None => self.ask_with(t, req.params["note"].as_str().unwrap_or("")),
                     },
                     None => Err("missing 'text'".into()),
                 },
@@ -276,6 +335,8 @@ impl System {
                 }
                 _ => Ok(json!(std::mem::take(&mut self.news))),
             }
+        } else if req.service == "first" {
+            Ok(self.first(&req.method, &req.params))
         } else if req.service == "later" && matches!(req.method.as_str(), "run" | "take" | "tell") {
             // The phone app, once the PC answers (pine-mobile later_tick).
             match req.method.as_str() {
@@ -325,7 +386,19 @@ impl System {
             }
             r
         };
+        self.tell_rings();
         match r { Ok(v) => Response::ok(v), Err(e) => Response::err(e) }
+    }
+
+    /// Hand the phone app the alarms and timers still to come whenever they change, so the
+    /// phone itself rings them: `due` above only runs while the app is awake.
+    fn tell_rings(&mut self) {
+        let Some(host) = pine_hal::host::installed() else { return };
+        let rings = self.devices.apps.rings();
+        if self.told_rings.as_ref() == Some(&rings) { return }
+        // A phone app that can't ring them says so once; asking again wouldn't help.
+        if let Err(e) = host.call("clock.rings", json!({ "items": rings })) { eprintln!("pineos: rings: {e}") }
+        self.told_rings = Some(rings);
     }
 }
 
@@ -390,10 +463,11 @@ impl ToolHost for Devices {
             let label = self.hands.label(a);
             return Some(if label.trim().is_empty() { format!("tap a button with no words on it in {app}") } else { format!("tap \"{}\" in {app}", label.chars().take(60).collect::<String>()) });
         }
-        let (key, verb) = match c.name.as_str() { "phone.dial" => ("number", "call"), "sms.send" => ("to", "text"), _ => return None };
+        let (key, verb) = match c.name.as_str() { "phone.dial" => ("number", "call"), "sms.send" => ("to", "text"), "sms.send_photo" => ("to", "photo"), _ => return None };
         let (name, number) = self.apps.resolve_number(a.get(key)?.as_str()?)?;
         Some(match verb {
             "call" => format!("call {name} ({number})"),
+            "photo" => format!("text {name} ({number}) the picture you just took"),
             _ => format!("text {name} ({number}) \"{}\"", a.get("body").and_then(Value::as_str).unwrap_or("")),
         })
     }
@@ -409,20 +483,65 @@ impl ToolHost for Devices {
         Ok(match c.name.as_str() {
             "phone.dial" => {
                 let n = who("number")?;
+                // What the owner wants to ask on the call, kept in front of them while it rings (Android's call screen).
+                if let (Some(about), Some(p)) = (a.get("about").and_then(Value::as_str).filter(|s| !s.trim().is_empty()), pine_hal::host::installed()) {
+                    let _ = p.call("phone.about", json!({ "number": n, "about": about, "name": a.get("name").and_then(Value::as_str).unwrap_or("") }));
+                }
                 h.modem.dial(&n)?;
+                self.watch.hung_at = 0;
                 let name = self.apps.resolve_number(arg(a, "number")?).map(|(name, _)| name).unwrap_or_default();
-                // On Android/iOS the OS call log has it (see watch_calls).
-                if h.backend != "host" {
-                    self.apps.with_log(|l| l.push(pine_apps::log::Entry { kind: "call".into(), direction: "out".into(), number: n.clone(), name, live: true, ..Default::default() }));
+                // Android's own call log has it (see watch_calls). iPhone shows its log to no app.
+                if h.backend != "android" {
+                    let live = !h.on_phone_os();
+                    self.apps.with_log(|l| l.push(pine_apps::log::Entry { kind: "call".into(), direction: "out".into(), number: n.clone(), name, live, ..Default::default() }));
                 }
                 json!({ "state": h.modem.call_state(), "number": n })
             }
-            "phone.hangup" => { h.modem.hang_up()?; self.apps.with_log(|l| l.call_ended()); json!({ "state": h.modem.call_state() }) }
+            // "Take me to her house": the phone's maps app starts directions. A saved place goes by its spot on the map.
+            "maps.go" => {
+                let to = arg(a, "to")?.trim().to_string();
+                let key = to.to_lowercase();
+                let key = key.trim_start_matches("my ").trim_end_matches("'s house").trim_end_matches("’s house").trim_end_matches("'s place").trim_end_matches("'s").trim();
+                let spot = self.memory.facts.iter().find(|f| f.kind == "place" && f.lat.is_some() && f.name.eq_ignore_ascii_case(key))
+                    .and_then(|f| Some(format!("{:.5},{:.5}", f.lat?, f.lon?)));
+                let p = pine_hal::host::installed().ok_or("Directions start on a phone.")?;
+                p.call("intent.navigate", json!({ "to": spot.as_deref().unwrap_or(&to) }))?;
+                json!({ "started": true, "to": to })
+            }
+            // "Send the picture I just took to Eli": the newest photo goes as a picture message.
+            "sms.send_photo" => {
+                let to = who("to")?;
+                let p = pine_hal::host::installed().ok_or("Pictures are sent from a phone.")?;
+                let photo = p.call("photo.newest", json!({}))?;
+                let path = photo["path"].as_str().ok_or("I couldn't find a picture in your photos.")?;
+                p.call("sms.send_picture", json!({ "to": to, "path": path, "body": a.get("body").and_then(Value::as_str).unwrap_or("") }))?;
+                json!({ "sending": true, "to": to, "taken": photo["taken"], "note": "The picture is on its way. It shows in the conversation once it has gone." })
+            }
+            "phone.hangup" => { h.modem.hang_up()?; self.watch.hung_at = pine_apps::store::now_ms(); if h.backend != "android" { self.apps.with_log(|l| l.call_ended()) } json!({ "state": h.modem.call_state() }) }
+            // Who a call is with, for the bar shown while one is on. Null: no call.
+            "phone.now" => json!(self.call_now()),
+            // Android asks the owner whether Joy should be the phone app (her own call screen).
+            "phone.setup" => {
+                pine_hal::host::installed().filter(|p| p.name() == "android").ok_or("Only Android phones let you pick another phone app.")?.call("phone.app.ask", json!({}))?;
+                json!({ "asked": true })
+            }
+            "phone.later" => {
+                self.settings.phone_app_later = true;
+                pine_apps::store::save(self.apps.data_dir(), "phone-settings", &self.settings)?;
+                json!({})
+            }
+            // The call screen (Joy's, or the phone's own), with mute, speaker and a keypad.
+            "phone.show" => {
+                pine_hal::host::installed().ok_or("There's no other call screen here.")?.call("phone.show", json!({}))?;
+                json!({ "shown": true })
+            }
             "phone.state" => json!({ "state": h.modem.call_state() }),
             "phone.calls" => serde_json::to_value(h.modem.calls()?).unwrap(),
             "phone.answer" => { h.modem.answer()?; json!({ "state": h.modem.call_state() }) }
             "phone.ring" => { h.modem.ring_in(arg(a, "number")?)?; json!({ "ringing": arg(a, "number")? }) }
             "phone.watch" => self.watch_calls()?,
+            "phone.book" => self.phone_book(a["fresh"] == true)?,
+            "phone.tab" | "phone.find" => self.apps.phone.handle(&c.name["phone.".len()..], a)?,
             "phone.settings" => {
                 if let Some(on) = a.get("record_calls").and_then(Value::as_bool) { self.settings.record_calls = on }
                 if let Some(on) = a.get("share_location").and_then(Value::as_bool) { self.settings.share_location = on }
@@ -523,10 +642,11 @@ impl ToolHost for Devices {
                 json!({ "sent": true, "to": to })
             }
             "sms.inbox" => {
-                let inbox = h.modem.inbox()?;
                 // Kept in the call and text log too, so texts reach JoyCreate.
-                self.apps.with_log(|l| for m in &inbox { l.received_sms(&m.from, &m.body, ""); });
-                serde_json::to_value(inbox).unwrap()
+                self.texts()?;
+                // Newest first.
+                json!(self.apps.log().items.iter().rev().filter(|e| e.kind == "sms" && e.direction == "in").take(50)
+                    .map(|e| json!({ "from": e.number, "name": e.name, "body": e.body, "at": e.at, "group": e.title })).collect::<Vec<_>>())
             }
             "wifi.scan" => serde_json::to_value(h.wifi.scan()?).unwrap(),
             "wifi.connect" => {
@@ -556,16 +676,48 @@ impl ToolHost for Devices {
                 let m = pine_chat::get(self.apps.data_dir())?;
                 let method = &n["messages.".len()..];
                 if method == "view" {
-                    // Texts that came in since last time join the list (kept once).
-                    if let Ok(inbox) = h.modem.inbox() {
-                        if !inbox.is_empty() { self.apps.with_log(|l| for x in &inbox { l.received_sms(&x.from, &x.body, ""); }); }
+                    // Texts sent and received since last time join the list (kept once).
+                    let _ = self.texts();
+                    if a["fresh"] != true { self.read_open_texts(m) }
+                }
+                // A number, or a contact by name, starts a regular text; anything else is a Joy chat address.
+                if method == "new" && !pine_chat::person::is_code(a["to"].as_str().unwrap_or("")) {
+                    if let Some((name, number)) = self.apps.text_recipient(a["to"].as_str().unwrap_or("")) {
+                        m.open_number(&number, &name);
+                        self.read_open_texts(m);
+                        return Ok(json!({ "texting": number, "name": name }));
                     }
                 }
+                // The camera, for someone's Joy code.
+                if method == "scan" {
+                    return pine_hal::host::installed().ok_or("Scanning works on the phone.")?.call("scan.open", json!({ "for": "person" })).map(|_| json!({ "opened": true }));
+                }
+                if method == "texting_app" {
+                    let to = m.open_text_people(&self.apps.log().items);
+                    return pine_hal::host::installed().ok_or("There's no other texting app here.")?.call("sms.open", json!({ "to": to })).map(|_| json!({ "opened": true }));
+                }
+                // A picture or other file in a text, from the phone's own store.
+                if matches!(method, "picture" | "media") {
+                    let p = pine_hal::host::installed().ok_or("Pictures in texts show on the phone.")?;
+                    return if method == "picture" { p.call("sms.picture", json!({ "id": arg(a, "id")?, "max": a["max"].as_u64().unwrap_or(900) })) }
+                        else { p.call("sms.media", json!({ "id": arg(a, "id")?, "do": arg(a, "do")? })) };
+                }
                 let mut r = m.handle(method, a, &self.apps.log().items)?;
+                if method == "open" { self.read_open_texts(m) }
+                if method == "view" { r["phone"] = json!(self.hal.backend == "android"); if let Some(who) = m.looking_for() { r["contacts"] = json!(self.apps.text_to(&who)) } }
+                // A picture in a text thread: the phone sends it as a picture message and files it with
+                // its texts, where the next look finds it (so it isn't written down twice here).
+                if let Some(to) = r["mms"]["to"].as_str().map(String::from) {
+                    let p = pine_hal::host::installed().ok_or("Pictures are sent from a phone.")?;
+                    p.call("sms.send_picture", json!({ "to": to, "path": r["mms"]["path"], "body": r["mms"]["body"] }))?;
+                    let _ = m.handle("detach", &Value::Null, &[]);
+                    let name = self.apps.name_for(&to);
+                    r = json!({ "sent": true, "to": to, "toast": format!("Sending your picture to {}. It shows here once it has gone.", if name.is_empty() { &to } else { &name }) });
+                }
                 // A reply in a text thread goes out through the modem.
                 if let Some(to) = r["sms"]["to"].as_str().map(String::from) {
                     let body = r["sms"]["body"].as_str().unwrap_or("").to_string();
-                    h.modem.send_sms(&to, &body)?;
+                    self.hal.modem.send_sms(&to, &body)?;
                     let name = self.apps.name_for(&to);
                     self.apps.with_log(|l| l.push(pine_apps::log::Entry { kind: "sms".into(), direction: "out".into(), number: to.clone(), name, body, ..Default::default() }));
                     r = json!({ "sent": true, "to": to });
@@ -609,9 +761,15 @@ impl ToolHost for Devices {
                 // Any app the owner wants, not only the Joy Store's (phone_apps.rs).
                 if svc == "store" { if let Some(r) = phone_apps::before(&self.apps.store, method, a, h.backend)? { return Ok(r) } }
                 let mut r = self.apps.handle(svc, method, a)?;
+                // An opened event: its end, notes and guests come from the phone's own calendar.
+                if n == "calendar.open" {
+                    if let (Some(id), Some(ext), Some(p)) = (r["id"].as_u64(), r["ext"].as_str().filter(|e| !e.is_empty()), pine_hal::host::installed()) {
+                        if let Some(more) = p.call("calendar.event", json!({ "ext": ext })).ok().and_then(|v| serde_json::from_value(v).ok()) { self.apps.calendar.set_more(id, more) }
+                    }
+                }
                 if svc == "store" { phone_apps::after(&self.apps.store, method, a, &mut r, h.backend) }
                 if let Some(url) = r["launch"].as_str().map(String::from) {
-                    r["opened"] = json!(open_browser(&url, r["package"].as_str(), h.backend)?);
+                    r["opened"] = json!(open_browser(&url, r["package"].as_str(), r["outside"] == true, h.backend)?);
                 }
                 if n == "apps.today" { r["battery"] = h.power.battery().ok().map(|b| json!(b)).unwrap_or(Value::Null) }
                 r
@@ -649,7 +807,7 @@ impl Devices {
     fn watch_calls(&mut self) -> Result<Value, String> {
         use pine_apps::log::Entry;
         let now = pine_apps::store::now_ms();
-        if self.hal.backend == "host" { return self.import_os_calls(now) }
+        if self.hal.on_phone_os() { return self.import_os_calls(now) }
         let calls = self.hal.modem.calls()?;
         let mut events = Vec::new();
         for c in &calls {
@@ -721,27 +879,71 @@ impl Devices {
 
 impl Devices {
     /// On Android/iOS the OS keeps the call log (with who called, missed
-    /// calls and lengths): its new calls are copied in every 30 seconds.
+    /// calls and lengths): its new calls are copied in every 30 seconds, and
+    /// when the Phone screen opens. The first time brings the last 90 days.
     fn import_os_calls(&mut self, now: i64) -> Result<Value, String> {
         if now - self.watch.os_log_at < 30_000 { return Ok(json!({ "events": [] })) }
         self.watch.os_log_at = now;
         let p = pine_hal::host::installed().ok_or("No phone app here.")?;
-        let since = self.apps.log.items.iter().filter(|e| e.id.starts_with("android-")).map(|e| e.at).max().unwrap_or(now - 7 * 24 * 3600_000);
-        let list = p.call("calllog.recent", json!({ "since": since }))?;
-        let mut events = Vec::new();
-        for c in list.as_array().cloned().unwrap_or_default() {
+        // A long call joins the log when it ends, under the time it began: look back past it.
+        let to = self.apps.log.calls_to;
+        let since = if to == 0 { now - 90 * 24 * 3600_000 } else { to - 6 * 3600_000 };
+        let list = p.call("calllog.recent", json!({ "since": since }));
+        self.watch.os_log_trouble = list.is_err();
+        let list = list?;
+        let calls: Vec<_> = list.as_array().into_iter().flatten().map(|c| {
             let s = |k: &str| c[k].as_str().unwrap_or("").to_string();
             let number = s("number");
             let name = if s("name").is_empty() { self.apps.name_for(&number) } else { s("name") };
-            let e = pine_apps::log::Entry { id: s("id"), kind: "call".into(), direction: s("direction"), number: number.clone(), name: name.clone(), at: c["at"].as_i64().unwrap_or(0), secs: c["secs"].as_u64().unwrap_or(0), ..Default::default() };
-            if e.id.is_empty() || self.apps.log.items.iter().any(|x| x.id == e.id) { continue }
-            if e.direction == "missed" && now - e.at < 10 * 60_000 {
-                self.notes.post("Phone", &format!("Missed call from {}", if name.is_empty() { &number } else { &name }), "", Urgency::Normal);
+            pine_apps::log::Entry { id: s("id"), kind: "call".into(), direction: s("direction"), number, name, at: c["at"].as_i64().unwrap_or(0), secs: c["secs"].as_u64().unwrap_or(0), ..Default::default() }
+        }).collect();
+        if calls.iter().all(|c| self.apps.log.items.iter().any(|x| x.id == c.id)) && calls.iter().all(|c| c.at <= to) { return Ok(json!({ "events": [] })) }
+        let mut events = Vec::new();
+        for e in self.apps.with_log(|l| l.sync_calls(calls)) {
+            // With notification access, the phone's own missed-call notice is already on Joy's screen.
+            if e.direction == "missed" && now - e.at < 10 * 60_000 && !p.call("notifications.list", Value::Null).is_ok_and(|v| v["enabled"] == true) {
+                self.notes.post("Phone", &format!("Missed call from {}", if e.name.is_empty() { &e.number } else { &e.name }), "", Urgency::Normal);
             }
-            events.push(json!({ "event": e.direction, "number": number }));
-            self.apps.with_log(|l| l.push(e));
+            events.push(json!({ "event": e.direction, "number": e.number }));
         }
         Ok(json!({ "events": events }))
+    }
+
+    /// The call going on now. When one has just ended, Recents looks at the phone's call log
+    /// again, and once more a few seconds later: Android writes it down a moment after hanging up.
+    fn call_now(&mut self) -> Option<pine_apps::phone::CallView> {
+        let mut now = self.hal.modem.call_now();
+        // Just hung up in Joy: the phone may take a moment to say so.
+        if pine_apps::store::now_ms() - self.watch.hung_at < 2_500 { now.state = pine_hal::CallState::Idle }
+        let on = now.state != pine_hal::CallState::Idle;
+        if std::mem::replace(&mut self.watch.on_call, on) && !on && self.hal.on_phone_os() {
+            self.watch.os_log_at = 0;
+            let t = pine_apps::store::now_ms();
+            let _ = self.import_os_calls(t);
+            self.watch.os_log_at = t - 26_000;
+        }
+        self.apps.call_view(&now, self.hal.backend == "android")
+    }
+
+    /// The Phone screen: recent calls, people and the keypad (pine_apps::phone).
+    fn phone_book(&mut self, fresh: bool) -> Result<Value, String> {
+        let android = pine_hal::host::installed().is_some_and(|p| p.name() == "android");
+        let call = self.call_now();
+        if self.hal.on_phone_os() {
+            // Just opened: a call that ended a moment ago is there too.
+            if fresh { self.watch.os_log_at = 0 }
+            let _ = self.import_os_calls(pine_apps::store::now_ms());
+        }
+        let trouble = match (self.watch.os_log_trouble, android) {
+            (false, _) => "",
+            (true, true) => "Joy isn't allowed to see your calls yet. Tap below, then Permissions, and allow Call logs.",
+            (true, false) => "This phone doesn't share its call history with apps.",
+        };
+        let mut view = self.apps.phone_view(call, trouble, android, fresh);
+        // Calls still show on the phone's own screen: Joy's is a question away.
+        view.offer_app = android && !self.settings.phone_app_later
+            && pine_hal::host::installed().and_then(|p| p.call("phone.app", json!({})).ok()).is_some_and(|v| v["can"] == true && v["joy"] == false);
+        serde_json::to_value(view).map_err(|e| e.to_string())
     }
 }
 
@@ -784,6 +986,10 @@ impl Devices {
                 let mut v = self.autopilot.status();
                 v["works_here"] = json!(access.is_some() || std::env::var_os("PINEOS_TEST_NOTES").is_some());
                 v["access"] = json!(access.unwrap_or(true));
+                if self.autopilot.voice {
+                    let carrier = self.hal.modem.network_info().ok().and_then(|n| n.operator).unwrap_or_default();
+                    v["forward"] = autopilot::voice::forwarding(&carrier, &self.autopilot.line);
+                }
                 v
             }
             "set" => { self.autopilot.set(a); self.autopilot_save(); self.autopilot.status() }
@@ -802,6 +1008,40 @@ impl Devices {
                 self.autopilot_save();
                 self.autopilot_shown();
                 json!({ "on": false, "was_on": was, "report": report })
+            }
+            // Joy talks to callers, from now on or no more. Only if the PC's phone line can.
+            "voice" => {
+                let on = a["on"] == true;
+                if on {
+                    let r = autopilot_line(json!({ "do": "ready" }))?;
+                    if r["ready"] != true { return Err(format!("JoyCreate's phone line can't take calls yet: {}", r["why"].as_str().unwrap_or("it didn't say why"))) }
+                    self.autopilot.line = r["number"].as_str().unwrap_or("").into();
+                    self.autopilot.voice_works = None;
+                }
+                self.autopilot.voice = on;
+                self.autopilot_save();
+                self.autopilot_call("status", &Value::Null)?
+            }
+            // The owner tapped it: their carrier's code to send declined calls to Joy's line, or to stop.
+            "forward" => {
+                let carrier = self.hal.modem.network_info().ok().and_then(|n| n.operator).unwrap_or_default();
+                let f = autopilot::voice::forwarding(&carrier, &self.autopilot.line);
+                let code = f[if a["on"] == true { "on" } else { "off" }].as_str().ok_or("Your carrier has no code for this. Use the steps in Settings.")?;
+                let p = pine_hal::host::installed().ok_or("This works on your phone.")?;
+                p.call("phone.dial", json!({ "number": code }))?;
+                json!({ "dialed": code })
+            }
+            "passing" => self.autopilot.passing(now).unwrap_or(Value::Null),
+            "passed" => {
+                let texts = self.autopilot.heard_about(match a["error"].as_str() { Some(e) => Err(e), None => Ok(a) }, now);
+                let mut answered = Value::Null;
+                for p in texts {
+                    let sent = !p.text.is_empty() && self.autopilot_text(&p.number, &p.text).is_ok();
+                    self.autopilot.texted(&p, sent, now);
+                    if sent { answered = json!({ "answered": if p.name.is_empty() { &p.number } else { &p.name }, "kind": "call" }) }
+                }
+                self.autopilot_save();
+                answered
             }
             // Notifications for "Joy is handling" on the rundown, once each.
             "hand" => json!(std::mem::take(&mut self.autopilot.hand)),
@@ -854,23 +1094,53 @@ impl Devices {
                 let number = arg(a, "number")?.to_string();
                 let name = self.apps.name_for(&number);
                 let emergency = self.apps.log().items.iter().any(|e| e.kind == "call" && e.direction == "out" && now - e.at < 3_600_000 && autopilot::emergency(&e.number));
-                let r = match self.autopilot.ring(&number, (!name.is_empty()).then_some(name.as_str()), emergency, now) {
+                let ring = self.autopilot.ring(&number, (!name.is_empty()).then_some(name.as_str()), emergency, now);
+                // Told before it's declined, so Joy knows whose call it is when it gets there.
+                let talks = matches!(ring, autopilot::Ring::Decline { .. }) && self.autopilot.voice
+                    && autopilot_line(self.autopilot.handoff(&number, &name)).is_ok_and(|r| r["ready"] == true);
+                let r = match ring {
                     autopilot::Ring::Let(why) => json!({ "did": "rang", "why": why }),
                     // The owner picked up, or the caller gave up, while Joy was deciding.
                     autopilot::Ring::Decline { .. } if self.hal.modem.call_state() != pine_hal::CallState::Ringing => json!({ "did": "rang", "why": "it had stopped ringing" }),
-                    autopilot::Ring::Decline { text } => {
-                        self.hal.modem.hang_up()?;
-                        let text = text.filter(|t| self.autopilot_text(&number, t).map_err(|e| eprintln!("pineos: autopilot couldn't text a caller: {e}")).is_ok());
-                        self.autopilot.declined(&number, &name, text.as_deref(), now);
-                        let who = if name.is_empty() { number } else { name };
-                        match text { Some(_) => json!({ "did": "declined", "answered": who, "kind": "call" }), None => json!({ "did": "declined" }) }
-                    }
+                    autopilot::Ring::Decline { text } => self.joy_takes(&number, &name, talks, text, now)?,
                 };
                 self.autopilot_save();
                 r
             }
+            // Joy's call screen (JoyCall.kt), autopilot on or off: what the owner can hand Joy
+            // with this caller, and the owner's tap on it.
+            "offer" => json!({ "label": self.autopilot.offer(arg(a, "number")?) }),
+            "take_call" => {
+                let number = arg(a, "number")?.to_string();
+                let name = self.apps.name_for(&number);
+                let text = self.autopilot.words_for(&number);
+                let talks = self.autopilot.voice && autopilot_line(self.autopilot.handoff(&number, &name)).is_ok_and(|r| r["ready"] == true);
+                if self.hal.modem.call_state() != pine_hal::CallState::Ringing { return Ok(json!({ "did": "rang", "say": "It had stopped ringing." })) }
+                let mut r = self.joy_takes(&number, &name, talks, text, now)?;
+                self.autopilot_save();
+                let who = if name.is_empty() { "them" } else { &name };
+                r["say"] = json!(match r["did"].as_str() {
+                    Some("passed") => format!("Joy is talking to {who}. You'll hear how it went."),
+                    _ if r["answered"].is_string() => format!("Joy texted {who} that you can't answer."),
+                    _ => format!("Declined. Joy couldn't text {who}."),
+                });
+                r
+            }
             m => return Err(format!("unknown autopilot method '{m}'")),
         })
+    }
+
+    /// Declines the ringing call, and Joy takes it from there: on her phone line (`talks`), else with a text.
+    fn joy_takes(&mut self, number: &str, name: &str, talks: bool, text: Option<String>, now: i64) -> Result<Value, String> {
+        self.hal.modem.hang_up()?;
+        if talks {
+            self.autopilot.pass(number, name, text, now);
+            return Ok(json!({ "did": "passed" }));
+        }
+        let text = text.filter(|t| self.autopilot_text(number, t).map_err(|e| eprintln!("pineos: autopilot couldn't text a caller: {e}")).is_ok());
+        self.autopilot.declined(number, name, text.as_deref(), now);
+        let who = if name.is_empty() { number } else { name };
+        Ok(match text { Some(_) => json!({ "did": "declined", "answered": who, "kind": "call" }), None => json!({ "did": "declined" }) })
     }
 
     fn autopilot_works(&self) -> bool {
@@ -882,6 +1152,26 @@ impl Devices {
         self.autopilot.sent(id, text, r, now);
         let e = self.autopilot.events.iter().find(|e| e.id == id);
         match e { Some(e) if ok => json!({ "answered": e.who, "kind": e.kind }), _ => json!({}) }
+    }
+
+    /// Brings the phone's texts into the log: everything in its text store where the phone
+    /// shows that (Android), else what the modem has.
+    fn texts(&mut self) -> Result<(), String> {
+        match self.hal.modem.texts(self.apps.log().newest_text()) {
+            Ok(Some(t)) => self.apps.sync_texts(t),
+            Ok(None) => {}
+            Err(_) => {
+                let inbox = self.hal.modem.inbox()?;
+                if !inbox.is_empty() { self.apps.with_log(|l| for x in &inbox { l.received_sms(&x.from, &x.body, ""); }); }
+            }
+        }
+        self.apps.name_texts();
+        Ok(())
+    }
+
+    fn read_open_texts(&mut self, m: &pine_chat::Messenger) {
+        let Some(t) = m.open_text() else { return };
+        if self.apps.log().items.iter().any(|e| e.unread && e.thread() == t) { self.apps.with_log(|l| l.read_texts(&t)); }
     }
 
     fn autopilot_text(&mut self, to: &str, body: &str) -> Result<(), String> {
@@ -972,12 +1262,23 @@ fn pc_look(action: &str, args: Value) -> Result<Value, String> {
 #[cfg(not(feature = "remote"))]
 fn pc_look(_: &str, _: Value) -> Result<Value, String> { Err("This build of PineOS doesn't include the JoyCreate connection.".into()) }
 
+/// Joy's phone line in JoyCreate, for calls autopilot passes on (autopilot_voice.rs).
+#[cfg(feature = "remote")]
+pub fn autopilot_line(body: Value) -> Result<Value, String> {
+    pine_agent::link::Link::from_env("").ok_or("Joy isn't connected to JoyCreate on your PC yet.")?.autopilot(body)
+}
+
+#[cfg(not(feature = "remote"))]
+#[allow(dead_code)]
+pub fn autopilot_line(_: Value) -> Result<Value, String> { Err("This build of PineOS doesn't include the JoyCreate connection.".into()) }
+
 /// Open a web page in Chromium: the phone app's browser view on Android/iOS,
 /// Chromium itself on the PinePhone. Simulated hardware opens nothing.
+/// `outside`: the owner wants pages in the phone's own browser.
 /// `package` is an Android app to prefer when the phone has it (Joy Store apps).
-fn open_browser(url: &str, package: Option<&str>, backend: &str) -> Result<bool, String> {
+fn open_browser(url: &str, package: Option<&str>, outside: bool, backend: &str) -> Result<bool, String> {
     if let Some(p) = pine_hal::host::installed() {
-        p.call("browser.open", json!({ "url": url, "package": package }))?;
+        p.call("browser.open", json!({ "url": url, "package": package, "outside": outside }))?;
         return Ok(true);
     }
     if backend == "sim" { return Ok(false) }

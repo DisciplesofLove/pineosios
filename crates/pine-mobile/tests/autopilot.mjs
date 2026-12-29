@@ -19,6 +19,7 @@ const gateway = createServer((req, res) => {
   let body = '';
   req.on('data', c => body += c);
   req.on('end', () => {
+    if (req.url.endsWith('/phone/autopilot')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ready: true, number: '+15055550100' })); }
     const ask = body.includes('lend me');
     const text = body.includes('Write the reply') ? 'Let me get back to you on that.' : ask ? '{"do":"ask","why":"about money"}' : '{"do":"reply","text":"Terry is driving. I\'ll pass on your question about Sunday."}';
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -56,7 +57,10 @@ await page.fill('#pm-ap-name', 'Terry'); await page.fill('#pm-ap-note', 'Driving
 await panel.locator('text=Everyone').click(); await settle();
 check((await panel.textContent()).includes('✓ Everyone') && await page.inputValue('#pm-ap-note') === 'Driving, back around 5', 'picking who keeps what was typed');
 await panel.locator('text=My contacts').click(); await settle();
+await panel.locator('text=Let Joy talk to callers').click(); await settle();
+check((await panel.textContent()).includes('On, from (505) 555-0100') && (await panel.textContent()).includes('Forward when busy') && await page.inputValue('#pm-ap-note') === 'Driving, back around 5', 'Joy can talk to callers, with the forwarding step');
 await panel.scrollIntoViewIfNeeded(); await shot('autopilot-settings');
+await panel.locator('text=Text callers instead').scrollIntoViewIfNeeded(); await shot('autopilot-voice');
 await panel.locator('.pm-start >> text=1 hour').click(); await settle();
 const st = await bus('autopilot.status');
 check(st.on && st.name === 'Terry' && st.note === 'Driving, back around 5' && st.who === 'contacts' && st.until > 0, 'turned on for 1 hour with the name and note');

@@ -82,6 +82,12 @@ impl Contacts {
             .or_else(|| self.items.iter().find(|c| c.name.to_lowercase().contains(w)))
     }
 
+    /// Contacts that can be texted and fit what was typed, favorites first.
+    pub fn with_numbers(&self, q: &str) -> Vec<&Contact> { self.sorted(q).into_iter().filter(|c| !c.phone.trim().is_empty()).collect() }
+
+    /// Everyone who fits what was typed, favorites first, as rows to show.
+    pub fn rows(&self, q: &str) -> Vec<ContactRow> { self.sorted(q).into_iter().map(row).collect() }
+
     pub fn inner(&self) -> bool { self.open.is_some() }
 
     /// Two-way sync with the phone's own address book. `items` is everything
@@ -196,7 +202,7 @@ impl Contacts {
     pub fn view(&self) -> ContactsView {
         let open = self.open.map(|id| self.items.iter().find(|c| c.id == id).map(row).unwrap_or_default());
         let email = self.open.and_then(|id| self.items.iter().find(|c| c.id == id)).map(|c| c.email.clone()).unwrap_or_default();
-        ContactsView { query: self.query.clone(), total: self.items.len(), list: self.sorted(&self.query).into_iter().map(row).collect(), open, email, editing: self.editing }
+        ContactsView { query: self.query.clone(), total: self.items.len(), list: self.rows(&self.query), open, email, editing: self.editing }
     }
 }
 

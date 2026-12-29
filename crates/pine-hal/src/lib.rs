@@ -22,9 +22,49 @@ pub type Result<T> = std::result::Result<T, String>;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Sms { pub from: String, pub body: String }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+/// One message from the phone's own text store (SMS, MMS, and the chats
+/// Google Messages files with them), either way.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Text {
+    /// The phone's id for it (`sms-12`, `mms-7`).
+    pub id: String,
+    /// The other person; in a group, who wrote it (empty when the owner did).
+    #[serde(default)] pub number: String,
+    /// Everyone else in a group chat; empty for a chat with one person.
+    #[serde(default)] pub group: Vec<String>,
+    #[serde(default)] pub body: String,
+    /// Milliseconds since 1970.
+    pub at: i64,
+    /// The owner sent it.
+    #[serde(default)] pub out: bool,
+    #[serde(default)] pub unread: bool,
+    /// Pictures and other files sent with it.
+    #[serde(default)] pub media: Vec<TextFile>,
+}
+
+/// A picture, video, recording or other file in a text. The phone keeps it; `id` is its name for it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TextFile {
+    pub id: String,
+    /// image, video, audio or file.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub name: String,
+}
+
+/// The call going on now, as far as the phone says.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CallNow {
+    pub state: CallState,
+    /// Empty when the phone doesn't say who it is with.
+    #[serde(default)] pub number: String,
+    #[serde(default)] pub incoming: bool,
+    /// When it was answered (ms since 1970); 0 when that isn't known.
+    #[serde(default)] pub since: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum CallState { Idle, Dialing, Ringing, Active }
+pub enum CallState { #[default] Idle, Dialing, Ringing, Active }
 
 /// One call the modem has now (`AT+CLCC`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -60,8 +100,14 @@ pub trait Modem: Send {
     fn dial(&mut self, number: &str) -> Result<()>;
     fn hang_up(&mut self) -> Result<()>;
     fn call_state(&self) -> CallState;
+    /// The call going on now, with who it is with where the phone says.
+    fn call_now(&self) -> CallNow { CallNow { state: self.call_state(), ..Default::default() } }
     fn send_sms(&mut self, to: &str, body: &str) -> Result<()>;
     fn inbox(&mut self) -> Result<Vec<Sms>>;
+    /// The phone's texts, sent and received, from a little before `after`
+    /// (0: the last year). None when nothing changed since the last look;
+    /// an error where only `inbox` works.
+    fn texts(&mut self, _after: i64) -> Result<Option<Vec<Text>>> { Err("This phone keeps no list of texts.".into()) }
 
     /// The calls going on now, with who is calling. The default only knows
     /// whether a call is up.
@@ -108,6 +154,7 @@ pub struct Hal {
     pub modem: Box<dyn Modem>,
     pub wifi: Box<dyn Wifi>,
     pub power: Box<dyn Power>,
+    /// "sim", "linux", or the phone OS PineOS is an app on (see [`Hal::on_phone_os`]).
     pub backend: &'static str,
 }
 

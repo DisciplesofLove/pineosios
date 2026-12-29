@@ -94,7 +94,8 @@ await page.waitForTimeout(1500); // the space stops turning
 await fling(8, 320);
 check(await onToday(), 'swiping in from the left edge shows the rundown');
 // On the rundown a swipe up is reading; it must not open All apps.
-{ const c = await page.context().newCDPSession(page); const box = await page.locator('.pm-page.pm-today').boundingBox();
+{ const c = await page.context().newCDPSession(page); // A refresh can swap the page just as it is measured: wait until it has a size.
+  let box = null; for (let i = 0; i < 40 && !box; i++) { box = await page.locator('.pm-page.pm-today').boundingBox(); if (!box) await page.waitForTimeout(100); }
   const x = 190, y0 = Math.min(560, box.y + box.height - 20);
   await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
   for (let n = 1; n <= 5; n++) await c.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 - 40 * n }] });

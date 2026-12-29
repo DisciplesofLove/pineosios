@@ -127,6 +127,8 @@ pub struct Team {
     spaces: Mutex<Vec<Space>>,
     cache: Mutex<BTreeMap<String, Cache>>,
     kick: tokio::sync::Notify,
+    /// Per space: when to search the public network for its members again, and when it was last told this phone is in it.
+    search: Mutex<BTreeMap<String, (joy_p2p::Search, joy_p2p::Announced)>>,
 }
 
 fn row_id(topic: &str, channel: &str) -> String {
@@ -148,7 +150,7 @@ impl Team {
         std::fs::create_dir_all(&dir).map_err(e)?;
         let hyper = Hyper::open(&dir).map_err(e)?;
         let spaces = std::fs::read(dir.join("spaces.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Team { dir, hyper, spaces: Mutex::new(spaces), cache: Default::default(), kick: tokio::sync::Notify::new() })
+        Ok(Team { dir, hyper, spaces: Mutex::new(spaces), cache: Default::default(), kick: tokio::sync::Notify::new(), search: Default::default() })
     }
 
     fn save(&self) {
@@ -330,7 +332,7 @@ impl Team {
             .msgs
             .iter()
             .filter(|m| m.channel == channel && (m.mine || !s.blocked.contains(&m.author)))
-            .map(|m| Bubble { id: m.gid.clone(), mine: m.mine, from: if m.mine || m.system { String::new() } else { m.author.clone() }, text: m.text.clone(), at: m.at, state: if m.mine { if s.synced >= m.at { "sent".into() } else { "queued".into() } } else { "in".into() } })
+            .map(|m| Bubble { id: m.gid.clone(), mine: m.mine, from: if m.mine || m.system { String::new() } else { m.author.clone() }, text: m.text.clone(), at: m.at, state: if m.mine { if s.synced >= m.at { "sent".into() } else { "queued".into() } } else { "in".into() }, media: vec![] })
             .collect();
         let sub = if c.people.is_empty() {
             if s.from.is_empty() { "Team Channels, peer to peer".to_string() } else { format!("Team Channels · invited by {}", s.from) }
@@ -342,7 +344,7 @@ impl Team {
         names.sort();
         names.dedup();
         let people = names.into_iter().map(|n| Person { blocked: s.blocked.contains(&n), key: n.clone(), name: n }).collect();
-        Some(Thread { id: row_id(topic, channel), title: format!("#{channel} · {}", s.name), group: true, joy: true, sub, members: c.people.clone(), bubbles, history: false, people })
+        Some(Thread { id: row_id(topic, channel), title: format!("#{channel} · {}", s.name), group: true, joy: true, sub, members: c.people.clone(), bubbles, history: false, elsewhere: String::new(), people })
     }
 
     /// Blocks (or unblocks) someone in a space: their messages stop showing.
@@ -381,34 +383,43 @@ impl Team {
 
     /// One round with the members that can be reached, for every space.
     /// Gives how many rounds worked.
+    ///
+    /// Members are tried where they were last reached. The public network is told
+    /// about this phone, and searched for more members, only now and then or when
+    /// nobody answers: each of those talks to dozens of computers.
     pub async fn pass(&self, p2p: &joy_p2p::P2p) -> usize {
         let spaces = self.spaces.lock().unwrap().clone();
         let me = p2p.peer_id();
         let mut ok = 0;
         for s in spaces {
             let dk = joy_hyper::public::dht_topic(SCOPE, &s.topic);
-            p2p.provide(&dk);
+            let mut at = p2p.addresses();
+            at.sort();
+            let tell = {
+                let mut all = self.search.lock().unwrap();
+                let told = &mut all.entry(s.topic.clone()).or_default().1;
+                let due = told.due(&me, &at);
+                if due { told.said(&me, at) }
+                due
+            };
+            if tell { p2p.provide(&dk) }
             let mut peers = s.peers.clone();
-            for (p, a) in p2p.providers(&dk, Duration::from_secs(8)).await {
-                match peers.iter_mut().find(|(k, _)| *k == p) {
-                    Some(known) if !a.is_empty() => known.1 = a,
-                    Some(_) => {}
-                    None => peers.push((p, a)),
-                }
-            }
             peers.retain(|(p, _)| *p != me);
-            let mut reached: Vec<(String, Vec<String>)> = Vec::new();
-            for (peer, addrs) in peers.iter().take(MAX_PEERS) {
-                let round = async {
-                    let port = p2p.port_for_protocol(peer, addrs, PROTOCOL).await?;
-                    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
-                    joy_hyper::replicate::sync_public(&self.hyper, stream, Some((SCOPE, &s.topic))).await
-                };
-                if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_secs(90), round).await {
-                    ok += 1;
-                    reached.push((peer.clone(), addrs.clone()));
+            let mut reached = self.rounds(p2p, &s.topic, &peers).await;
+            let due = self.search.lock().unwrap().get_mut(&s.topic).is_some_and(|x| x.0.due(!reached.is_empty()));
+            if due {
+                let mut found = Vec::new();
+                for (p, a) in p2p.providers(&dk, Duration::from_secs(8)).await {
+                    if p == me || reached.iter().any(|(r, _)| *r == p) { continue }
+                    match peers.iter_mut().find(|(k, _)| *k == p) {
+                        Some(known) => { if !a.is_empty() { known.1 = a } found.push(known.clone()) }
+                        None => { peers.push((p.clone(), a.clone())); found.push((p, a)) }
+                    }
                 }
+                reached.extend(self.rounds(p2p, &s.topic, &found).await);
+                if let Some(x) = self.search.lock().unwrap().get_mut(&s.topic) { x.0.done(!reached.is_empty()) }
             }
+            ok += reached.len();
             if !reached.is_empty() {
                 let mut all = self.spaces.lock().unwrap();
                 if let Some(x) = all.iter_mut().find(|x| x.topic == s.topic) {
@@ -429,17 +440,40 @@ impl Team {
         ok
     }
 
+    /// One round with each of these; gives the ones that worked.
+    async fn rounds(&self, p2p: &joy_p2p::P2p, topic: &str, peers: &[(String, Vec<String>)]) -> Vec<(String, Vec<String>)> {
+        let mut reached = Vec::new();
+        for (peer, addrs) in peers.iter().take(MAX_PEERS) {
+            let round = async {
+                let port = p2p.port_for_protocol(peer, addrs, PROTOCOL).await?;
+                let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+                joy_hyper::replicate::sync_public(&self.hyper, stream, Some((SCOPE, topic))).await
+            };
+            if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_secs(90), round).await {
+                let at = p2p.reached_at(peer).filter(|a| !addrs.contains(a));
+                reached.push((peer.clone(), at.into_iter().chain(addrs.iter().cloned()).take(12).collect()));
+            }
+        }
+        reached
+    }
+
     /// Keeps the spaces in step for as long as the app runs.
     pub async fn run(self: Arc<Self>, p2p: Arc<joy_p2p::P2p>) {
         let _served = self.serve(&p2p).await;
         self.reload().await;
+        // While nobody answers, less and less often; they call this phone when they're back.
+        let (soon, late) = (Duration::from_secs(25), Duration::from_secs(5 * 60));
+        let mut wait = soon;
         loop {
             if self.any() {
-                self.pass(&p2p).await;
+                wait = if self.pass(&p2p).await > 0 { soon } else { (wait * 2).min(late) };
             }
             tokio::select! {
-                _ = self.kick.notified() => tokio::time::sleep(Duration::from_millis(600)).await,
-                _ = tokio::time::sleep(Duration::from_secs(25)) => {}
+                _ = self.kick.notified() => {
+                    wait = soon;
+                    tokio::time::sleep(Duration::from_millis(600)).await
+                }
+                _ = tokio::time::sleep(wait) => {}
             }
         }
     }

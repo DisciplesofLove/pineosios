@@ -31,6 +31,7 @@
       send({ type: 'ask', text: b.dataset.ask });
       return true;
     }
+    if (b.dataset.pic) { openViewer(b.dataset.pic); return true; }
     const method = b.dataset.call;
     if (!method) return false;
     if (b.dataset.confirm && !b.classList.contains('armed')) {
@@ -79,6 +80,7 @@
     alerts(root);
     pdfMount(root);
     slideImages(root);
+    textImages(root);
     layoutImages(root);
     layoutFlow(root);
     photoMount(root);
@@ -129,6 +131,110 @@
       slidePics[part].then(u => { if (u) img.src = u; else img.alt = 'Picture'; });
     });
   }
+  // Pictures in texts: asked for as they come into view, and kept (with their shape) so a
+  // redraw shows them at once and nothing jumps. The oldest go when there are many.
+  const textPics = new Map();
+  let picEyes = null, picQueue = [], picBusy = false;
+  function objectUrl(r) {
+    const bin = atob(r.b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: r.mime }));
+  }
+  function showPic(b, p) {
+    const img = b.querySelector('img');
+    if (p.url) { img.src = p.url; b.classList.add('has'); } else b.querySelector('span').textContent = p.error;
+  }
+  // The conversation's end stays in view when a picture above it opens up.
+  function keepEnd(change) {
+    const s = document.querySelector('.p-page-body'), end = s && s.querySelector('.m-thread') && s.scrollHeight - s.scrollTop - s.clientHeight < 60;
+    change();
+    if (end) s.scrollTop = s.scrollHeight;
+  }
+  // One at a time, so a tap never waits behind a screenful of pictures.
+  async function nextPic() {
+    if (picBusy) return;
+    let id;
+    do { id = picQueue.shift(); } while (id && (textPics.has(id) || !document.querySelector(`.m-pic[data-pic="${CSS.escape(id)}"]`)));
+    if (!id) return;
+    picBusy = true;
+    let p;
+    try {
+      const r = await window.pine.blob({ what: 'textpic', id, max: 900 });
+      if (r.error || !r.b64) p = { error: "Joy can't get this picture. Tap to see it in your texting app." };
+      else {
+        p = { url: objectUrl(r) };
+        const probe = new Image(); probe.src = p.url;
+        await probe.decode().then(() => { p.w = probe.naturalWidth; p.h = probe.naturalHeight; }, () => { URL.revokeObjectURL(p.url); p = { error: "This picture can't be shown here. Tap to see it in your texting app." }; });
+      }
+    } catch (_) { p = { error: "This picture couldn't be read. Tap to see it in your texting app." }; }
+    textPics.set(id, p);
+    for (const [old, q] of textPics) { if (textPics.size <= 60) break; if (document.querySelector(`.m-pic[data-pic="${CSS.escape(old)}"]`)) continue; if (q.url) URL.revokeObjectURL(q.url); textPics.delete(old); }
+    keepEnd(() => document.querySelectorAll(`.m-pic[data-pic="${CSS.escape(id)}"]`).forEach(b => { size(b, p); showPic(b, p); }));
+    picBusy = false;
+    nextPic();
+  }
+  function size(b, p) { if (p.w) { const img = b.querySelector('img'); img.width = p.w; img.height = p.h; } }
+  // The picture picked for a text, beside Send; asked for once per pick.
+  let outPic = null;
+  function outgoing(root) {
+    const img = root.querySelector('img.m-out');
+    if (!img) { if (outPic && outPic.url) URL.revokeObjectURL(outPic.url); outPic = null; return; }
+    if (!window.pine || !window.pine.blob) return;
+    if (!outPic) { const me = outPic = {}; window.pine.blob({ what: 'textout' }).then(r => { if (outPic !== me || !r.b64) return; me.url = objectUrl(r); document.querySelectorAll('img.m-out').forEach(i => { i.src = me.url; }); }).catch(() => {}); }
+    else if (outPic.url) img.src = outPic.url;
+  }
+  function textImages(root) {
+    outgoing(root);
+    if (picEyes) { picEyes.disconnect(); picEyes = null; }
+    picQueue = [];
+    const pics = root.querySelectorAll('.m-pic');
+    if (!pics.length || !window.pine || !window.pine.blob) return;
+    picEyes = new IntersectionObserver(seen => {
+      for (const e of seen) if (e.isIntersecting) { picEyes.unobserve(e.target); picQueue.push(e.target.dataset.pic); }
+      nextPic();
+    }, { rootMargin: '500px' });
+    pics.forEach(b => { const p = textPics.get(b.dataset.pic); if (p) { size(b, p); showPic(b, p); } else picEyes.observe(b); });
+  }
+  // The picture on the whole screen: tap it to look closer, tap again to go back.
+  let viewer = null;
+  function closeViewer() { if (!viewer) return false; if (viewer.big) URL.revokeObjectURL(viewer.big); viewer.el.remove(); viewer = null; return true; }
+  function openViewer(id) {
+    closeViewer();
+    const p = textPics.get(id);
+    if (!p) return;
+    // Joy can't get this one: the texting app may.
+    if (!p.url) return send({ type: 'app_call', method: 'messages.texting_app', args: {} });
+    const el = document.createElement('div'); el.className = 'm-viewer';
+    el.innerHTML = '<div class="mv-stage"><img alt="Picture"></div><div class="mv-bar"><button data-do="save">Save</button><button data-do="share">Share</button><button data-do="close">Close</button></div>';
+    const img = el.querySelector('img'), stage = el.firstChild, me = viewer = { el, big: null };
+    img.src = p.url;
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      const b = e.target.closest('button');
+      if (b && b.dataset.do === 'close') return closeViewer();
+      if (b) return send({ type: 'app_call', method: 'messages.media', args: { id, do: b.dataset.do } });
+      if (e.target === img) stage.classList.toggle('zoom'); else closeViewer();
+    });
+    document.body.appendChild(el);
+    window.pine.blob({ what: 'textpic', id, max: 2400 }).then(r => { if (viewer === me && r.b64) { me.big = objectUrl(r); img.src = me.big; } }).catch(() => {});
+  }
+  // Press and hold a message to copy its words.
+  let copyHold = null;
+  const copyDrop = () => { clearTimeout(copyHold); copyHold = null; };
+  document.addEventListener('pointerdown', e => {
+    copyDrop();
+    const w = e.target.closest && e.target.closest('.m-bubble'), words = w && w.querySelector('.m-words');
+    if (!words || !(window.PineAndroid && window.PineAndroid.copy)) return;
+    const x = e.clientX, y = e.clientY;
+    copyHold = setTimeout(() => { copyHold = null; copied = Date.now(); window.PineAndroid.copy(words.textContent.trim()); }, 550);
+    const move = m => { if (Math.hypot(m.clientX - x, m.clientY - y) > 12) copyDrop(); };
+    document.addEventListener('pointermove', move);
+    const up = () => { copyDrop(); ['pointerup', 'pointercancel'].forEach(n => document.removeEventListener(n, up)); document.removeEventListener('pointermove', move); };
+    ['pointerup', 'pointercancel'].forEach(n => document.addEventListener(n, up));
+  });
+  // The lift after holding a link must not open it too.
+  let copied = 0;
+  document.addEventListener('click', e => { if (Date.now() - copied < 700 && e.target.closest && e.target.closest('.m-bubble')) { copied = 0; e.stopPropagation(); e.preventDefault(); } }, true);
   // Page Layout: placed pictures come from the file, once per file.
   let layoutPics = {}, layoutFile = null;
   function layoutImages(root) {
@@ -734,6 +840,8 @@
 
   // Alarms and timers show up as notifications marked .alert: beep and buzz once each.
   function beep() {
+    // The Android app rings them itself (JoyRing.kt), also with the screen off.
+    try { if (window.PineAndroid && PineAndroid.rings && PineAndroid.rings()) return; } catch (_) {}
     try {
       const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
       const ctx = new C();
@@ -782,5 +890,5 @@
   if (window.visualViewport) window.visualViewport.addEventListener('resize', editorInView);
 
   setInterval(tick, 250);
-  window.pineApps = { click, save, restore, tick };
+  window.pineApps = { click, save, restore, tick, closeViewer };
 })();

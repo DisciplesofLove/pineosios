@@ -23,6 +23,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+#[path = "autopilot_voice.rs"]
+pub mod voice;
+
 /// Replies to one person in an hour, and in one go of autopilot to everyone.
 const PER_PERSON: usize = 20;
 const PER_RUN: usize = 200;
@@ -52,7 +55,7 @@ pub struct Event {
     #[serde(default)] pub app: String,
     /// What they wrote (empty for a call).
     #[serde(default)] pub said: String,
-    /// working, replied, held (left for the owner), rang (let through).
+    /// working, replied, held (left for the owner), rang (let through), talking and talked (a call on Joy's line).
     pub did: String,
     /// What Joy sent.
     #[serde(default)] pub reply: String,
@@ -99,6 +102,13 @@ pub struct Autopilot {
     #[serde(default = "yes")] pub calls: bool,
     #[serde(default = "yes")] pub texts: bool,
     #[serde(default = "yes")] pub email: bool,
+    /// Joy talks to callers, on the phone line in JoyCreate (voice.rs).
+    #[serde(default)] pub voice: bool,
+    /// That line's number, once the PC said it can take calls.
+    #[serde(default)] pub line: String,
+    /// Whether the last call that was passed on got there.
+    #[serde(default)] pub voice_works: Option<bool>,
+    #[serde(default)] pub passed: Vec<voice::Passed>,
     #[serde(default)] pub events: Vec<Event>,
     #[serde(default)] next: u64,
     #[serde(default)] seen: Vec<u64>,
@@ -248,9 +258,10 @@ impl Autopilot {
     fn hello(&self) -> String {
         if self.name.trim().is_empty() { "This is Joy, an AI assistant answering for this phone.".into() } else { format!("This is Joy, {}'s AI assistant.", self.name.trim()) }
     }
-    fn away(&self) -> String {
+    fn away(&self) -> String { self.away_with(&self.note) }
+    fn away_with(&self, note: &str) -> String {
         let who = if self.name.trim().is_empty() { "They" } else { self.name.trim() };
-        let note = self.note.trim().trim_end_matches('.');
+        let note = note.trim().trim_end_matches('.');
         if note.is_empty() { format!("{who} can't answer right now.") } else { format!("{who} can't answer right now ({note}).") }
     }
 
@@ -307,6 +318,8 @@ impl Autopilot {
             let (n, who) = names("replied", kind);
             if n > 0 { out.push(format!("I answered {n} {} ({who}).", if n == 1 { one } else { many })) }
         }
+        let (n, who) = names("talked", "");
+        if n > 0 { out.push(format!("I talked with {n} {} ({who}).", if n == 1 { "caller" } else { "callers" })) }
         let (n, who) = names("held", "");
         if n > 0 { out.push(format!("{n} {} for you: {who}.", if n == 1 { "is waiting" } else { "are waiting" })) }
         if out.is_empty() { "Nothing came in that I needed to answer.".into() } else { out.join(" ") }
@@ -507,15 +520,27 @@ impl Autopilot {
         Ring::Decline { text }
     }
 
+    /// The button on Joy's call screen for a ringing call the owner wants her to take, on or
+    /// off: she answers it on her phone line, or texts them. None when neither can reach them.
+    pub fn offer(&self, number: &str) -> Option<&'static str> {
+        let n = tail(number);
+        if n.len() < 10 { None } else if self.voice && !self.line.is_empty() { Some("Let Joy answer") } else { (!toll_free(&n)).then_some("Let Joy text them back") }
+    }
+
+    /// What a caller is texted when the owner handed Joy the call. Off, she isn't there to
+    /// keep the chat going, and the note is about some other time.
+    pub fn words_for(&self, number: &str) -> Option<String> {
+        if toll_free(&tail(number)) { return None }
+        let away = if self.on() { self.away() } else { self.away_with("") };
+        Some(format!("{} {away} Please text what it's about and they'll see it.", self.hello()))
+    }
+
     /// How a declined call went.
     pub fn declined(&mut self, number: &str, name: &str, text: Option<&str>, now: i64) {
         let who = if name.is_empty() { number } else { name };
         match text {
             Some(t) => {
-                let key = if name.is_empty() { tail(number) } else { name.to_lowercase() };
-                let mut keys = vec![tail(number), key];
-                keys.dedup();
-                for k in keys { let p = self.people.entry(k).or_default(); p.sent.push(now); p.last = t.into(); p.heard(format!("You (after their call): {t}")) }
+                self.wrote_caller(number, name, t, now);
                 let id = self.event(now, "call", who, "", "", "replied", "");
                 if let Some(e) = self.events.iter_mut().find(|e| e.id == id) { e.reply = t.into() }
             }
@@ -523,8 +548,20 @@ impl Autopilot {
         }
     }
 
+    /// Who a caller is in `people`: their number, and their name if they're a contact.
+    fn call_keys(number: &str, name: &str) -> Vec<String> {
+        let mut keys = vec![tail(number), if name.is_empty() { tail(number) } else { name.to_lowercase() }];
+        keys.dedup();
+        keys
+    }
+
+    fn wrote_caller(&mut self, number: &str, name: &str, t: &str, now: i64) {
+        for k in Self::call_keys(number, name) { let p = self.people.entry(k).or_default(); p.sent.push(now); p.last = t.into(); p.heard(format!("You (after their call): {t}")) }
+    }
+
     pub fn status(&self) -> Value {
         json!({ "on": self.on(), "since": self.since, "until": self.until, "until_text": until_text(self.until), "note": self.note, "name": self.name, "who": self.who,
+            "voice": self.voice, "line": voice::pretty(&self.line), "voice_works": self.voice_works,
             "calls": self.calls, "texts": self.texts, "email": self.email, "report": self.report(),
             "replied": self.events.iter().filter(|e| e.did == "replied").count(), "held": self.events.iter().filter(|e| e.did == "held").count(),
             "events": self.events.iter().rev().filter(|e| e.did != "read").take(20).collect::<Vec<_>>() })
@@ -570,17 +607,23 @@ pub fn parse_until(s: &str, now: chrono::DateTime<chrono::Local>) -> Result<i64,
 
 // Only the phone apps run the watch: a PinePhone has no notifications to answer through yet.
 #[allow(dead_code)]
-type Bus = Box<dyn Fn(&str, &str, Value) -> Result<Value, String> + Send>;
+type Bus = Box<dyn Fn(&str, &str, Value) -> Result<Value, String> + Send + Sync>;
 
 /// The watch: every few seconds, while autopilot is on, new messages go to the
 /// owner's AI (`write`: instructions, message) and the answers go out. `mail`
 /// (to, subject, body) sends an email from the owner's account on the PC.
-/// Neither is called with the system lock held.
+/// `line` asks the PC about calls passed on to Joy. None is called with the system lock held.
 #[allow(dead_code)]
-pub fn start(bus: Bus, write: fn(&str, &str) -> Result<String, String>, mail: fn(&str, &str, &str) -> Result<(), String>) {
+pub fn start(bus: Bus, write: fn(&str, &str) -> Result<String, String>, mail: fn(&str, &str, &str) -> Result<(), String>, line: fn(Value) -> Result<Value, String>) {
+    let bus = std::sync::Arc::new(bus);
+    let calls = bus.clone();
+    let _ = std::thread::Builder::new().name("autopilot-calls".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        voice::follow(&**calls, line);
+    });
     let _ = std::thread::Builder::new().name("autopilot".into()).spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(2));
-        round(&*bus, write, mail);
+        round(&**bus, write, mail);
     });
 }
 

@@ -122,7 +122,7 @@ check(sent.some(a => a.method === 'sms.send' && a.args.to === '+1 555 0100' && a
 await page.click('.a-action:has-text("Edit")'); await page.waitForSelector('#ct-email');
 await page.fill('#ct-email', 'mom@example.com'); await page.click('text=Save'); await page.waitForSelector('.a-person');
 check(await page.isVisible('text=mom@example.com'), 'editing a contact');
-await page.click('.a-action:has-text("Call")'); await page.waitForSelector('.p-keys');
+await page.click('.a-action:has-text("Call")'); await page.waitForSelector('.p-call.end');
 check(sent.some(a => a.type === 'app_call' && a.method === 'phone.dial' && a.args.number === '+1 555 0100'), 'call from a contact');
 await back();
 
@@ -150,6 +150,14 @@ await page.click('[aria-label="New event"]'); await page.waitForSelector('#ev-ti
 await page.fill('#ev-title', 'Team lunch'); await page.fill('#ev-time', '12:30'); await page.fill('#ev-place', 'Cafe');
 await page.click('text=Add event'); await page.waitForSelector('.a-event');
 check(await page.isVisible('.a-event:has-text("Team lunch") >> text=12:30 PM · Cafe'), 'adding an event by hand');
+await page.tap('.a-event:has-text("Team lunch") b'); await page.waitForSelector('.a-evpage');
+check(await page.isVisible('.a-evpage h3:text-is("Team lunch")') && await page.isVisible('.a-evpage >> text=12:30 PM') && await page.isVisible('.a-evpage >> text=Cafe') && await page.isVisible('text=Directions'), 'tapping an event opens it');
+await shot('apps-event');
+await back();
+check(await page.isVisible('.a-cal') && await page.isVisible('.a-event:has-text("Team lunch")'), 'and Back returns to the month');
+await page.tap('.a-event:has-text("Dentist") small'); await page.waitForSelector('.a-evpage h3:text-is("Dentist")');
+check(true, 'one that is coming up opens too');
+await back();
 await page.click('[aria-label="Next month"]'); await settle();
 check((await page.textContent('.a-cal-head b')).length > 0, 'month paging');
 await shot('apps-calendar');

@@ -136,8 +136,9 @@
     return `<g class="pm-cape"><path d="M${x - 16} ${y} Q${x - 30} ${y + 26} ${x - 26} ${y + 44} Q${x} ${y + 50} ${x + 26} ${y + 44} Q${x + 30} ${y + 26} ${x + 16} ${y} Z" fill="${c[1]}"/>` +
       `<path d="M${x - 16} ${y} Q${x} ${y + 6} ${x + 16} ${y}" stroke="${c[0]}" stroke-width="5" fill="none" stroke-linecap="round"/></g>`;
   }
-  // In December, with no hat picked, everyone wears a Santa hat.
-  const dressed = o => { o = o || {}; const h = 'hat' in o ? o.hat : (new Date().getMonth() === 11 ? 'santa' : ''); return { hat: h, glasses: o.glasses || '', cape: o.cape || '' }; };
+  // In December, with no hat picked, everyone wears a Santa hat; a party hat for New Year's Eve and Day.
+  const season = () => { const d = new Date(), m = d.getMonth(), n = d.getDate(); return (m === 11 && n === 31) || (m === 0 && n === 1) ? 'party' : m === 11 ? 'santa' : ''; };
+  const dressed = o => { o = o || {}; const h = 'hat' in o ? o.hat : season(); return { hat: h, glasses: o.glasses || '', cape: o.cape || '' }; };
 
   const LIST = [['atom', 'Joy'], ['pip', 'Pip the cat'], ['kit', 'Kit the fox'], ['astro', 'Astro'], ['bloop', 'Bloop'], ['nova', 'Nova']];
   let n = 0;

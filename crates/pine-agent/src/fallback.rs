@@ -59,6 +59,10 @@ static QUICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 pub fn set_quick(on: bool) { QUICK.store(on, std::sync::atomic::Ordering::Relaxed) }
 pub fn quick() -> bool { QUICK.load(std::sync::atomic::Ordering::Relaxed) }
 
+/// The newest request was a quick one that the phone took itself.
+static WAS_QUICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn was_quick() -> bool { WAS_QUICK.load(std::sync::atomic::Ordering::Relaxed) }
+
 /// Short and one job: safe for the phone's helper to take without the PC.
 /// Anything with several parts ("... and then ...") or a question for an AI
 /// ("why", "explain", "write") is left for the PC.
@@ -430,7 +434,7 @@ impl AiBackend for Fallback {
     fn next_step(&mut self, history: &[Msg], tools: &[ToolSpec]) -> Result<Step, String> {
         // A new request starts after the user's message, with no tool results yet.
         let fresh = matches!(history.last(), Some(Msg::User { .. }));
-        if fresh { self.local_turn = false; self.quick_turn = false; self.asked = None }
+        if fresh { self.local_turn = false; self.quick_turn = false; self.asked = None; WAS_QUICK.store(false, std::sync::atomic::Ordering::Relaxed) }
         if self.quick_turn { return self.local.next_step(history, tools) }
         if self.local_turn { return self.answer_offline(history, tools, false) }
         // A quick job for the phone itself: no trip to the PC or the cloud.
@@ -443,7 +447,20 @@ impl AiBackend for Fallback {
                     match self.local.next_step(history, tools) {
                         Ok(Step::Call(c)) => {
                             if crate::mini::TOOLS.contains(&c.name.as_str()) && tools.iter().any(|t| t.name == c.name && !t.sensitive) {
-                                self.quick_turn = true;
+                                self.quick_turn = true; WAS_QUICK.store(true, std::sync::atomic::Ordering::Relaxed);
+                                return Ok(Step::Call(c));
+                            }
+                            // "Open TikTok", "call Mom": just as plain. The app is opened by
+                            // name, and the call is to someone in the contacts and still
+                            // waits for a tap on Yes.
+                            let words = text.split_whitespace().count();
+                            let plain = match c.name.as_str() {
+                                "store.launch" => words <= 4,
+                                "phone.dial" => words <= 4 && crate::quick_call(),
+                                _ => false,
+                            };
+                            if plain && tools.iter().any(|t| t.name == c.name) {
+                                self.quick_turn = true; WAS_QUICK.store(true, std::sync::atomic::Ordering::Relaxed);
                                 return Ok(Step::Call(c));
                             }
                         }
@@ -452,7 +469,7 @@ impl AiBackend for Fallback {
                         // only pick from the same short list.
                         Ok(Step::Reply(t)) if t == HELP => {
                             if let Some(crate::mini::Mini::Call(c)) = ask_mini(text, tools, self.mini_for_test) {
-                                self.quick_turn = true;
+                                self.quick_turn = true; WAS_QUICK.store(true, std::sync::atomic::Ordering::Relaxed);
                                 return Ok(Step::Call(c));
                             }
                         }
@@ -579,6 +596,31 @@ mod tests {
         assert_eq!(a.backend_name(), "joy-ai", "still online");
         // Not one of the phone's jobs: the PC answers.
         assert_eq!(reply(a.ask("hello", &mut p).unwrap()), "Hi from your PC.");
+    }
+
+    /// Opening an app and calling someone in the contacts are set up on the phone too;
+    /// the call still waits for Yes, and a call to anyone else goes to the PC.
+    #[test]
+    fn opening_an_app_and_calling_a_contact_stay_on_the_phone() {
+        let asked = |text: &str, known: bool| {
+            /// A PC that notes when it is asked.
+            struct Asked(Arc<AtomicBool>);
+            impl AiBackend for Asked {
+                fn name(&self) -> &str { "joy-ai" }
+                fn next_step(&mut self, _h: &[Msg], _t: &[ToolSpec]) -> Result<Step, String> { self.0.store(true, Ordering::SeqCst); Ok(Step::Reply("From your PC.".into())) }
+            }
+            let (mut f, pc) = { let pc = Arc::new(AtomicBool::new(false)); (Fallback::with(Box::new(Asked(pc.clone()))), pc) };
+            f.quick_for_test = Some(true);
+            crate::set_quick_call(known);
+            let step = f.next_step(&[Msg::User { text: text.into() }], &crate::tools::catalog());
+            crate::set_quick_call(false);
+            (step, pc.load(Ordering::SeqCst))
+        };
+        let (step, pc) = asked("open TikTok", false);
+        assert!(matches!(step, Ok(Step::Call(ref c)) if c.name == "store.launch") && !pc, "{step:?}");
+        let (step, pc) = asked("call Mom", true);
+        assert!(matches!(step, Ok(Step::Call(ref c)) if c.name == "phone.dial") && !pc, "{step:?}");
+        assert!(asked("call the pharmacy", false).1, "nobody the phone knows: the PC works it out");
     }
 
     /// The tuned model on the phone ("Joy mini") takes a quick job the simple

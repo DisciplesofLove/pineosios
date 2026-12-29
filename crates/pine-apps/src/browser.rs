@@ -12,23 +12,31 @@ pub struct Link { pub title: String, pub url: String, #[serde(default)] pub when
 pub struct Browser {
     pub bookmarks: Vec<Link>,
     pub history: Vec<Link>,
-    #[serde(default = "ddg")] pub search: String,
+    /// Where searches go: "duckduckgo", else Google (what phones come with).
+    #[serde(default)] pub engine: String,
+    /// The pages open in the browser, so they are there again next time.
+    #[serde(default)] pub tabs: Vec<Link>,
+    /// Open pages in the phone's own browser (Chrome, Samsung Internet) instead of Joy's.
+    #[serde(default)] pub outside: bool,
 }
 
-fn ddg() -> String { "https://duckduckgo.com/?q=".into() }
+/// Tabs kept: as many as the browser holds (BrowserActivity.kt MAX_TABS).
+const TABS: usize = 8;
 
 impl Default for Browser {
     fn default() -> Self {
         let b = |t: &str, u: &str| Link { title: t.into(), url: u.into(), when: 0 };
         Browser {
             bookmarks: vec![
-                b("DuckDuckGo", "https://duckduckgo.com"),
+                b("Google", "https://www.google.com"),
+                b("YouTube", "https://m.youtube.com"),
                 b("Wikipedia", "https://en.m.wikipedia.org"),
-                b("PINE64", "https://pine64.org"),
-                b("Open-Meteo", "https://open-meteo.com"),
+                b("Maps", "https://www.google.com/maps"),
             ],
             history: vec![],
-            search: ddg(),
+            engine: String::new(),
+            tabs: vec![],
+            outside: false,
         }
     }
 }
@@ -37,7 +45,7 @@ impl Default for Browser {
 pub struct LinkRow { pub title: String, pub url: String, pub host: String, pub letter: String, pub hue: u16, pub when: String }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct BrowserView { pub bookmarks: Vec<LinkRow>, pub history: Vec<LinkRow> }
+pub struct BrowserView { pub bookmarks: Vec<LinkRow>, pub history: Vec<LinkRow>, #[serde(default)] pub tabs: Vec<LinkRow>, #[serde(default)] pub outside: bool, #[serde(default)] pub duck: bool }
 
 pub fn host(url: &str) -> String {
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
@@ -56,6 +64,12 @@ fn enc(s: &str) -> String {
 }
 
 impl Browser {
+    /// The address a search goes to, up to the words.
+    fn search(&self) -> &'static str { if self.engine == "duckduckgo" { "https://duckduckgo.com/?q=" } else { "https://www.google.com/search?q=" } }
+
+    /// A web search rather than a page.
+    pub fn is_search(&self, url: &str) -> bool { url.starts_with(self.search()) }
+
     /// What the user typed -> a URL: a web address as is, anything else a search.
     pub fn resolve(&self, input: &str) -> Option<String> {
         let t = input.trim();
@@ -64,7 +78,7 @@ impl Browser {
         let looks_like_host = !t.contains(' ') && t.contains('.') && !t.ends_with('.') && t.split('.').last().is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic() || c == '/' ))
             || t.starts_with("localhost") || t.split(':').next().is_some_and(|h| h.split('.').count() == 4 && h.split('.').all(|p| p.parse::<u8>().is_ok()));
         let looks_like_host = looks_like_host || (!t.contains(' ') && t.contains('.') && t.contains('/'));
-        Some(if looks_like_host { format!("https://{t}") } else { format!("{}{}", self.search, enc(t)) })
+        Some(if looks_like_host { format!("https://{t}") } else { format!("{}{}", self.search(), enc(t)) })
     }
 
     pub fn handle(&mut self, method: &str, a: &Value) -> Result<(Value, bool), String> {
@@ -73,11 +87,11 @@ impl Browser {
             "open" | "search" => {
                 let input = arg_str(a, "url").or_else(|| arg_str(a, "query")).or_else(|| arg_str(a, "text")).ok_or("Where to?")?;
                 let url = self.resolve(input).ok_or("Type a web address or something to search for")?;
-                let title = if url.starts_with(&self.search) { format!("Search: {}", input.trim()) } else { host(&url) };
+                let title = if self.is_search(&url) { format!("Search: {}", input.trim()) } else { host(&url) };
                 self.history.retain(|l| l.url != url);
                 self.history.insert(0, Link { title, url: url.clone(), when: now_ms() });
                 self.history.truncate(30);
-                (json!({ "launch": url }), true)
+                (json!({ "launch": url, "outside": self.outside }), true)
             }
             "bookmark" => {
                 let url = self.resolve(arg_str(a, "url").ok_or("Which page?")?).ok_or("Which page?")?;
@@ -107,6 +121,19 @@ impl Browser {
                 let url = arg_str(a, "url").ok_or("Which page?")?;
                 (json!({ "bookmarked": self.bookmarks.iter().any(|l| l.url == url) }), false)
             }
+            // The browser tells which pages it has open, and asks for them when it starts.
+            "keep_tabs" => {
+                let tabs: Vec<Link> = a["tabs"].as_array().into_iter().flatten().filter_map(|t| {
+                    let url = arg_str(t, "url").filter(|u| u.starts_with("http://") || u.starts_with("https://"))?;
+                    Some(Link { title: arg_str(t, "title").unwrap_or("").into(), url: url.into(), when: 0 })
+                }).take(TABS).collect();
+                let changed = tabs != self.tabs;
+                self.tabs = tabs;
+                (json!({}), changed)
+            }
+            "links" => (json!({ "tabs": self.tabs, "bookmarks": self.bookmarks, "home": if self.engine == "duckduckgo" { "https://duckduckgo.com" } else { "https://www.google.com" } }), false),
+            "outside" => { self.outside = a["on"] == true; (json!({}), true) }
+            "engine" => { self.engine = arg_str(a, "name").unwrap_or("").into(); (json!({}), true) }
             "clear_history" => { self.history.clear(); (json!({}), true) }
             "history" => (json!(self.history.iter().take(10).map(|l| json!({ "title": l.title, "url": l.url })).collect::<Vec<_>>()), false),
             "back" => (json!({}), false),
@@ -115,7 +142,7 @@ impl Browser {
     }
 
     pub fn view(&self) -> BrowserView {
-        BrowserView { bookmarks: self.bookmarks.iter().map(row).collect(), history: self.history.iter().take(12).map(row).collect() }
+        BrowserView { bookmarks: self.bookmarks.iter().map(row).collect(), history: self.history.iter().take(12).map(row).collect(), tabs: self.tabs.iter().map(row).collect(), outside: self.outside, duck: self.engine == "duckduckgo" }
     }
 }
 
@@ -127,9 +154,25 @@ mod tests {
         let b = Browser::default();
         assert_eq!(b.resolve("pine64.org").unwrap(), "https://pine64.org");
         assert_eq!(b.resolve("http://192.168.1.20:33110").unwrap(), "http://192.168.1.20:33110");
-        assert_eq!(b.resolve("rust lang book").unwrap(), "https://duckduckgo.com/?q=rust+lang+book");
-        assert_eq!(b.resolve("what is 2.5").unwrap(), "https://duckduckgo.com/?q=what+is+2.5");
+        assert_eq!(b.resolve("rust lang book").unwrap(), "https://www.google.com/search?q=rust+lang+book");
+        assert_eq!(b.resolve("what is 2.5").unwrap(), "https://www.google.com/search?q=what+is+2.5");
+        let mut b = b;
+        b.handle("engine", &json!({ "name": "duckduckgo" })).unwrap();
+        assert_eq!(b.resolve("rust").unwrap(), "https://duckduckgo.com/?q=rust");
         assert_eq!(host("https://www.example.com/a?b"), "example.com");
+    }
+
+    #[test]
+    fn open_pages_are_kept_and_pages_can_go_to_the_phones_browser() {
+        // Saved by an older Joy: no tabs, and a search address nobody chose.
+        let mut b: Browser = serde_json::from_value(json!({ "bookmarks": [], "history": [], "search": "https://duckduckgo.com/?q=" })).unwrap();
+        let tabs = json!({ "tabs": [{ "title": "A", "url": "https://a.example/x" }, { "url": "about:blank" }, { "title": "B", "url": "https://b.example" }] });
+        assert!(b.handle("keep_tabs", &tabs).unwrap().1);
+        assert!(!b.handle("keep_tabs", &tabs).unwrap().1, "the same pages again save nothing");
+        assert_eq!(b.view().tabs.iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["https://a.example/x", "https://b.example"]);
+        assert_eq!(b.handle("open", &json!({ "url": "a.example" })).unwrap().0["outside"], false);
+        b.handle("outside", &json!({ "on": true })).unwrap();
+        assert_eq!(b.handle("open", &json!({ "url": "a.example" })).unwrap().0["outside"], true);
     }
 
     #[test]
@@ -149,6 +192,6 @@ mod tests {
         assert_eq!(b.handle("visited", &json!({ "url": "https://example.com/a" })).unwrap().0["bookmarked"], true);
         assert_eq!(b.handle("bookmarked", &json!({ "url": "https://example.com/a" })).unwrap().0["bookmarked"], true);
         assert_eq!(b.handle("bookmarked", &json!({ "url": "https://example.com/b" })).unwrap().0["bookmarked"], false);
-        assert_eq!(b.handle("resolve", &json!({ "text": "cats" })).unwrap().0["url"], "https://duckduckgo.com/?q=cats");
+        assert_eq!(b.handle("resolve", &json!({ "text": "cats" })).unwrap().0["url"], "https://www.google.com/search?q=cats");
     }
 }

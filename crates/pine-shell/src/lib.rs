@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "app")]
 pub mod app;
 pub mod apps;
-pub use pine_apps::{Glance, View};
+pub use pine_apps::{phone::{CallView, PhoneView}, Glance, View};
 pub mod plan;
 pub use plan::{PlanOffer, PlanView};
 
@@ -39,7 +39,8 @@ pub struct Network { pub ssid: String, pub signal: u8, pub secure: bool }
 /// A full-screen app page over the home screen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Page {
-    Phone { call_state: String },
+    /// Recent calls, contacts and the keypad.
+    Phone { view: PhoneView },
     Messages { inbox: Vec<(String, String)> },
     Settings { networks: Vec<Network> },
     /// Joy Wireless "My plan".
@@ -74,6 +75,9 @@ pub struct ShellState {
     /// Joy Store apps on the home screen.
     #[serde(default)]
     pub tiles: Vec<pine_apps::market::Tile>,
+    /// The call going on now: a bar on every screen goes back to it or ends it.
+    #[serde(default)]
+    pub call: Option<CallView>,
 }
 
 /// What the user did. The launcher turns these into bus calls.
@@ -208,11 +212,27 @@ fn StatusBar(state: ShellState) -> Element {
     }
 }
 
+/// A call is on: who with, a tap back to it, and End, wherever the owner is in Joy.
+#[component]
+fn CallBar(c: CallView) -> Element {
+    rsx! {
+        div { class: if c.state == "ringing" { "p-callbar ringing" } else { "p-callbar" },
+            button { class: "p-callback", aria_label: "Go to the call", "data-open": "phone",
+                {icon(apps::CALL)}
+                b { if c.who.is_empty() { "Call" } else { "{c.who}" } }
+                span { "data-base": "0", "data-since": "{c.since}", {apps::call_words(&c)} }
+            }
+            button { class: "p-callend", "data-call": "phone.hangup", if c.state == "ringing" { "Decline" } else { "End" } }
+        }
+    }
+}
+
 #[component]
 fn Home(state: ShellState) -> Element {
     rsx! {
         div { class: "p-screen",
             StatusBar { state: state.clone() }
+            if let Some(c) = &state.call { CallBar { c: c.clone() } }
             if let Some(t) = &state.toast { div { class: "p-toast p-glass", "{t}" } }
             div { class: "p-clock",
                 h1 { "{state.time}" }
@@ -277,13 +297,14 @@ fn AppPage(page: Page, state: ShellState) -> Element {
     rsx! {
         section { class: "p-page",
             StatusBar { state: state.clone() }
+            if let Some(c) = state.call.as_ref().filter(|_| !matches!(page, Page::Phone { .. })) { CallBar { c: c.clone() } }
             header { class: "p-page-top",
                 button { class: "p-back", aria_label: "Back", onclick: move |_| act(Action::Back), {icon("M15 5l-7 7 7 7")} }
                 h2 { "{title}" }
             }
             div { class: "p-page-body",
                 match page {
-                    Page::Phone { call_state } => rsx! { Dialer { call_state } },
+                    Page::Phone { view } => rsx! { apps::Phone { v: view } },
                     Page::Messages { inbox } => rsx! {
                         if inbox.is_empty() { p { class: "p-empty", "No messages yet." } }
                         for (i, (from, body)) in inbox.iter().enumerate() {
@@ -314,25 +335,27 @@ fn AppPage(page: Page, state: ShellState) -> Element {
     }
 }
 
+const KEY_LETTERS: [(&str, &str); 8] = [("2", "ABC"), ("3", "DEF"), ("4", "GHI"), ("5", "JKL"), ("6", "MNO"), ("7", "PQRS"), ("8", "TUV"), ("9", "WXYZ")];
+
 #[component]
-fn Dialer(call_state: String) -> Element {
+pub(crate) fn Dialer(#[props(default)] people: Vec<pine_apps::phone::Dialable>, #[props(default)] last: String) -> Element {
     let mut number = use_signal(String::new);
-    let in_call = call_state != "idle";
+    let again = last.clone();
     rsx! {
-        div { class: "p-dialer",
-            div { class: "p-number", if number().is_empty() { span { class: "p-hint", if in_call { "In call" } else { "Enter a number" } } } else { "{number}" } }
+        div { class: "p-dialer", "data-people": serde_json::to_string(&people).unwrap_or_default(), "data-last": "{last}",
+            div { class: "p-number", if number().is_empty() { span { class: "p-hint", "Enter a number" } } else { "{number}" } }
+            // Who that could be, by number or by the letters on the keys (bridge.js fills it).
+            div { class: "p-match" }
             div { class: "p-keys",
                 for k in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"] {
-                    button { key: "{k}", class: "p-key", onclick: move |_| number.write().push_str(k), "{k}" }
+                    button { key: "{k}", class: "p-key", "data-letters": KEY_LETTERS.iter().find(|l| l.0 == k).map(|l| l.1), onclick: move |_| number.write().push_str(k), "{k}" }
                 }
             }
             div { class: "p-call-row",
                 button { class: "p-key", aria_label: "Delete", onclick: move |_| { number.write().pop(); }, "⌫" }
-                if in_call {
-                    button { class: "p-call end", onclick: move |_| act(Action::HangUp), "End" }
-                } else {
-                    button { class: "p-call", disabled: number().is_empty(), onclick: move |_| act(Action::Dial(number())), "Call" }
-                }
+                button { class: "p-call", disabled: number().is_empty() && last.is_empty(),
+                    // Nothing typed: the number dialled last comes back, to call with a second tap.
+                    onclick: move |_| if number().is_empty() { number.set(again.clone()) } else { act(Action::Dial(number())) }, "Call" }
                 button { class: "p-key", aria_label: "Plus", onclick: move |_| number.write().push('+'), "+" }
             }
         }
@@ -445,6 +468,7 @@ pub fn sample(with_chat: bool) -> ShellState {
         toast: None,
         glance: vec![],
         tiles: vec![],
+        call: None,
     }
 }
 

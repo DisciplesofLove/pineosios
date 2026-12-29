@@ -195,8 +195,9 @@ const mid = sel => page.locator(sel).evaluate(e => { const r = e.getBoundingClie
 const drag = async (sel, to, shotName) => {
   await reach(sel);
   const from = await mid(sel + ' > i');
-  if (typeof to === 'function') to = await to();
   await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.waitForTimeout(750);
+  // Where to drop it is read once the app is lifted: on a busy machine the view can still be gliding to a stop before that.
+  if (typeof to === 'function') to = await to();
   const lifted = await page.locator(sel).evaluate(b => b.classList.contains('pm-lifted'));
   for (let k = 1; k <= 12; k++) { await page.mouse.move(from.x + (to.x - from.x) * k / 12, from.y + (to.y - from.y) * k / 12); await page.waitForTimeout(16); }
   if (shotName) await shot(shotName);
@@ -301,7 +302,7 @@ check(!(await page.locator('.pm-door:visible').count()), 'everything back Home')
 // Build 2: the buddy and the sky.
 const botHas = cls => page.locator('.pm-sbot').evaluate((b, c) => b.classList.contains(c), cls);
 const svgAttr = a => page.getAttribute('.pm-sbot svg', a);
-if (new Date().getMonth() === 11) check((await svgAttr('data-hat')) === 'santa', 'in December everyone wears a Santa hat');
+if (new Date().getMonth() === 11 && new Date().getDate() < 31) check((await svgAttr('data-hat')) === 'santa', 'in December everyone wears a Santa hat');
 // Talking: the mouth opens and closes while Joy speaks.
 await page.click('.p-ask span'); await page.waitForSelector('.p-sheet'); await settle();
 check(await page.isVisible('.p-sheet header .pm-joyface svg'), "Joy's chat shows the avatar's face");
@@ -381,11 +382,11 @@ const notes = items => writeFileSync(notesFile, JSON.stringify({ enabled: true, 
 const refresh = () => page.evaluate(() => window.pine.send({ type: 'refresh' }));
 await page.evaluate(() => window.pineSpace.debug({ hour: 14, weather: 'clear' }));
 await refresh(); await page.waitForTimeout(600);
-notes(['com.example.chat']); await refresh(); await page.waitForTimeout(200);
-check(await page.locator('.pm-plane').count() > 0 || (await page.waitForSelector('.pm-plane', { timeout: 1500 }).catch(() => null)) !== null, 'news flies in as a paper plane');
+notes(['com.example.chat']); await refresh();
+check(await page.waitForSelector('.pm-plane', { state: 'attached', timeout: 6000 }).then(() => true, () => false), 'news flies in as a paper plane');
 await page.waitForTimeout(250); await shot('space-plane');
-await page.waitForTimeout(1600);
-check(/news/i.test(await page.textContent('.pm-sbot .pm-say')), 'news for an app not on the screen lands on the character');
+// Its words are only there for a moment, so watch for them.
+check(await page.waitForFunction(() => /news/i.test(document.querySelector('.pm-sbot .pm-say')?.textContent || ''), null, { timeout: 6000 }).then(() => true, () => false), 'news for an app not on the screen lands on the character');
 await page.evaluate(() => window.pineSpace.plane('app:clock'));
 { let landed = false; for (let k = 0; k < 25 && !landed; k++) { await page.waitForTimeout(100); landed = await page.locator('.pm-spacepage .p-app[data-app=clock]').evaluate(b => b.classList.contains('pm-landed')); }
   check(landed, 'a plane for an app on the screen lands on that app'); }

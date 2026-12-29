@@ -11,6 +11,10 @@ pub struct Alarm { pub id: u64, pub time: String, #[serde(default)] pub label: S
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Timer { pub id: u64, #[serde(default)] pub label: String, pub total: u64, pub ends: i64, #[serde(default)] pub paused_left: Option<i64> }
 
+/// An alarm, timer or calendar reminder ("event") still to come, for the phone app to ring (`clock.rings`): `at` in ms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ring { pub id: u64, pub kind: String, pub at: i64, pub title: String, pub body: String }
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Stopwatch { pub start: Option<i64>, pub acc: i64, #[serde(default)] pub laps: Vec<i64> }
 
@@ -97,6 +101,11 @@ fn say_until(ms: i64) -> String {
     let (h, m) = (mins / 60, mins % 60);
     match (h, m) { (0, m) => format!("in {m} min"), (h, 0) => format!("in {h} h"), (h, m) => format!("in {h} h {m} min") }
 }
+
+fn alarm_title(a: &Alarm) -> String { if a.label.is_empty() { "Alarm".into() } else { a.label.clone() } }
+fn alarm_body(a: &Alarm) -> String { format!("Alarm · {}", NaiveTime::parse_from_str(&a.time, "%H:%M").map(when::say_time).unwrap_or(a.time.clone())) }
+fn timer_title(t: &Timer) -> String { if t.label.is_empty() { "Timer done".into() } else { t.label.clone() } }
+fn timer_body(t: &Timer) -> String { format!("Your {} timer is done.", when::say_duration(t.total)) }
 
 impl Clock {
     fn id(&mut self) -> u64 { self.next += 1; self.next }
@@ -203,16 +212,26 @@ impl Clock {
         for al in self.alarms.iter_mut().filter(|a| a.enabled && a.next > 0 && a.next <= now) {
             // Rang while the phone was off for more than ten minutes: skip it quietly.
             if now - al.next < 10 * 60_000 {
-                let t = NaiveTime::parse_from_str(&al.time, "%H:%M").map(when::say_time).unwrap_or(al.time.clone());
-                out.push(Alert { app: "Clock".into(), title: if al.label.is_empty() { "Alarm".into() } else { al.label.clone() }, body: format!("Alarm · {t}") });
+                out.push(Alert { app: "Clock".into(), title: alarm_title(al), body: alarm_body(al) });
             }
             if al.days.is_empty() { al.enabled = false; al.next = 0 } else if let Ok(t) = NaiveTime::parse_from_str(&al.time, "%H:%M") { al.next = next_ring(t, &al.days, now) }
         }
         let (done, left): (Vec<Timer>, Vec<Timer>) = std::mem::take(&mut self.timers).into_iter().partition(|t| t.paused_left.is_none() && t.ends <= now);
         self.timers = left;
         for t in done {
-            out.push(Alert { app: "Clock".into(), title: if t.label.is_empty() { "Timer done".into() } else { t.label }, body: format!("Your {} timer is done.", when::say_duration(t.total)) });
+            out.push(Alert { app: "Clock".into(), title: timer_title(&t), body: timer_body(&t) });
         }
+        out
+    }
+
+    /// What is still to ring, soonest first: alarms that are on and timers that aren't paused.
+    pub fn rings(&self) -> Vec<Ring> {
+        let alarms = self.alarms.iter().filter(|a| a.enabled && a.next > 0)
+            .map(|a| Ring { id: a.id, kind: "alarm".into(), at: a.next, title: alarm_title(a), body: alarm_body(a) });
+        let timers = self.timers.iter().filter(|t| t.paused_left.is_none())
+            .map(|t| Ring { id: t.id, kind: "timer".into(), at: t.ends, title: timer_title(t), body: timer_body(t) });
+        let mut out: Vec<Ring> = alarms.chain(timers).collect();
+        out.sort_by_key(|r| (r.at, r.id));
         out
     }
 

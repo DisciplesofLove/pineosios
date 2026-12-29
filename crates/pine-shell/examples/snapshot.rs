@@ -6,7 +6,7 @@ fn main() {
     let out = args.first().cloned().unwrap_or_else(|| "shell.html".into());
     let mode = args.get(1).map(String::as_str).unwrap_or("home");
     let mut state = sample(mode == "chat");
-    if mode == "phone" { state.page = Some(Page::Phone { call_state: "idle".into() }) }
+    if mode == "phone" { state.page = Some(Page::Phone { view: pine_shell::PhoneView { call_state: "idle".into(), tab: "keypad".into(), ..Default::default() } }) }
     // Joy Wireless "My plan": `plan` (active line) or `plan-new` (SIM without service).
     if mode == "plan" || mode == "plan-new" {
         let r = serde_json::json!({

@@ -19,6 +19,7 @@ joy-p2p = { path = "../../vendor/joy-p2p" }
 joy-chat-sync = { path = "../../vendor/joy-chat-sync" }
 joy-hyper = { path = "../../vendor/joy-hyper" }
 base64 = "0.22"
+hex = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "sync", "macros", "io-util"] }
 
 [dev-dependencies]

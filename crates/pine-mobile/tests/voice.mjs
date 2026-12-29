@@ -13,6 +13,7 @@ const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
 const next = async () => JSON.parse((await lines.next()).value);
 const sent = [];
 const voice = [];
+let answerAfter = 0; // ms Joy takes to answer
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true });
@@ -21,6 +22,7 @@ await page.exposeFunction('pineHost', async json => {
   sent.push(JSON.parse(json));
   proc.stdin.write(json + '\n');
   const html = await next();
+  if (JSON.parse(json).type === 'ask' && answerAfter) await new Promise(r => setTimeout(r, answerAfter));
   await page.evaluate(h => window.pine.render(h), html);
 });
 await page.exposeFunction('pineVoiceHost', json => { voice.push(JSON.parse(json)); });
@@ -82,6 +84,43 @@ await page.waitForSelector('.p-msg.you >> text=what time is it');
 await page.waitForFunction(() => !document.querySelector('.p-dots'));
 await settle();
 check(!voice.some(c => c.do === 'speak'), 'typed questions get text replies only');
+
+// A slow answer: Joy says something short first, says she's still there, and the answer waits for her to finish.
+const phrases = await page.evaluate(() => { pineQuick.wait = 200; pineQuick.still = 900; return pineQuick.all; });
+const every = Object.values(phrases).flat();
+check(every.length >= 98 && new Set(every).size === every.length, `${every.length} quick phrases, all different`);
+const spokenNow = () => voice.filter(c => c.do === 'speak').map(c => c.text);
+voice.length = 0; answerAfter = 1800 * slow;
+await ev({ type: 'heard', text: 'what is 6 times 7' });
+await page.waitForTimeout(500);
+check(spokenNow().length === 1 && phrases.question.includes(spokenNow()[0]), `a slow answer: she says something at once: ${spokenNow()}`);
+await ev({ type: 'speaking' }); await ev({ type: 'spoken' });
+check(!voice.some(c => c.do === 'listen' || c.do === 'wake'), 'and keeps waiting for the answer');
+await page.waitForTimeout(900);
+check(spokenNow().length === 2 && phrases.still.includes(spokenNow()[1]), `then that she is still there: ${spokenNow()[1]}`);
+await page.waitForFunction(() => !document.querySelector('.p-dots') && /42/.test(document.querySelector('.p-chat').textContent)); await settle();
+check(!spokenNow().some(t => /42/.test(t)), 'the answer does not cut her off');
+await ev({ type: 'spoken' }); await settle();
+check(/42/.test(spokenNow().at(-1)), `and comes right after: ${spokenNow().at(-1)}`);
+await ev({ type: 'spoken' }); await settle();
+check(!(await page.textContent('.p-chat')).includes(spokenNow()[0]), 'the phrase is not written in the chat');
+
+// Talking to her again, or typing, ends the waiting words.
+voice.length = 0; answerAfter = 700 * slow;
+await page.evaluate(() => { pineQuick.wait = 400; });
+await ev({ type: 'heard', text: 'what is 5 times 5' }); await page.waitForTimeout(100);
+await page.click('.p-mic'); await page.waitForTimeout(700);
+check(!spokenNow().some(t => every.includes(t)), 'nothing is said over you when you tap the mic');
+await page.waitForFunction(() => !document.querySelector('.p-dots')); await page.waitForTimeout(700 * slow);
+await page.evaluate(() => pineVoice.event(JSON.stringify({ type: 'idle' })));
+voice.length = 0;
+await page.fill('#joy-input', 'what is 8 times 8'); await page.press('#joy-input', 'Enter');
+await page.waitForTimeout(600);
+check(!voice.some(c => c.do === 'speak'), 'a typed question gets no waiting words');
+await page.waitForFunction(() => !document.querySelector('.p-dots')); await settle();
+answerAfter = 0; await page.evaluate(() => { pineQuick.wait = 1200; pineQuick.still = 7000; });
+const kinds = await page.evaluate(() => ["what's the weather", 'call mom', 'write me a poem', 'any messages?', 'turn on the flashlight', 'my dad is in the hospital', 'thanks', 'remind me at 5'].map(t => pineQuick.kind(t)));
+check(kinds.join() === 'lookup,reach,make,mine,task,gentle,,plan', `phrases fit what you said: ${kinds}`);
 
 // Spoken replies off, Hey Joy on.
 await page.click('.p-speaker'); await settle();

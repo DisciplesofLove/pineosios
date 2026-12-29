@@ -129,6 +129,18 @@
 .a-event > i { width: 4px; align-self: stretch; border-radius: 4px; background: linear-gradient(#ff6b8b, #8b7cff); }
 .a-event b { display: block; font: 600 14px var(--j-display); }
 .a-event small { color: var(--j-ink-3); }
+.a-event { padding: 0 12px; }
+.a-event > i { margin: 11px 0; }
+.a-evopen, .a-evopen:hover:not(:disabled) { flex: 1; min-width: 0; min-height: 56px; padding: 11px 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; text-align: left; display: block; white-space: normal; overflow-wrap: anywhere; }
+.a-evpage { display: flex; flex-direction: column; gap: 16px; padding: 18px 16px; border-radius: var(--j-r-l); overflow-wrap: anywhere; }
+.a-evpage h3 { margin: 0; font: 600 22px/1.25 var(--j-display); }
+.a-evline { display: flex; gap: 12px; }
+.a-evline > svg { width: 20px; height: 20px; flex: none; margin-top: 1px; color: var(--j-ink-3); }
+.a-evline > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font: 400 15px/1.45 var(--j-font); }
+.a-evline b { font-weight: 600; }
+.a-evline small, .a-evcal { color: var(--j-ink-3); font-size: 13px; }
+.a-evdel { min-height: 44px; padding: 0 16px; }
+.a-evnotes { white-space: pre-wrap; }
 
 /* Contacts */
 .a-avatar { width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center; font: 600 15px var(--j-display); font-style: normal;
@@ -137,6 +149,14 @@
 .a-contact, .a-file { display: flex; align-items: center; gap: 12px; padding: 8px 6px; border: 0; border-bottom: 1px solid rgba(255,255,255,.06); background: none; color: var(--j-ink); text-align: left; }
 .a-contact b, .a-file b { display: block; font: 600 14.5px var(--j-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .a-contact small, .a-file small { color: var(--j-ink-3); font-size: 12px; }
+.a-callto { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.a-callto .a-contact { flex: 1; min-width: 0; border-bottom: 0; min-height: 60px; }
+.a-callto .a-contact .grow { flex: 1; min-width: 0; }
+.a-callto .a-contact:disabled { opacity: .75; }
+.a-callto .a-icon-btn { width: 44px; height: 44px; flex: none; }
+.a-callto.missed .a-contact b, .a-callto.missed .a-dir { color: #ff8fa3; }
+.a-callicon { width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center; color: #04261f; background: linear-gradient(135deg, #3ee6c4, #2dd4bf); }
+.a-callicon svg { width: 20px; height: 20px; }
 .a-person { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 0 6px; }
 .a-person h3 { margin: 8px 0 0; font: 600 24px var(--j-display); }
 .a-person span { color: var(--j-ink-2); }
@@ -379,6 +399,8 @@ button.sl-box:active, button.sl-box:focus-visible { outline: 2px dashed rgba(124
 .m-row.unread b { color: var(--j-ink); }
 .m-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--j-accent, #7c5cff); color: #fff; font: 600 12px/20px var(--j-font); font-style: normal; text-align: center; }
 .m-head { display: flex; align-items: center; gap: 12px; padding: 4px 6px; }
+/* Who it is with, and the call button, stay in sight in a long conversation. */
+.m-head:has(.m-call) { position: sticky; top: -4px; z-index: 3; padding: 6px; background: #0b0c22; border-radius: 0 0 14px 14px; }
 .m-head b { display: block; font: 600 16px var(--j-font); }
 .m-head small { color: var(--j-ink-3); font-size: 12px; word-break: break-all; }
 .m-lock { display: flex; align-items: center; gap: 6px; margin: 4px 6px 8px; color: var(--j-ink-3); font-size: 12px; }
@@ -387,11 +409,50 @@ button.sl-box:active, button.sl-box:focus-visible { outline: 2px dashed rgba(124
 .m-bubble { align-self: flex-start; max-width: 80%; padding: 8px 12px; border-radius: 16px 16px 16px 4px; background: rgba(255,255,255,.08); color: var(--j-ink); font: 400 15px/1.35 var(--j-font); white-space: pre-wrap; word-break: break-word; }
 .m-bubble.mine { align-self: flex-end; border-radius: 16px 16px 4px 16px; background: var(--j-accent, #7c5cff); color: #fff; }
 .m-bubble small { display: block; font-size: 11px; opacity: .75; }
+.m-side { flex: none; align-self: flex-start; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; padding-top: 2px; }
+.m-side time { color: var(--j-ink-3); font: 400 12px var(--j-font); }
+.m-row { width: 100%; }
+.m-row .grow { flex: 1; }
+.m-row.unread .m-side time { color: var(--j-violet-2); font-weight: 600; }
+.m-who { flex: 1; min-width: 0; }
+.m-call { width: 44px; height: 44px; flex: none; }
+.m-call svg { color: #3ee6c4; }
+.m-when { align-self: center; margin: 12px 0 4px; color: var(--j-ink-3); font: 500 12px var(--j-font); }
+.m-url { display: inline; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; white-space: normal; }
+.m-url:hover:not(:disabled) { background: none; }
+.m-pic { display: block; position: relative; width: 220px; max-width: 100%; min-height: 120px; margin: 0 0 4px; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: rgba(255,255,255,.08); }
+.m-pic img { display: block; width: 100%; height: auto; max-height: 320px; object-fit: cover; }
+.m-pic img:not([src]) { visibility: hidden; height: 0; }
+.m-pic span { position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; color: var(--j-ink-2); font: 500 13px var(--j-font); }
+.m-pic.has { min-height: 0; } .m-pic.has span { display: none; }
+.m-file { display: flex; align-items: center; gap: 10px; max-width: 100%; min-height: 44px; margin: 0 0 4px; padding: 8px 14px 8px 10px; border: 0; border-radius: 12px; background: rgba(255,255,255,.12); color: inherit; font: 600 14px var(--j-font); text-align: left; overflow-wrap: anywhere; }
+.m-file svg { width: 22px; height: 22px; flex: none; }
+.m-compose .a-icon-btn { width: 40px; height: 40px; flex: none; }
+.br-opts { display: flex; gap: 8px; flex-wrap: wrap; }
+/* A picture from a text, filling the screen (apps.js). */
+.m-viewer { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: #000; }
+.m-viewer .mv-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; color: #cfd2ee; font: 500 14px var(--j-font); }
+.m-viewer img { max-width: 100%; max-height: 100%; }
+.m-viewer .mv-stage.zoom { display: block; }
+.m-viewer .mv-stage.zoom img { max-width: none; max-height: none; width: 250%; }
+.m-viewer .mv-bar { display: flex; justify-content: space-around; gap: 8px; padding: 10px 12px 14px; }
+.m-viewer .mv-bar button { flex: 1; min-height: 46px; border: 0; border-radius: 12px; background: rgba(255,255,255,.12); color: #fff; font: 600 15px var(--j-font); }
 .m-from { font-weight: 600; margin-bottom: 2px; }
 .m-state { margin-top: 3px; }
 .m-state.bad { color: #ffb4b4; opacity: 1; }
+.m-attached { display: flex; align-items: center; gap: 12px; padding: 8px 10px; margin: 0 0 8px; border-radius: 16px; }
+.m-attached img { width: 64px; height: 64px; flex: none; border-radius: 10px; object-fit: cover; background: rgba(255,255,255,.08); }
+.m-attached span { flex: 1; min-width: 0; color: var(--j-ink-2); font: 500 13px/1.35 var(--j-font); }
+.m-attached .a-icon-btn { width: 44px; height: 44px; }
 .m-compose { display: flex; gap: 8px; position: sticky; bottom: 0; }
 .m-compose input { flex: 1; min-width: 0; }
+/* My Joy code, and whether the person in a chat is around. */
+.m-code { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px; margin-top: 10px; border-radius: 14px; text-align: center; }
+.m-code small { color: var(--j-ink-2); font-size: 13px; }
+.m-code .a-btns { width: 100%; }
+.m-code .a-btns button, .m-add button { flex: 1; min-height: 46px; }
+.m-qr { display: block; width: min(100%, 300px); height: auto; border-radius: 12px; }
+.m-around { display: flex; align-items: center; gap: 6px; margin: 4px 6px 0; color: var(--j-ink-2); font-size: 12.5px; }
 .m-addr { display: flex; flex-direction: column; gap: 8px; padding: 12px; margin-top: 10px; border-radius: 14px; }
 .m-addr small, .m-hint { color: var(--j-ink-3); font-size: 12px; }
 .m-addr input { font: 500 13px ui-monospace, monospace; width: 100%; box-sizing: border-box; min-width: 0; }

@@ -19,8 +19,11 @@
 mod system;
 
 pub mod ffi;
+pub mod fun;
 pub mod home;
 pub mod spacetalk;
+pub mod speed;
+pub mod made;
 pub mod joy;
 pub mod ui;
 #[cfg(feature = "android")]
@@ -99,6 +102,14 @@ pub fn start(platform: Option<Arc<dyn Platform>>, runtime_dir: Option<PathBuf>) 
         });
         // Quick jobs are done on the phone itself unless the owner turned that off.
         ui::load_quick();
+        // Asked out loud: Joy's answer goes to the phone's voice a sentence at a time, as it arrives.
+        // Each thing Joy does in a job shows on screen as it starts.
+        pine_agent::stream::set_steps(|step| {
+            if let Some(p) = pine_hal::host::installed() { let _ = p.call("joy.step", serde_json::json!({ "text": step })); }
+        });
+        pine_agent::stream::set_speaker(|words| {
+            if let Some(p) = pine_hal::host::installed() { let _ = p.call("voice.part", serde_json::json!({ "text": words })); }
+        });
         // Routines (Joy acting on her own): their news reaches the screen and, on Android,
         // the notifications through joy_ui atom_alerts.
         system::start_routine_watch(|service, method, params| {
@@ -109,7 +120,7 @@ pub fn start(platform: Option<Arc<dyn Platform>>, runtime_dir: Option<PathBuf>) 
         system::autopilot::start(Box::new(|service, method, params| {
             let rt = loop { match RT.get() { Some(rt) => break rt, None => std::thread::sleep(std::time::Duration::from_millis(200)) } };
             match rt.call(service, method, params) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
-        }), joy::write, joy::mail_send);
+        }), joy::write, joy::mail_send, system::autopilot_line);
         #[cfg(feature = "remote")]
         std::thread::spawn(|| loop {
             // Off home Wi-Fi, back on it, PC asleep: follow to the place that answers.
@@ -163,6 +174,28 @@ impl Runtime {
                 }
             }
             return Response::Ok { result: r };
+        }
+        // Joy goes first: the lock screen's one thing and the nudges due now; a nudge swiped away.
+        if service == "joy_ui" && (method == "first_look" || method == "first_wave") {
+            let mut ui = self.ui.lock().unwrap_or_else(|e| e.into_inner());
+            let r = if method == "first_look" { ui.first_look(self) } else { ui.first_wave(self, params["kind"].as_str().unwrap_or("")) };
+            return Response::Ok { result: r };
+        }
+        // The big Stop button while Joy works. It must not wait for the job it stops, so it takes no lock.
+        if (service, method) == ("joy_ui", "stop") {
+            pine_agent::stream::stop();
+            return Response::Ok { result: serde_json::json!({ "stopping": true }) };
+        }
+        // Joy's small card on top of another app (Android, JoyOverActivity): ask, and answer Yes / Not now.
+        if service == "joy_ui" && (method == "ask_over" || method == "answer_over") {
+            let mut ui = self.ui.lock().unwrap_or_else(|e| e.into_inner());
+            let (said, open) = if method == "ask_over" {
+                ui.ask_over(self, params["text"].as_str().unwrap_or(""), params["app"].as_str(), params["aloud"].as_bool().unwrap_or(false))
+            } else {
+                ui.answer_over(self, params["yes"].as_bool().unwrap_or(false))
+            };
+            let confirm = open && ui.wants_yes();
+            return Response::Ok { result: serde_json::json!({ "said": ui::one_name(said), "open": open, "confirm": confirm }) };
         }
         let req = Request { service: service.into(), method: method.into(), params };
         self.sys.lock().unwrap().handle(&req)

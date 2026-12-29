@@ -13,6 +13,8 @@
 //! | `phone.state`  | `{}`                  | `{state: "idle"/"dialing"/"ringing"/"active"}` |
 //! | `sms.send`     | `{to, body}`          | anything                                |
 //! | `sms.inbox`    | `{}`                  | `[{from, body}]`                        |
+//! | `sms.texts`    | `{after}`             | `{items: [Text]}` or `{same: true}`     |
+//! | `sms.open`     | `{to: [number]}`      | anything (opens the phone's texting app) |
 //! | `wifi.scan`    | `{}`                  | `[{ssid, signal, secure}]`              |
 //! | `wifi.connect` | `{ssid, psk?}`        | anything                                |
 //! | `wifi.current` | `{}`                  | `{connected: ssid or null}`             |
@@ -20,6 +22,7 @@
 //! | `sim.info`     | `{}`                  | `{present, iccid?, imsi?, state}` (see `cellular::SimInfo`) |
 //! | `network.info` | `{}`                  | `{operator?, registered, roaming, signal?, tech?, volte?}` |
 //! | `carrier.profile` | `{name, apn, ip_type, volte, mbn?}` | `{steps, restart_needed}`      |
+//! | `clock.rings`  | `{items: [{id, kind, at, title, body}]}` | anything; every alarm and timer still to come (`at` in ms), sent when they change: the app rings these itself and forgets any others |
 //!
 //! A platform that can't do something (iOS has no SMS inbox, for example)
 //! returns an error with a plain sentence the user can read.
@@ -64,10 +67,18 @@ impl Modem for HostModem {
             .and_then(|v| serde_json::from_value(v["state"].clone()).ok())
             .unwrap_or(CallState::Idle)
     }
+    fn call_now(&self) -> CallNow {
+        self.0.call("phone.state", json!({})).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    }
     fn send_sms(&mut self, to: &str, body: &str) -> Result<()> {
         self.0.call("sms.send", json!({ "to": to, "body": body })).map(drop)
     }
     fn inbox(&mut self) -> Result<Vec<Sms>> { parse("sms.inbox", self.0.call("sms.inbox", json!({}))?) }
+    fn texts(&mut self, after: i64) -> Result<Option<Vec<Text>>> {
+        let mut v = self.0.call("sms.texts", json!({ "after": after }))?;
+        if v["same"] == true { return Ok(None) }
+        parse("sms.texts", v["items"].take()).map(Some)
+    }
     fn calls(&mut self) -> Result<Vec<ActiveCall>> { parse("phone.calls", self.0.call("phone.calls", json!({}))?) }
     fn answer(&mut self) -> Result<()> { self.0.call("phone.answer", json!({})).map(drop) }
     fn location(&mut self) -> Result<Location> { parse("location.get", self.0.call("location.get", json!({}))?) }
@@ -94,6 +105,9 @@ impl Power for HostPower {
 }
 
 impl Hal {
+    /// PineOS is an app on another phone OS, which has its own dialler and call log.
+    pub fn on_phone_os(&self) -> bool { matches!(self.backend, "android" | "ios" | "host") }
+
     /// Every part backed by the host app.
     pub fn host(p: Arc<dyn Platform>) -> Self {
         let backend: &'static str = match p.name() {

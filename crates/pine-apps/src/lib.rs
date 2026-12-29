@@ -26,6 +26,7 @@ pub mod notes;
 pub mod sheets;
 pub mod siteicon;
 pub mod pdf;
+pub mod phone;
 pub mod pptx;
 pub mod routines;
 pub mod slides;
@@ -42,6 +43,9 @@ pub mod xlsx;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+
+/// Contacts offered for a new text at once, so the Joy chat form below them stays in reach.
+const TEXT_TO: usize = 6;
 
 /// App ids, in home screen order. Also the bus service names.
 pub const APPS: &[&str] = &["clock", "calendar", "weather", "notes", "calc", "contacts", "files", "browser", "store", "search", "writer", "sheets", "slides", "pdf", "photo", "vector", "layout"];
@@ -109,7 +113,7 @@ impl View {
             View::Notes(v) => v.editing.is_some(),
             View::Contacts(v) => v.open.is_some(),
             View::Files(v) => v.preview.is_some() || !v.path.is_empty(),
-            View::Calendar(v) => v.adding,
+            View::Calendar(v) => v.adding || v.open.is_some(),
             View::Writer(v) => v.open.is_some(),
             View::Sheets(v) => v.open.is_some(),
             View::Pdf(v) => v.open.is_some(),
@@ -152,6 +156,7 @@ pub struct Apps {
     pub vector: vector::Vector,
     pub layout: layout::Layout,
     pub log: log::Log,
+    pub phone: phone::Phone,
     search: String,
 }
 
@@ -175,6 +180,21 @@ pub fn say_when(ms: i64) -> String {
     }
 }
 
+/// "Today 2:15 PM", "Yesterday 9:02 AM", "Nov 3, 6:40 PM": the line above messages sent after a pause.
+pub fn say_moment(ms: i64) -> String {
+    use chrono::{Local, TimeZone};
+    let Some(t) = Local.timestamp_millis_opt(ms).single() else { return String::new() };
+    let day = match (Local::now().date_naive() - t.date_naive()).num_days() { 0 => "Today".into(), _ => say_when(ms) };
+    format!("{day}{} {}", if day.contains(' ') { "," } else { "" }, t.format("%-I:%M %p"))
+}
+
+/// A line like that belongs between two messages: half an hour apart, or on different days.
+pub fn paused(before: i64, after: i64) -> bool {
+    use chrono::{Local, TimeZone};
+    let day = |ms| Local.timestamp_millis_opt(ms).single().map(|t| t.date_naive());
+    after - before > 30 * 60_000 || day(before) != day(after)
+}
+
 impl Apps {
     pub fn open(dir: PathBuf) -> Self {
         Apps {
@@ -195,6 +215,7 @@ impl Apps {
             vector: { let mut w: vector::Vector = store::load(&dir, "vector"); w.set_root(files::root_dir(&dir)); w },
             layout: { let mut w: layout::Layout = store::load(&dir, "layout"); w.set_root(files::root_dir(&dir)); w },
             log: store::load(&dir, "log"),
+            phone: Default::default(),
             search: String::new(),
             dir,
         }
@@ -202,10 +223,63 @@ impl Apps {
 
     pub fn from_env() -> Self { Self::open(store::data_dir()) }
 
-    /// Changes the call and text log and saves it.
+    /// The phone's own texts (sent and received, from its texting app too) join the log,
+    /// with names from Contacts.
+    pub fn sync_texts(&mut self, texts: Vec<pine_hal::Text>) {
+        if self.log.sync_texts(texts) { let _ = self.save("log"); }
+    }
+
+    /// Who a new text can go to: the first contacts with a number that fit what was typed, and the
+    /// number itself when one was typed.
+    pub fn text_to(&self, who: &str) -> Vec<messages::TextTo> {
+        let row = |name: &str, number: &str| messages::TextTo { name: name.into(), number: number.into(), initials: if name.is_empty() { "#".into() } else { contacts::initials(name) }, hue: contacts::hue(if name.is_empty() { number } else { name }) };
+        let mut out: Vec<_> = self.contacts.with_numbers(who).into_iter().take(TEXT_TO).map(|c| row(&c.name, &c.phone)).collect();
+        let who = who.trim();
+        if contacts::is_number(who) && !out.iter().any(|t| log::number_key(&t.number) == log::number_key(who)) { out.insert(0, row("", who)) }
+        out
+    }
+
+    /// The contact with exactly this name and a number, or a typed number: (name, number).
+    pub fn text_recipient(&self, to: &str) -> Option<(String, String)> {
+        let to = to.trim();
+        if contacts::is_number(to) { return Some((self.name_for(to), to.to_string())) }
+        self.contacts.items.iter().find(|c| !c.phone.is_empty() && c.name.eq_ignore_ascii_case(to)).map(|c| (c.name.clone(), c.phone.clone()))
+    }
+
+    /// Puts names from Contacts on texts that only have a number yet.
+    pub fn name_texts(&mut self) {
+        let mut names: std::collections::HashMap<String, String> = Default::default();
+        for e in self.log.items.iter().filter(|e| e.kind == "sms") {
+            if e.name.is_empty() && !e.number.is_empty() { names.entry(e.number.clone()).or_default(); }
+            if !e.group.is_empty() { for n in &e.group { names.entry(n.clone()).or_default(); } }
+        }
+        for (number, name) in names.iter_mut() { *name = self.name_for(number); }
+        // Someone no longer in Contacts keeps the name their texts came with.
+        for e in self.log.items.iter().filter(|e| e.kind == "sms" && !e.name.is_empty()) {
+            if let Some(n) = names.get_mut(&e.number).filter(|n| n.is_empty()) { *n = e.name.clone() }
+        }
+        // A chat group only has an address of its own: it's called by who has written in it.
+        let mut wrote: std::collections::HashMap<String, Vec<String>> = Default::default();
+        for e in self.log.items.iter().filter(|e| e.group.iter().any(|g| g.contains('@')) && !e.number.is_empty()) {
+            let who = names.get(&e.number).filter(|n| !n.is_empty()).unwrap_or(&e.number);
+            let list = wrote.entry(e.thread()).or_default();
+            if !list.contains(who) { list.push(who.clone()) }
+        }
+        let mut changed = false;
+        for e in self.log.items.iter_mut().filter(|e| e.kind == "sms") {
+            if e.name.is_empty() { if let Some(n) = names.get(&e.number).filter(|n| !n.is_empty()) { e.name = n.clone(); changed = true } }
+            if !e.group.is_empty() {
+                let title = if e.group.iter().any(|g| g.contains('@')) { wrote.get(&e.thread()).map_or("Group text".into(), |w| w.join(", ")) } else { e.group.iter().map(|n| names.get(n).filter(|x| !x.is_empty()).unwrap_or(n).as_str()).collect::<Vec<_>>().join(", ") };
+                if e.title != title { e.title = title; changed = true }
+            }
+        }
+        if changed { let _ = self.save("log"); }
+    }
+
     /// The call and text log, to read.
     pub fn log(&self) -> &log::Log { &self.log }
 
+    /// Changes the call and text log and saves it.
     pub fn with_log<R>(&mut self, f: impl FnOnce(&mut log::Log) -> R) -> R {
         let r = f(&mut self.log);
         let _ = self.save("log");
@@ -341,7 +415,7 @@ impl Apps {
                         "pdf" => { self.pdf.handle("open", &json!({ "path": id }))?; let _ = self.save("pdf"); (json!({ "open": "pdf" }), false) }
                         "deck" => { self.slides.handle("open", &json!({ "path": id }))?; let _ = self.save("slides"); (json!({ "open": "slides" }), false) }
                         "doc" => { self.writer.handle("open", &json!({ "path": id }))?; let _ = self.save("writer"); (json!({ "open": "writer" }), false) }
-                        "event" => { self.calendar.handle("select", &json!({ "date": id }))?; (json!({ "open": "calendar" }), false) }
+                        "event" => { self.calendar.handle("open", &json!({ "id": id }))?; (json!({ "open": "calendar" }), false) }
                         "math" => { self.calc.press("C"); for c in id.chars() { self.calc.press(&c.to_string()) } (json!({ "open": "calc" }), false) }
                         "web" => { let r = self.browser.handle("open", &json!({ "url": query }))?.0; let _ = self.save("browser"); (r, false) }
                         "joy" => (json!({ "ask": query }), false),
@@ -365,6 +439,14 @@ impl Apps {
         let cal = self.calendar.due(now);
         if !cal.is_empty() { let _ = self.save("calendar"); }
         out.extend(cal);
+        out
+    }
+
+    /// Alarms, timers and calendar reminders still to come, soonest first.
+    pub fn rings(&self) -> Vec<clock::Ring> {
+        let mut out = self.clock.rings();
+        out.extend(self.calendar.rings(store::now_ms()));
+        out.sort_by_key(|r| (r.at, r.id));
         out
     }
 
@@ -433,11 +515,11 @@ impl Apps {
             ev.sort_by(|a, b| a.date.cmp(&b.date));
             for e in ev.into_iter().take(3) {
                 let day = chrono::NaiveDate::parse_from_str(&e.date, "%Y-%m-%d").map(calendar::day_label).unwrap_or_default();
-                hits.push(hit("event", e.date.clone(), e.title.clone(), day));
+                hits.push(hit("event", e.id.to_string(), e.title.clone(), day));
             }
         }
-        let web = self.browser.resolve(q).map(|u| browser::host(&u)).unwrap_or_default();
-        hits.push(hit("web", String::new(), if web == "duckduckgo.com" { format!("Search the web for \"{q}\"") } else { format!("Open {web}") }, "Browser".into()));
+        let web = self.browser.resolve(q).filter(|u| !self.browser.is_search(u)).map(|u| browser::host(&u)).unwrap_or_default();
+        hits.push(hit("web", String::new(), if web.is_empty() { format!("Search the web for \"{q}\"") } else { format!("Open {web}") }, "Browser".into()));
         hits.push(hit("joy", String::new(), format!("Ask Joy: {q}"), "Joy".into()));
         hits
     }
