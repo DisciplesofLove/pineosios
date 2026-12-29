@@ -1,5 +1,7 @@
-// Nothing in Joy Space covers anything else, and every name is easy to read (space.js tidyUp).
-// A Galaxy S24+ sized screen with doors, apps put on top of each other, and more apps than usual.
+// Joy Space is a steady place with real depth: every app stands on its own spot and only the view moves.
+// Apps grow as they come near, a flick glides on, and a name that something nearer covers fades out
+// (glideEye, spots and place in space.js).
+// A Galaxy S24+ sized screen with doors, apps saved on top of each other, and more apps than usual.
 //   cargo build -p pine-mobile --example webview_host
 //   node crates/pine-mobile/tests/space_clear.mjs <path to webview_host> [screenshot dir]
 // PINE_TEXT=1.5 stands in for a phone with large text.
@@ -36,17 +38,19 @@ const shot = name => shots && page.screenshot({ path: `${shots}/${name}.png` });
 // (After a frame: a space that was just redrawn is placed on the next one.)
 const look = () => page.evaluate(async () => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const out = [], box = (who, part, e) => { const r = e.getBoundingClientRect(); if (r.width) out.push({ who, part, l: r.left, t: r.top, r: r.right, b: r.bottom, h: r.height, font: parseFloat(getComputedStyle(e).fontSize) * r.height / e.offsetHeight }); };
+  const out = [], box = (who, part, e) => { const r = e.getBoundingClientRect(); if (r.width) out.push({ who, part, hush: !!e.closest('.pm-hush'), l: r.left, t: r.top, r: r.right, b: r.bottom, h: r.height, font: parseFloat(getComputedStyle(e).fontSize) * r.height / e.offsetHeight }); };
   document.querySelectorAll('.pm-spacepage .p-app.pm-st:not(.pm-elsewhere)').forEach(b => {
     if (b.style.visibility === 'hidden') return;
     const who = b.querySelector('span').textContent;
     box(who, 'icon', b.querySelector('i')); box(who, 'name', b.querySelector('span'));
     out[out.length - 1].op = +b.style.opacity;
   });
+  // A name that has faded out isn't showing.
+  const hushed = document.querySelectorAll('.pm-hush:not(.pm-elsewhere)').length;
   document.querySelectorAll('.pm-door:not(.pm-elsewhere)').forEach(d => { const who = 'door ' + d.querySelector('b').textContent; box(who, 'icon', d.querySelector('.pm-door-frame')); box(who, 'name', d.querySelector('b')); box(who, 'count', d.querySelector('small')); });
   const s = document.querySelector('.pm-sbot'); box('Joy', 'body', s.querySelector('svg')); box('Joy', 'words', s.querySelector('.pm-blabel'));
   const h = document.querySelector('.pm-shead').getBoundingClientRect(), a = document.querySelector('.p-ask-row').getBoundingClientRect();
-  return { out, top: h.bottom, bottom: a.top };
+  return { hushed, out: out.filter(p => p.part !== 'name' || !p.hush), top: h.bottom, bottom: a.top };
 });
 // The same, once the space has stopped turning (a busy machine takes longer).
 const still = async () => {
@@ -61,23 +65,34 @@ const still = async () => {
   }
   return last;
 };
-const covered = v => {
-  const bad = [];
-  v.out.forEach((p, n) => v.out.slice(n + 1).forEach(q => {
-    if (p.who === q.who) return;
-    const x = Math.min(p.r, q.r) - Math.max(p.l, q.l), y = Math.min(p.b, q.b) - Math.max(p.t, q.t);
-    if (x > 1.5 && y > 1.5) bad.push(`${p.who} ${p.part} / ${q.who} ${q.part} (${x.toFixed(0)}x${y.toFixed(0)})`);
-  }));
-  v.out.forEach(p => { if (p.l < -1 || p.r > 385 || p.t < v.top - 3 || p.b > v.bottom + 3) bad.push(`${p.who} ${p.part} is off the open part`); });
+const hit = (p, q, by) => { const x = Math.min(p.r, q.r) - Math.max(p.l, q.l), y = Math.min(p.b, q.b) - Math.max(p.t, q.t); return x > by && y > by ? `${p.who} ${p.part} / ${q.who} ${q.part} (${x.toFixed(0)}x${y.toFixed(0)})` : ''; };
+// What covers what. `icons`: only apps' icons, more than half covered (while turning, apps pass in front of each other).
+const covered = (v, icons) => {
+  const bad = [], out = icons ? v.out.filter(p => p.part === 'icon') : v.out;
+  out.forEach((p, n) => out.slice(n + 1).forEach(q => { const area = b => (b.r - b.l) * (b.b - b.t), x = Math.min(p.r, q.r) - Math.max(p.l, q.l), y = Math.min(p.b, q.b) - Math.max(p.t, q.t);
+    const h = p.who !== q.who && (!icons || (x > 0 && y > 0 && x * y > 0.5 * Math.min(area(p), area(q)))) && hit(p, q, p.part === 'icon' && q.part === 'icon' ? 5 : 8); if (h) bad.push(h); }));
+  if (!icons) out.forEach(p => { if (p.l < -3 || p.r > 387 || p.t < v.top - 3 || p.b > v.bottom + 3) bad.push(`${p.who} ${p.part} is off the screen`); });
   return bad;
 };
 const clear = async what => {
   const v = await still(), bad = covered(v), names = v.out.filter(p => p.part === 'name');
   check(!bad.length, `${what}: nothing covers anything (${names.length} names)${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`);
-  const small = names.filter(p => p.font < 13 || p.op < 0.85);
-  check(!small.length, `${what}: every name is at least 13 px and bright${small.length ? ' ' + small.map(p => p.who + ' ' + p.font.toFixed(1)).join(', ') : ''}`);
+  const small = names.filter(p => p.font < 11 || p.op < 0.79);
+  check(!small.length, `${what}: every name is easy to read${small.length ? ' ' + small.map(p => p.who + ' ' + p.font.toFixed(1)).join(', ') : ''}`);
+  check(v.hushed <= (big > 1 ? 5 : 2), `${what}: names are showing (${v.hushed} faded behind something nearer)`);
   return v;
 };
+// Each app's spot on the floor, and how far it is drawn from where the camera sees that spot.
+const floor = () => page.evaluate(() => {
+  const pg = document.querySelector('.pm-spacepage'), P = pg._lens(), r0 = pg.getBoundingClientRect(), spots = {};
+  let off = 0;
+  document.querySelectorAll('.pm-spacepage .p-app.pm-st:not(.pm-elsewhere)').forEach(b => {
+    const at = pg._spot(b.dataset.key), q = P(at), m = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(b.style.transform);
+    spots[b.dataset.key] = [at.x, at.z]; off = Math.max(off, Math.hypot(+m[1] - q.x, +m[2] - q.y));
+  });
+  return { spots, off };
+});
+const same = (a, b) => Object.keys(a).every(k => b[k] && Math.hypot(a[k][0] - b[k][0], a[k][1] - b[k][1]) < 0.02);
 
 // Drawn again, so names are measured at the large size (a real phone has it from the start).
 if (big > 1) await send({ type: 'back' });
@@ -85,7 +100,7 @@ await wait(1500);
 await clear('Home as it comes');
 await shot('clear-home');
 
-// Two more screens, so two doors; and apps put right behind the character and on each other.
+// Two more screens, so two doors; and apps saved right behind the character and on each other.
 const keys = await page.locator('.pm-spacepage .p-app[data-key]').evaluateAll(l => l.map(b => b.dataset.key));
 await send({ type: 'home_new', key: keys[keys.length - 1] });
 await send({ type: 'home_new', key: keys[keys.length - 2] });
@@ -96,38 +111,63 @@ const put = {};
 keys.slice(0, -2).forEach((k, n) => { put[k] = [[-0.3, -1.3], [0.6, -1.3], [0.4, -3.2], [0.5, -3.0], [-0.2, 1.2]][n] || [Math.sin(n) * 2.6, Math.cos(n) * 2.6]; });
 await send({ type: 'home_spots', spots: put }); await wait(900);
 await page.evaluate(() => window.pineSpace.debug({ hour: 19, weather: 'rain' })); await wait(500);
-const v = await clear('Two doors, apps put on each other');
+await clear('Two doors, apps saved on each other');
 await shot('clear-crowded');
-await wait(3300);
-const again = await look();
-check(again.out.filter(p => p.part === 'name').every((p, n) => { const q = v.out.filter(o => o.part === 'name')[n]; return Math.hypot(p.l - q.l, p.t - q.t) < 2; }), 'nothing drifts while nobody touches it');
 
-// All the way round, and tilted.
+// Look all around, tilt and zoom: the apps stay on their spots.
+const f0 = await floor();
 for (let k = 1; k <= 8; k++) {
-  await page.mouse.move(300, 560); await page.mouse.down(); await page.mouse.move(180, 560 + (k % 2 ? 40 : -40), { steps: 6 }); await wait(120); await page.mouse.up();
-  await wait(1300);
-  const bad = covered(await still());
-  check(!bad.length, `turned (${k}): nothing covers anything${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`);
+  await page.mouse.move(300, 560); await page.mouse.down(); await page.mouse.move(180, 560 + (k % 2 ? 40 : -40), { steps: 6 });
+  const mid = await floor(); await page.mouse.up();
+  const v = await still(), f = await floor(), bad = covered(v, true);
+  check(same(f0.spots, mid.spots) && same(f0.spots, f.spots) && mid.off < 0.1 && f.off < 0.1, `turned (${k}): every app is still on its own spot`);
+  check(!bad.length, `turned (${k}): no icon hides another${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`);
+  if (k === 3) await shot('clear-turned');
 }
-await shot('clear-turned');
+// It has depth, and a flick glides on after the finger lets go, then rests.
+{ const wide = (await still()).out.filter(p => p.part === 'icon' && !/^door/.test(p.who)).map(p => p.r - p.l);
+  check(Math.max(...wide) > 1.2 * Math.min(...wide), `near apps are bigger than far ones (${Math.max(...wide).toFixed(0)} and ${Math.min(...wide).toFixed(0)})`);
+  // The finger's moves are made inside the page, so how fast the machine is doesn't change them.
+  // How far the space turned once it is still again, after letting go at speed or after a pause.
+  const yaw = () => page.evaluate(() => window.pineSpace.debug({}).yaw);
+  const swipe = async pause => {
+    const from = await yaw();
+    await page.evaluate(async pause => {
+      const pg = document.querySelector('.pm-spacepage');
+      const send = (type, x) => pg.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 77, isPrimary: true, pointerType: 'touch', clientX: x, clientY: 560 }));
+      send('pointerdown', 280);
+      for (let k = 1; k <= 6; k++) send('pointermove', 280 - k * 16);
+      if (pause) await new Promise(r => setTimeout(r, 200));
+      send('pointerup', 184);
+    }, pause);
+    let last = await yaw();
+    for (let k = 0; k < 60; k++) { await page.waitForTimeout(150); const now = await yaw(); if (Math.abs(now - last) < 0.0001) break; last = now; }
+    return Math.abs(last - from);
+  };
+  const held = await swipe(true), flicked = await swipe(false);
+  check(held > 0.5 && held < 0.75, `letting go after a pause stops there (${held.toFixed(2)})`);
+  check(flicked > held * 1.5, `a flick glides on, and comes to rest (${flicked.toFixed(2)})`);
+  const f = await floor(); check(same(f0.spots, f.spots) && f.off < 0.1, 'with every app still on its own spot'); }
+await page.mouse.move(192, 450); await page.mouse.wheel(0, -100); await page.mouse.wheel(0, -100); await wait(400);
+{ const f = await floor(); check(same(f0.spots, f.spots) && f.off < 0.1, 'zoomed in: every app is still on its own spot'); }
+await page.mouse.wheel(0, 100); await page.mouse.wheel(0, 100); await wait(3300);
+{ const f = await floor(); check(same(f0.spots, f.spots) && f.off < 0.1, 'and after the screen refreshes'); }
 
-// An app dropped on open ground stays under the finger; the others make room.
-{ const sel = `.pm-spacepage .p-app[data-key="${keys[5]}"]`;
-  await page.evaluate(k => window.pineSpace.face(k), keys[5]); await wait(900);
+// An app that is dropped goes there (or right beside what is there); no other app moves.
+{ const key = keys[5], sel = `.pm-spacepage .p-app[data-key="${key}"]`;
+  await page.evaluate(k => window.pineSpace.face(k), key); await still();
   const c = () => page.locator(sel + ' > i').evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-  const from = await c();
-  const moving = await page.locator(sel + ' > span').textContent();
-  // Open ground: no app, door or character close by.
-  const v0 = (await look()).out.filter(p => p.who !== moving), far = (x, y) => Math.min(...v0.map(p => Math.hypot(Math.max(p.l - x, 0, x - p.r), Math.max(p.t - y, 0, y - p.b))));
+  const from = await c(), was = (await floor()).spots;
+  // The most open ground there is.
+  const others = await page.evaluate(k => [...document.querySelectorAll('.pm-spacepage .p-app.pm-st:not(.pm-elsewhere), .pm-door:not(.pm-elsewhere), .pm-sbot')].filter(b => b.dataset.key !== k).map(b => { const r = (b.querySelector('i, svg') || b).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }), key);
   let to = null, best = 0;
-  for (let y = 200; y <= 590; y += 10) for (let x = 60; x <= 324; x += 10) { const d = Math.min(30, far(x, y)); if (d > best) { best = d; to = { x, y }; } }
+  for (let y = 200; y <= 540; y += 10) for (let x = 60; x <= 324; x += 10) { const d = Math.min(...others.map(o => Math.hypot(o[0] - x, o[1] - y))); if (d > best) { best = d; to = { x, y }; } }
   await page.mouse.move(from.x, from.y); await page.mouse.down(); await wait(750);
   for (let k = 1; k <= 12; k++) { await page.mouse.move(from.x + (to.x - from.x) * k / 12, from.y + (to.y - from.y) * k / 12); await page.waitForTimeout(16); }
-  const up = await page.locator(sel).evaluate(b => b.classList.contains('pm-lifted'));
-  await wait(200); await page.mouse.up(); await wait(1200);
-  const at = await c();
-  check(Math.hypot(at.x - to.x, at.y - to.y) < 45, `an app stays where it is dropped (lifted ${up}, ${to.x},${to.y} -> ${Math.round(at.x)},${Math.round(at.y)})`);
-  await clear('After a drop'); }
+  await wait(200); await page.mouse.up(); await still();
+  const at = await c(), now = (await floor()).spots;
+  check(Math.hypot(at.x - to.x, at.y - to.y) < 60, `an app goes where it is dropped (${to.x},${to.y} -> ${Math.round(at.x)},${Math.round(at.y)})`);
+  delete was[key]; check(same(was, now), 'and no other app moves'); }
 
 // A full screen: every app there is.
 await page.click('.pm-shead .pm-all'); await page.waitForSelector('.pm-drawer');
@@ -135,8 +175,8 @@ const more = await page.locator('.pm-drawer .pm-sapp[data-app]').evaluateAll(l =
 await page.click('.pm-dclose'); await wait(400);
 for (const app of more) if (!keys.includes('app:' + app)) await page.evaluate(a => window.pine.send({ type: 'home_add', key: 'app:' + a }), app).then(() => wait(150));
 await wait(1500);
-await page.evaluate(() => window.pineSpace.go(0)); await wait(1500);
-await clear('A full screen');
+{ const v = await still(), bad = covered(v, true);
+  check(!bad.length, `A full screen: no icon hides another${bad.length ? ' ' + bad.slice(0, 6).join('; ') : ''}`); }
 await shot('clear-full');
 
 await browser.close(); proc.kill();

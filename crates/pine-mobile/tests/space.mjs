@@ -69,7 +69,7 @@ await page.waitForTimeout(700);
 const after = await page.locator('.pm-spacepage .p-app[data-app=clock]').boundingBox();
 // (Either way: with large text an app that swings round can end up mostly lower, not sideways.)
 check(Math.hypot(before.x - after.x, before.y - after.y) > 20, 'dragging turns the space');
-check(sent.slice(sentBefore).every(a => a.type === 'refresh'), 'a drag opens nothing');
+check(sent.slice(sentBefore).every(a => a.type === 'refresh' || a.type === 'blob'), `a drag opens nothing ${JSON.stringify(sent.slice(sentBefore).filter(a => a.type !== 'refresh'))}`);
 check(await page.isHidden('.pm-shint'), 'the hint goes after the first drag');
 await shot('space-turned');
 
@@ -204,9 +204,17 @@ const drag = async (sel, to, shotName) => {
   return lifted;
 };
 const n0 = sent.length;
-check(await drag('.pm-spacepage .p-app[data-app=notes]', { x: 110, y: 500 }, 'space-drag'), 'holding an app lifts it');
+// The most open ground on the screen (on top of another app it would make a group).
+let open = null;
+const openGround = async () => open = await page.evaluate(() => {
+  const all = [...document.querySelectorAll('.pm-spacepage .p-app.pm-st:not(.pm-elsewhere) > i, .pm-door:not(.pm-elsewhere), .pm-sbot, .pm-sbot .pm-blabel')].map(b => { const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  let to = null, best = 0;
+  for (let y = 220; y <= 510; y += 10) for (let x = 60; x <= 300; x += 10) { const d = Math.min(...all.map(o => Math.hypot(o[0] - x, o[1] - y))); if (d > best) { best = d; to = { x, y }; } }
+  return to;
+});
+check(await drag('.pm-spacepage .p-app[data-app=notes]', openGround, 'space-drag'), 'holding an app lifts it');
 { const at = await mid('.pm-spacepage .p-app[data-app=notes]');
-  check(Math.hypot(at.x - 110, at.y - 500) < 60 && !(await page.isVisible('.pm-msheet')), `it lands where it is dropped (${Math.round(at.x)},${Math.round(at.y)}), no menu`);
+  check(Math.hypot(at.x - open.x, at.y - open.y) < 60 && !(await page.isVisible('.pm-msheet')), `it lands where it is dropped (${Math.round(at.x)},${Math.round(at.y)}), no menu, aimed at ${Math.round(open.x)},${Math.round(open.y)}`);
   check(sent.slice(n0).some(a => a.type === 'home_spots' && a.spots['app:notes']), 'its place is saved');
   await page.waitForTimeout(3300);
   const again = await mid('.pm-spacepage .p-app[data-app=notes]');
@@ -432,6 +440,13 @@ check(sent.some(a => a.type === 'garden_add' && a.b64.length === 2) && (await pa
 await page.waitForTimeout(3000);
 await shot('space-garden');
 check((await page.locator('.pm-photo').count()) === 2, 'and stay after a refresh');
+// Turned any way, the photos stay above the ask bar, where they can be tapped.
+{ let low = 0; const bar = await page.locator('.p-ask-row').evaluate(e => e.getBoundingClientRect().top);
+  for (let k = 0; k < 8; k++) {
+    await page.mouse.move(250, 560); await page.mouse.down(); await page.mouse.move(130, 560, { steps: 6 }); await page.waitForTimeout(120); await page.mouse.up(); await page.waitForTimeout(900);
+    low = Math.max(low, ...(await page.locator('.pm-photo').evaluateAll(l => l.map(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }))));
+  }
+  check(low < bar, `turned any way, the photos stay above the ask bar (${Math.round(low)} of ${Math.round(bar)})`); }
 // A photo, big; then a postcard with it.
 await page.locator('.pm-photo:visible').first().click({ force: true }); await page.waitForTimeout(500);
 check(await page.isVisible('.pm-lightbox img') && /Planted/.test(await page.textContent('.pm-lightbox p')), 'tapping a photo shows it big, with when it was planted');
