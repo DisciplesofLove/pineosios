@@ -97,17 +97,29 @@ pub fn start(platform: Option<Arc<dyn Platform>>, runtime_dir: Option<PathBuf>) 
             let rt = loop { match RT.get() { Some(rt) => break rt, None => std::thread::sleep(std::time::Duration::from_millis(200)) } };
             match rt.call(service, method, params) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
         });
+        // Quick jobs are done on the phone itself unless the owner turned that off.
+        ui::load_quick();
         // Routines (Joy acting on her own): their news reaches the screen and, on Android,
         // the notifications through joy_ui atom_alerts.
         system::start_routine_watch(|service, method, params| {
             let rt = loop { match RT.get() { Some(rt) => break rt, None => std::thread::sleep(std::time::Duration::from_millis(200)) } };
             match rt.call(service, method, params) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
         });
+        // Autopilot: does nothing until the owner turns it on.
+        system::autopilot::start(Box::new(|service, method, params| {
+            let rt = loop { match RT.get() { Some(rt) => break rt, None => std::thread::sleep(std::time::Duration::from_millis(200)) } };
+            match rt.call(service, method, params) { Response::Ok { result } => Ok(result), Response::Error { message } => Err(message) }
+        }), joy::write, joy::mail_send);
         #[cfg(feature = "remote")]
         std::thread::spawn(|| loop {
             // Off home Wi-Fi, back on it, PC asleep: follow to the place that answers.
-            std::thread::sleep(std::time::Duration::from_secs(90));
-            if let Some(rt) = RT.get() { rt.joy_follow() }
+            // While Joy is answering offline, look for the PC every 20 s so "Offline AI"
+            // clears soon after it is back, without waiting for the owner to ask something.
+            for _ in 0..9 {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                if pine_agent::fallback::waiting_for_pc() { std::thread::sleep(std::time::Duration::from_secs(10)); break }
+            }
+            if let Some(rt) = RT.get() { rt.joy_follow(); rt.later_tick() }
         });
         Runtime { sys: Mutex::new(System::new()), ui: Mutex::new(ui::MobileShell::default()) }
     })
@@ -239,7 +251,12 @@ impl Runtime {
     pub fn joy_follow(&self) {
         let rev = joy_revision();
         let before = joy::JoyConfig::load();
-        if before.places.is_empty() || !before.connected() { return }
+        if !before.connected() { return }
+        // An address typed by hand has no saved places: just see whether it answers again.
+        if before.places.is_empty() {
+            if pine_agent::fallback::waiting_for_pc() && joy::check(&before.url, &before.key).is_ok() { pine_agent::fallback::pc_answered() }
+            return;
+        }
         // Under the lock: nothing else changed since this follow began (the lock itself counts one).
         let unchanged = |cfg: &joy::JoyConfig| joy_revision() == rev + 1 && *cfg == before;
         for (url, key) in before.candidates() {
@@ -247,6 +264,7 @@ impl Runtime {
                 // Still on the best one that answers. Keep what its key may use up to
                 // date (a Forget while it was out of reach saved an empty list).
                 if let Ok(models) = joy::check(&url, &key) {
+                    pine_agent::fallback::pc_answered();
                     if models != before.models {
                         let _g = joy_lock();
                         let mut cfg = joy::JoyConfig::load();
@@ -275,6 +293,39 @@ impl Runtime {
                 return;
             }
         }
+    }
+
+    /// Do what was saved while the PC was out of reach, once it answers: Joy's requests
+    /// are asked again, and jobs for the PC go to ATOM there. Called after each `joy_follow`.
+    pub fn later_tick(&self) {
+        use std::time::{Duration, Instant};
+        // After a try that lost the PC (or its credit) again, wait longer each time, up to an hour.
+        static WAIT: Mutex<(Option<Instant>, u32)> = Mutex::new((None, 0));
+        // One at a time: a second look must not send the same jobs.
+        static ONE: Mutex<()> = Mutex::new(());
+        let Ok(_one) = ONE.try_lock() else { return };
+        let get = |method: &str, params: Value| match self.call("later", method, params) { Response::Ok { result } => result, Response::Error { .. } => Value::Null };
+        if get("list", Value::Null)["jobs"].as_array().is_none_or(|j| j.is_empty()) { return }
+        if WAIT.lock().unwrap_or_else(|e| e.into_inner()).0.is_some_and(|t| Instant::now() < t) { return }
+        let cfg = joy::JoyConfig::load();
+        if !cfg.connected() || joy::check(&cfg.url, &cfg.key).is_err() { return }
+        let mut lost = get("run", Value::Null)["lost"] == true;
+        // Jobs for the owner's PC wait for the PC itself.
+        while !lost && !joy::on_cloud() {
+            let next = get("take", Value::Null);
+            let Some(job) = next["job"]["text"].as_str().map(String::from) else { break };
+            let said = match joy::atom_start(&job) {
+                Ok(id) => {
+                    self.ui.lock().unwrap_or_else(|e| e.into_inner()).pc_started(id, &job);
+                    "Your PC is back, so I've started this on it. I'll tell you when it's done.".to_string()
+                }
+                Err(e) if joy::never_reached(&e) => { get("save", serde_json::json!({ "text": job, "pc": true })); lost = true; continue }
+                Err(e) => format!("I couldn't start this on your PC. {e}"),
+            };
+            get("tell", serde_json::json!({ "name": format!("You asked \"{}\"", job.chars().take(60).collect::<String>()), "text": said }));
+        }
+        let mut w = WAIT.lock().unwrap_or_else(|e| e.into_inner());
+        *w = if lost { (Some(Instant::now() + Duration::from_secs((120 << w.1.min(5)).min(3600))), w.1 + 1) } else { (None, 0) };
     }
 
     /// Back to the offline assistant. The saved key is forgotten.

@@ -381,11 +381,11 @@ const notes = items => writeFileSync(notesFile, JSON.stringify({ enabled: true, 
 const refresh = () => page.evaluate(() => window.pine.send({ type: 'refresh' }));
 await page.evaluate(() => window.pineSpace.debug({ hour: 14, weather: 'clear' }));
 await refresh(); await page.waitForTimeout(600);
-notes(['com.example.chat']); await refresh();
-check(await page.waitForSelector('.pm-plane', { state: 'attached', timeout: 6000 }).then(() => true, () => false), 'news flies in as a paper plane');
+notes(['com.example.chat']); await refresh(); await page.waitForTimeout(200);
+check(await page.locator('.pm-plane').count() > 0 || (await page.waitForSelector('.pm-plane', { timeout: 1500 }).catch(() => null)) !== null, 'news flies in as a paper plane');
 await page.waitForTimeout(250); await shot('space-plane');
-// Its words are only there for a moment, so watch for them.
-check(await page.waitForFunction(() => /news/i.test(document.querySelector('.pm-sbot .pm-say')?.textContent || ''), null, { timeout: 6000 }).then(() => true, () => false), 'news for an app not on the screen lands on the character');
+await page.waitForTimeout(1600);
+check(/news/i.test(await page.textContent('.pm-sbot .pm-say')), 'news for an app not on the screen lands on the character');
 await page.evaluate(() => window.pineSpace.plane('app:clock'));
 { let landed = false; for (let k = 0; k < 25 && !landed; k++) { await page.waitForTimeout(100); landed = await page.locator('.pm-spacepage .p-app[data-app=clock]').evaluate(b => b.classList.contains('pm-landed')); }
   check(landed, 'a plane for an app on the screen lands on that app'); }
@@ -482,6 +482,8 @@ check(await page.isVisible('.pm-visitbar'), 'the visit stays through a refresh')
 await page.click('.pm-visithome'); await page.waitForTimeout(800);
 check(!(await page.isVisible('.pm-visitbar')) && !(await page.locator('.pm-host').count()) && (await page.locator('.pm-photo').count()) === 1, 'Go home comes back to your own space');
 
+// Web apps keep their brand: WhatsApp's own logo, kept in the app, so it shows offline too.
+check(await page.evaluate(() => { const b = [...document.querySelectorAll('.pm-spacepage .p-app.web')].find(b => /WhatsApp/.test(b.textContent)); const i = b && b.querySelector('i'); return !!i && i.classList.contains('has') && getComputedStyle(i).backgroundImage.startsWith('url("data:image/svg+xml'); }), "WhatsApp shows its own logo when the phone doesn't have the app");
 // Any web app keeps its brand: the phone reads the logo the site's own page names
 // (here only in the page's <link rel=icon>: no /apple-touch-icon.png, no /favicon.ico).
 { const http = await import('node:http');

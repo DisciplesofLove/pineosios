@@ -27,9 +27,24 @@ pub const JOY_DEFAULT_PORT: u16 = 33110;
 
 /// How every "the PC can't be reached" error starts, so the offline
 /// fallback can tell it apart from a wrong key or a model error.
-const UNREACHABLE: &str = "Can't reach JoyCreate.";
+pub(crate) const UNREACHABLE: &str = "Can't reach JoyCreate.";
 
 pub(crate) fn is_unreachable(err: &str) -> bool { err.starts_with(UNREACHABLE) }
+
+/// How a job that was sent but never confirmed starts: the PC may have it,
+/// so sending it again could do it twice.
+const MAYBE: &str = "Your PC may already have that job.";
+
+pub(crate) fn is_maybe(err: &str) -> bool { err.starts_with(MAYBE) }
+
+/// For a request that must not be done twice: the connection broke after it
+/// was sent, or something between the phone and the PC gave up waiting.
+fn may_have_arrived(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Status(code, _) => matches!(code, 504 | 520 | 524),
+        ureq::Error::Transport(t) => t.kind() == ureq::ErrorKind::Io,
+    }
+}
 
 /// How every "the AI account ran out of credit" error starts. The PC
 /// answered, but the model behind it (or this key's budget) is used up.
@@ -88,6 +103,19 @@ impl RemoteBackend {
         Ok(v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect())
     }
 
+    /// `models`, giving up sooner: for looking at several places at once.
+    pub(crate) fn models_soon(&self) -> Result<Vec<String>, String> {
+        let v: Value = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(6)).timeout(Duration::from_secs(9)).build()
+            .get(&format!("{}/models", self.base()))
+            .set("Authorization", &format!("Bearer {}", self.key))
+            .call().map_err(explain)?
+            .into_json().map_err(|e| e.to_string())?;
+        Ok(v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect())
+    }
+
+    /// Its address and key.
+    pub(crate) fn place(&self) -> (String, String) { (self.base().to_string(), self.key.clone()) }
+
     /// Apps made in JoyCreate's App Builder that this PC offers (`GET /apps`).
     pub fn apps(&self) -> Result<Value, String> {
         let v: Value = ureq::AgentBuilder::new().timeout(Duration::from_secs(4)).build()
@@ -104,7 +132,8 @@ impl RemoteBackend {
         let v: Value = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build()
             .post(&format!("{}/atom/tasks", self.base()))
             .set("Authorization", &format!("Bearer {}", self.key))
-            .send_json(serde_json::json!({ "request": request })).map_err(explain)?
+            .send_json(serde_json::json!({ "request": request }))
+            .map_err(|e| if may_have_arrived(&e) { format!("{MAYBE} The connection dropped before it answered, so check JoyCreate before you ask again.") } else { explain(e) })?
             .into_json().map_err(|e| e.to_string())?;
         v["id"].as_str().map(String::from).ok_or_else(|| "JoyCreate didn't say which task it started.".to_string())
     }
@@ -592,11 +621,11 @@ mod tests {
         assert_eq!(k.receipt["run"]["device"], "remote");
         let c = pine_receipts::check(&k.cid, &k.receipt).unwrap();
         assert!(c.cid_matches && c.issuer_signed, "{c:?}");
-        // A failed call leaves none.
-        let before = pine_receipts::counts(&dir).0;
+        // A failed call leaves none. (Other tests write receipts at the same
+        // time, so this looks for the failed call's own model name, not a count.)
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert!(RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai").say("s", "u").is_err());
-        assert_eq!(pine_receipts::counts(&dir).0, before);
+        assert!(RemoteBackend::joy(&format!("http://127.0.0.1:{port}/v1"), "k", "joy-ai-unreachable").say("s", "u").is_err());
+        assert!(!pine_receipts::recent(&dir, 200).iter().any(|k| k.receipt["model"]["id"] == "joy-ai-unreachable"));
     }
 
     fn hex_of(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }

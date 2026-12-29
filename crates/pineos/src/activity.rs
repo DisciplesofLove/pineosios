@@ -47,9 +47,10 @@ pub fn undo_for(call: &ToolCall, result: &Value) -> Option<ToolCall> {
         "notes.add" => back("notes.delete", json!({ "id": id? })),
         "calendar.add" => back("calendar.delete", json!({ "id": id? })),
         "clock.alarm" | "clock.timer" => back("clock.cancel", json!({ "id": id? })),
-        "store.install" => back("store.remove", json!({ "app": call.args["app"].as_str()? })),
+        "store.install" if result["in_store"] != true && result["already"] != true => back("store.remove", json!({ "app": call.args["app"].as_str()? })),
         "memory.remember" | "memory.here" if result["already"] != true => back("memory.forget", json!({ "id": id? })),
         "routines.add" => back("routines.remove", json!({ "id": id? })),
+        "autopilot.on" => back("autopilot.off", json!({})),
         "hands.allow" => back("hands.forbid", json!({ "app": result["package"].as_str()? })),
         // Contacts: "add" may hand back a contact that was already there, so
         // deleting it could take away more than Joy added. No Undo.
@@ -85,6 +86,8 @@ pub fn say(call: &ToolCall) -> String {
         "store.install" => format!("Put {} on the home screen", or("app", "an app")),
         "store.remove" => format!("Took {} off the home screen", or("app", "an app")),
         "pc.do" => format!("Asked your PC: {}", or("task", "a job")),
+        "later.save" => format!("Saved for your PC: {}", or("text", "a job")),
+        "later.drop" => "Took saved jobs off the list".into(),
         "weather.place" => format!("Set home for weather to {}", or("name", "")),
         "wifi.connect" => format!("Joined Wi-Fi {}", or("ssid", "")),
         "screen.tap" => format!("Tapped {}", s("text").map(|t| format!("\"{t}\"")).unwrap_or_else(|| format!("item {}", a["item"])) ),
@@ -95,6 +98,13 @@ pub fn say(call: &ToolCall) -> String {
         "memory.here" => format!("Saved this spot as {}", or("name", "a place")),
         "memory.forget" => format!("Forgot {}", s("query").unwrap_or_else(|| "one thing".into())),
         "routines.add" => format!("Set up: {} {}", or("when", ""), or("do", "")),
+        "autopilot.on" => "Turned on autopilot".into(),
+        "autopilot.off" => "Turned off autopilot".into(),
+        "autopilot.reply" => match a["kind"].as_str() {
+            Some("call") => format!("Autopilot texted {} back after a call", or("answered", "someone")),
+            Some("email") => format!("Autopilot answered an email from {}", or("answered", "someone")),
+            _ => format!("Autopilot answered {}", or("answered", "someone")),
+        },
         "routines.remove" => format!("Removed the routine {}", or("name", "")),
         "carrier.topup" => format!("Bought {} GB of extra data", a["gb"]),
         "carrier.change" => format!("Moved Joy Wireless to the {} plan", or("plan", "new")),
@@ -114,7 +124,7 @@ impl Activity {
         let Ok(v) = result else { return false };
         if looks_only(&call.name) || v.get("error").is_some() { return false }
         self.next += 1;
-        self.items.insert(0, Entry { id: self.next, at: pine_apps::store::now_ms(), tool: call.name.clone(), what: say(call), undo: undo_for(call, v), undone: false });
+        self.items.insert(0, Entry { id: self.next, at: pine_apps::store::now_ms(), tool: call.name.clone(), what: if v["in_store"] == true { format!("Showed {} in the app store", v["app"].as_str().unwrap_or("an app")) } else { say(call) }, undo: undo_for(call, v), undone: false });
         self.items.truncate(KEEP);
         true
     }

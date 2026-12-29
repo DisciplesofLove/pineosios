@@ -37,6 +37,11 @@ pub fn catalog() -> Vec<ToolSpec> {
         // The phone link (link.rs): JoyCreate on the owner's PC.
         ToolSpec { name: "pc.look", description: "Look something up in JoyCreate on the owner's PC with one of its look-only actions: crm_find {query} (search the CRM's people), crm_contact {contact} (everything about one person: details, deals, follow-ups, the latest calls with transcripts and messages), crm_calls {contact}, crm_inbox, crm_followups, crm_brief, crm_deals, phone_status. Use for questions about the owner's customers, leads and business", parameters: obj(json!({ "action": s, "args": { "type": "object" } }), &["action"]), sensitive: false },
         ToolSpec { name: "pc.do", description: "Hand a job to the owner's PC, where Joy can use the desktop: write and send email, reschedule or book meetings, make documents, slides, sites, images or videos, build an app in App Builder (it then shows up in the Joy Store on this phone), research on the web, work with files and apps on the PC. Use it whenever the request needs the computer or more than a quick answer; describe the whole job in job, in the owner's words. The PC asks the owner before anything is sent or anyone is called. Then tell the owner briefly that you're doing it on their PC", parameters: obj(json!({ "job": s }), &["job"]), sensitive: false },
+        // Saved while the PC was out of reach (crates/pineos later.rs). Only the phone's
+        // offline side saves (fallback.rs); `later.save` is never offered to a model.
+        ToolSpec { name: "later.save", description: "Keep a request to do when the PC can be reached again", parameters: obj(json!({ "text": s }), &["text"]), sensitive: false },
+        ToolSpec { name: "later.list", description: "The requests the phone saved while the PC couldn't be reached and hasn't done yet. The phone does them by itself: never do one from this list unless the owner asks", parameters: obj(json!({}), &[]), sensitive: false },
+        ToolSpec { name: "later.drop", description: "Take a saved request off that list so it isn't done: its id, or all=true for every one", parameters: obj(json!({ "id": { "type": "integer" }, "all": { "type": "boolean" } }), &[]), sensitive: false },
         ToolSpec { name: "log.list", description: "The phone's call and text log, newest first (kind: sms, call or transcript; number narrows it)", parameters: obj(json!({ "kind": s, "number": s }), &[]), sensitive: false },
         ToolSpec { name: "log.transcript", description: "Keep what was said on a phone call (the most recent call unless number is given), so it reaches the CRM", parameters: obj(json!({ "text": s, "number": s, "summary": s }), &["text"]), sensitive: false },
         ToolSpec { name: "phone.answer", description: "Pick up the call that is ringing now", parameters: obj(json!({}), &[]), sensitive: true },
@@ -67,6 +72,10 @@ pub fn catalog() -> Vec<ToolSpec> {
         ToolSpec { name: "routines.list", description: "The routines and skills the owner set up", parameters: obj(json!({}), &[]), sensitive: false },
         ToolSpec { name: "routines.remove", description: "Delete a routine or skill by name or id", parameters: obj(json!({ "name": s, "id": { "type": "integer" } }), &[]), sensitive: false },
         ToolSpec { name: "routines.pause", description: "Pause a routine (on=false) or turn it back on (on=true)", parameters: obj(json!({ "name": s, "id": { "type": "integer" }, "on": { "type": "boolean" } }), &[]), sensitive: false },
+        // Autopilot (crates/pineos/src/autopilot.rs).
+        ToolSpec { name: "autopilot.on", description: "Turn on autopilot: Joy answers the owner's calls, texts and email by herself until it's turned off. Only when the owner asks for it. until: when to stop, in the owner's words ('2 hours', '5pm', 'tonight'), empty for until they turn it off. note: what people may be told about why the owner can't answer ('driving', 'in a meeting'), only if the owner said it", parameters: obj(json!({ "until": s, "note": s }), &[]), sensitive: true },
+        ToolSpec { name: "autopilot.off", description: "Turn off autopilot, and report what Joy answered while it was on", parameters: obj(json!({}), &[]), sensitive: false },
+        ToolSpec { name: "autopilot.status", description: "Whether autopilot is on, and what Joy answered or left for the owner", parameters: obj(json!({}), &[]), sensitive: false },
     ]
     .into_iter()
     // Built-in apps (crates/pine-apps): notes, clock, calendar, contacts, calculator, weather, browser, files.
@@ -89,6 +98,11 @@ pub fn describe(c: &ToolCall) -> String {
             format!("buy {gb} GB of extra data for ${} on Joy Wireless", gb * 4)
         }
         "carrier.change" => format!("move your Joy Wireless line to the {} plan", a("plan")),
+        "autopilot.on" => {
+            let s = |k: &str| c.args.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+            let until = s("until").map(|u| if u.starts_with(|c: char| c.is_ascii_digit()) && !u.contains("am") && !u.contains("pm") && !u.contains(':') { format!(" for {u}") } else { format!(" until {}", u.trim_start_matches("until ")) }).unwrap_or_else(|| " until you turn it off".into());
+            format!("turn on autopilot{until}, and answer your calls, texts and email without asking you each time{}", s("note").map(|n| format!(" (people will be told \"{n}\")")).unwrap_or_default())
+        }
         "hands.allow" => format!("let Joy read and tap in {} for you from now on", a("app")),
         "screen.tap" => match c.args.get("text").and_then(Value::as_str) {
             Some(t) => format!("tap \"{t}\""),

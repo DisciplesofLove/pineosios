@@ -30,6 +30,7 @@ fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EP
 pub fn cached(dir: &Path, url: &str) -> Cached {
     let host = host_of(url);
     if host.is_empty() { return Cached::None }
+    if let Some(logo) = crate::logos::for_site(url) { return Cached::Have(logo) }
     match std::fs::read_to_string(file(dir, &host)) {
         Ok(s) if s.starts_with("data:image/") => Cached::Have(s),
         Ok(s) => match s.strip_prefix("none ").and_then(|t| t.trim().parse::<u64>().ok()) {
