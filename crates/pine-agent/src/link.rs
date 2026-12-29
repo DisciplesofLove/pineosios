@@ -41,6 +41,8 @@ pub struct Link {
 /// phone's bookkeeping of what the PC already has.
 pub fn refused(service: &str, method: &str) -> bool {
     matches!(service, "agent" | "system" | "recordings")
+        // Autopilot answers people for the owner: only the phone turns it on (the PC may turn it off).
+        || (service == "autopilot" && !matches!(method, "off" | "status"))
         || matches!((service, method), ("carrier", "activate") | ("wifi", "connect") | ("phone", "settings") | ("phone", "ring") | ("phone", "watch"))
 }
 

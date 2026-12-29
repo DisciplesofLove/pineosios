@@ -172,8 +172,12 @@ if (await page.isVisible('.pm-sbot')) {
   await ev({ type: 'spoken' }); await settle();
   check(!(await page.evaluate(() => document.documentElement.classList.contains('pm-space-listening'))) && !(await page.isVisible('.p-sheet')), 'and goes quiet after');
   // Two taps: Joy's box, to type or talk.
+  // The answer used Calculator, so the character walks over to it and back: tap once it is back.
   await page.waitForTimeout(400);
-  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(100); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.waitForFunction(() => !document.querySelector('.pm-sbot.pm-walking')); await page.waitForTimeout(1700);
+  await page.waitForFunction(() => !document.querySelector('.pm-sbot.pm-walking'));
+  const b2 = await page.locator('.pm-sbot svg').boundingBox(), x2 = b2.x + b2.width / 2, y2 = b2.y + b2.height / 2;
+  await page.mouse.click(x2, y2); await page.waitForTimeout(100); await page.mouse.click(x2, y2);
   await page.waitForSelector('.p-sheet'); await settle();
   check(await page.isVisible('#joy-input'), 'two taps open the chat box to type or talk');
   await page.evaluate(() => window.pine.send({ type: 'back' })); await page.waitForTimeout(400);

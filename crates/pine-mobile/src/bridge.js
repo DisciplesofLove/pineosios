@@ -606,6 +606,8 @@
       if (/^home_(move|group|ungroup|new|add)$/.test(a.type)) faceNext = a.type === 'home_group' ? null : a.key;
       if (a.type === 'home_add') a.page = window.pineSpace ? pineSpace.screen() : Math.max(0, curPage - offset);
       if (b.dataset.from) { const el = root.querySelector('#' + b.dataset.from); a.text = el ? el.value : ''; delete drafts[b.dataset.from]; }
+      // Several boxes go with one button: data-fields="name:box-id,note:box-id".
+      if (b.dataset.fields) for (const f of b.dataset.fields.split(',')) { const [k, id] = f.split(':'), el = root.querySelector('#' + id); if (el) a[k] = el.value.trim(); delete drafts[id]; }
       if (b.dataset.input) a[b.dataset.input] = ((root.querySelector('#pm-gname') || {}).value || '').trim();
       delete drafts['pm-gname'];
       if (a.type === 'home_group' && a.group) faceNext = 'group:' + a.group.trim();

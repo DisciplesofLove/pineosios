@@ -171,6 +171,7 @@ const PM_CSS: &str = "\
 .pm-form input,.pm-form select{padding:11px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.28);color:var(--j-ink);font:400 15px var(--j-font);min-width:0;-webkit-appearance:none;appearance:none}\
 .pm-form input:focus,.pm-form select:focus{outline:2px solid rgba(124,108,255,.8);outline-offset:1px}\
 .pm-btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}\
+.pm-autopilot .pm-btns{justify-content:flex-start}.pm-pilot.on{border-color:var(--j-violet,#7c6cff)}.pm-pilot .pm-place span{display:block;-webkit-line-clamp:unset;font-weight:400}\
 .pm-btns button,.pm-pc{padding:10px 14px;border-radius:10px;font:600 14px var(--j-font)}\
 .pm-btns button:not(.primary),.pm-pc{background:rgba(255,255,255,.08);color:var(--j-ink);border:1px solid rgba(255,255,255,.12)}\
 .pm-pc{text-align:left}\
@@ -312,6 +313,8 @@ pub enum UiAction {
     SkipClear,
     /// Rundown or Joy's Done card: take a finished ATOM job off the list.
     AtomDone { id: String },
+    /// Take a saved job off the list, so it isn't done when the PC is back.
+    LaterDrop { id: u64 },
     /// Open a web link in the phone's browser (a Done card's Open).
     Link { url: String },
     /// Hand some text to Android's share sheet (a Done card's Share).
@@ -336,9 +339,16 @@ pub enum UiAction {
     NotifAccess,
     /// Settings > Phone settings: one of the phone's own settings screens ("date", "display", ...).
     PhoneSettings { page: String },
+    /// Settings > About and feedback: write to the Joy team about a problem (opens the phone's email).
+    Feedback,
     /// Settings > Phone's own AI (Android): "get" (download the model), "get_cell" (also on
-    /// mobile data), "stop" or "remove".
+    /// mobile data), "stop" or "remove"; "get_mini", "get_mini_cell" and "remove_mini" for the
+    /// tuned model that picks quick jobs.
     PhoneAi { op: String },
+    /// Settings > Where Joy thinks: quick jobs done on the phone itself, on or off.
+    QuickPhone { on: bool },
+    /// Settings > Stay linked (Android): keep the link to the PC up with the screen off.
+    StayLinked { on: bool },
     /// Settings > What Joy did: take back one thing Joy did (by its entry id).
     JoyUndo { id: u64 },
     /// Settings > What Joy remembers: forget one fact.
@@ -349,6 +359,11 @@ pub enum UiAction {
     /// Settings > Joy in other apps: take an app off Joy's list, or open the phone's switch for it.
     HandsForbid { app: String },
     HandsSetup,
+    /// Autopilot: Joy answers calls, texts and email until the owner stops it (or `until`: "1 hour").
+    AutopilotOn { #[serde(default)] until: String, #[serde(default)] name: Option<String>, #[serde(default)] note: Option<String> },
+    AutopilotOff,
+    /// Settings > Autopilot: who and what Joy answers (kept for next time).
+    AutopilotSet { #[serde(flatten)] set: Value },
 }
 
 #[derive(Default)]
@@ -747,6 +762,9 @@ fn app_request(text: &str) -> Option<String> {
     Some(format!("Build an app in App Builder: an app {what}. Keep it simple and easy to use on a phone. When it works, publish it to my Joy Store so it shows up on my phone."))
 }
 
+/// A job for the PC while it can't be reached.
+const SAVED_FOR_PC: &str = "I can't reach your PC right now, so I saved that job. I'll start it when your PC is back and tell you here. It's in My day if you change your mind.";
+
 fn for_atom(text: &str) -> Option<String> {
     let t = text.trim();
     let l = t.to_lowercase();
@@ -817,7 +835,7 @@ fn handoff(text: &str) -> Option<(&'static str, Value, String)> {
     // "Install Telegram": Google Play opens on it. Installing stays the owner's tap.
     if let Some(app) = after(&["install ", "download ", "get the app ", "find the app "]) {
         let app = app.trim_start_matches("the ").trim_end_matches(" from the play store").trim_end_matches(" from google play").trim_end_matches(" from play store").trim_end_matches(" app").trim().to_string();
-        if !app.is_empty() { return Some(("intent.store", json!({ "query": app }), format!("Here's {app} in {}. Tap Install there and it will show up in your apps.", store_name()))) }
+        if !app.is_empty() { return Some(("intent.store", json!({ "query": app, "package": pine_apps::market::package_for(&app) }), format!("Here's {app} in {}. Tap Install there and it will show up in your apps.", store_name()))) }
     }
     if let Some(q) = after(&["play "]) {
         let q = q.trim_end_matches(" on spotify").trim_end_matches(" on youtube music").trim_end_matches(" on youtube").trim().to_string();
@@ -1091,6 +1109,12 @@ impl MobileShell {
         let t = ok(rt.call("apps", "today", Value::Null)).unwrap_or(Value::Null);
         let joy = |label: &str, draft: String| format!("<button class=\"pm-joy\" data-draft=\"{}\">{}</button>", esc(&draft), esc(label));
         let events: Vec<&str> = t["events"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let pilot = ok(rt.call("autopilot", "status", json!({}))).unwrap_or(Value::Null);
+        // What autopilot left for the owner with a reply worth approving: Joy drafts it below.
+        for key in ok(rt.call("autopilot", "hand", json!({}))).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(Value::as_str) {
+            let t = self.triage.get_or_insert_with(load_triage);
+            if self.phone_items.iter().any(|n| n.key == key) && !t.contains_key(key) { t.insert(key.into(), "joy".into()); save_triage(t); }
+        }
         let items = &self.phone_items;
         let kind = |n: &PhoneNote| -> &'static str {
             let (c, p) = (n.category.as_str(), n.package.as_str());
@@ -1149,6 +1173,7 @@ impl MobileShell {
             format!("{}.", parts.join(", "))
         };
         let mut h = format!("<div id=\"pm-today\" hidden><h2>Good {}.</h2><p class=\"pm-tsum\">{}</p>", esc(t["part"].as_str().unwrap_or("day")), esc(&sum));
+        h.push_str(&autopilot_card(&pilot));
         // How many from each app, busiest first.
         let mut per: Vec<(String, usize)> = vec![];
         for n in items.iter().filter(|n| of(n) != "skip") {
@@ -1181,6 +1206,15 @@ impl MobileShell {
                 h.push_str(&format!("<div class=\"pm-tcard p-glass pm-atom {}\"><small>{}</small><b>{}</b><span>{}</span><div class=\"pm-tacts\">{answer}<button class=\"pm-send\" data-send=\"{}\">{}</button></div></div>",
                     esc(&t.status), label, esc(&t.request), esc(&note), esc(&json!({ "type": "atom_done", "id": t.id }).to_string()),
                     if matches!(t.status.as_str(), "done" | "failed" | "unknown") { "Clear" } else { "Hide" }));
+            }
+        }
+        // Asked while the PC was out of reach.
+        let saved = ok(rt.call("later", "list", Value::Null)).unwrap_or(Value::Null);
+        if let Some(jobs) = saved["jobs"].as_array().filter(|j| !j.is_empty()) {
+            h.push_str("<h4>Saved for when your PC is back</h4>");
+            for j in jobs {
+                h.push_str(&format!("<div class=\"pm-tcard p-glass\"><b>{}</b><div class=\"pm-tacts\">{}</div></div>",
+                    esc(&j["text"].as_str().unwrap_or("").chars().take(160).collect::<String>()), send_btn("Don't do it", json!({ "type": "later_drop", "id": j["id"] }), None, false)));
             }
         }
         if !events.is_empty() {
@@ -1645,8 +1679,9 @@ impl MobileShell {
         }
         // "Make me an app that…": App Builder on the PC builds it; it arrives in the Joy Store.
         if let Some(job) = app_request(&text) {
-            let line = match self.hand_to_pc(&job) {
-                Ok(()) => "I'm building that app on your PC with App Builder. When it's ready it shows up in your Joy Store here, and I'll tell you.".to_string(),
+            let line = match self.hand_to_pc(rt, &job) {
+                Ok(false) => SAVED_FOR_PC.to_string(),
+                Ok(true) => "I'm building that app on your PC with App Builder. When it's ready it shows up in your Joy Store here, and I'll tell you.".to_string(),
                 Err(e) => format!("I couldn't start building that app. {e}"),
             };
             self.chat_mut().push(Line::Joy(line));
@@ -1654,8 +1689,9 @@ impl MobileShell {
         }
         // A job for ATOM goes to the PC as a task, not to the chat model.
         if let Some(job) = for_atom(&text) {
-            let line = match self.hand_to_pc(&job) {
-                Ok(()) => "I've handed that to ATOM on your PC. It asks you before anything is sent or anyone is called. I'll tell you here when it's done, and you can follow it on your rundown.".to_string(),
+            let line = match self.hand_to_pc(rt, &job) {
+                Ok(false) => SAVED_FOR_PC.to_string(),
+                Ok(true) => "I've handed that to ATOM on your PC. It asks you before anything is sent or anyone is called. I'll tell you here when it's done, and you can follow it on your rundown.".to_string(),
                 Err(e) => format!("I couldn't hand that to ATOM. {e}"),
             };
             self.chat_mut().push(Line::Joy(line));
@@ -1778,15 +1814,24 @@ impl MobileShell {
     }
 
     /// Start a job on the PC (ATOM) and follow it on the rundown and in Joy Space.
-    fn hand_to_pc(&mut self, job: &str) -> Result<(), String> {
-        let id = joy::atom_start(job)?;
+    /// `false`: the PC couldn't be reached, so the job is saved for when it is back.
+    fn hand_to_pc(&mut self, rt: &Runtime, job: &str) -> Result<bool, String> {
+        match joy::atom_start(job) {
+            Ok(id) => { self.pc_started(id, job); Ok(true) }
+            Err(e) if joy::never_reached(&e) => ok(rt.call("later", "save", json!({ "text": job, "pc": true }))).map(|_| false)
+                .map_err(|why| format!("I can't reach it right now, and I couldn't save the job either: {why}")),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The PC has this job: follow it.
+    pub fn pc_started(&mut self, id: String, job: &str) {
         let mut tasks = self.atom.take().unwrap_or_else(load_atom);
         tasks.insert(0, AtomTask { id, request: job.to_string(), status: "running".into(), summary: String::new(), waiting_on: None, told: false, ask: None, made: Vec::new(), saved: Vec::new(), gone: false, pinged: false });
         tasks.truncate(12);
         save_atom(&tasks);
         self.atom = Some(tasks);
         self.atom_checked = None;
-        Ok(())
     }
 
     fn agent(&mut self, rt: &Runtime, method: &str, params: Value) {
@@ -1797,10 +1842,15 @@ impl MobileShell {
                 // only ever asks Joy.
                 let jobs: Vec<String> = o["actions"].as_array().into_iter().flatten()
                     .filter(|a| a["name"] == "pc.do").filter_map(|a| a["args"]["job"].as_str().map(str::trim).filter(|j| j.len() > 2).map(String::from)).take(2).collect();
-                let mut failed = None;
-                for job in &jobs { if let Err(e) = self.hand_to_pc(job) { failed = Some(e) } }
+                let (mut failed, mut saved) = (None, false);
+                for job in &jobs { match self.hand_to_pc(rt, job) { Ok(started) => saved |= !started, Err(e) => failed = Some(e) } }
                 if let Some(e) = failed {
                     self.chat_mut().push(Line::Joy(format!("I couldn't start that on your PC. {e}")));
+                    return;
+                }
+                // Joy said it's being done on the PC, but the PC is out of reach.
+                if saved {
+                    self.chat_mut().push(Line::Joy(SAVED_FOR_PC.into()));
                     return;
                 }
                 // The apps Joy used: ATOM walks over to them in Joy Space.
@@ -2016,6 +2066,9 @@ impl MobileShell {
                     Ok(()) => { home.save(); self.tile_menu = None }
                     Err(e) => self.toast = Some(e),
                 }
+            }
+            UiAction::LaterDrop { id } => {
+                self.toast = Some(match ok(rt.call("later", "drop", json!({ "id": id }))) { Ok(v) => v["text"].as_str().unwrap_or("OK.").to_string(), Err(e) => e });
             }
             UiAction::AtomDone { id } => {
                 let mut tasks = self.atom.take().unwrap_or_else(load_atom);
@@ -2324,6 +2377,12 @@ impl MobileShell {
                 Some((id, None)) => { self.call(rt, "notify", "dismiss", json!({ "id": id })); }
                 None => {}
             },
+            UiAction::Feedback => if let Some(p) = pine_hal::host::installed() {
+                let info = p.call("app.info", Value::Null).unwrap_or(Value::Null);
+                let mode = ok(rt.call("system", "info", Value::Null)).map(|i| i["ai"].as_str().unwrap_or("local").to_string()).unwrap_or_default();
+                let (subject, body) = feedback_mail(&info, &mode);
+                if let Err(e) = p.call("feedback.open", json!({ "to": FEEDBACK_TO, "subject": subject, "body": body })) { self.toast = Some(e) }
+            },
             UiAction::PhoneSettings { page } => if let Some(p) = pine_hal::host::installed() {
                 if let Err(e) = p.call("settings.open", json!({ "page": page })) { self.toast = Some(e) }
             },
@@ -2342,10 +2401,28 @@ impl MobileShell {
                 Err(e) => self.toast = Some(e),
             },
             UiAction::HandsSetup => if let Err(e) = ok(rt.call("hands", "setup", json!({}))) { self.toast = Some(e) },
+            UiAction::AutopilotOn { until, name, note } => match ok(rt.call("autopilot", "on", json!({ "until": until, "name": name, "note": note }))) {
+                Ok(_) => self.toast = Some("Autopilot is on. Joy answers for you.".into()),
+                Err(e) => self.toast = Some(e),
+            },
+            UiAction::AutopilotOff => match ok(rt.call("autopilot", "off", json!({}))) {
+                Ok(r) => self.toast = Some(format!("Autopilot is off. {}", r["report"].as_str().unwrap_or(""))),
+                Err(e) => self.toast = Some(e),
+            },
+            UiAction::AutopilotSet { set } => if let Err(e) = ok(rt.call("autopilot", "set", set)) { self.toast = Some(e) },
+            UiAction::QuickPhone { on } => {
+                let off = quick_off_flag();
+                if on { let _ = std::fs::remove_file(&off); } else { let _ = std::fs::write(&off, b"1"); }
+                pine_agent::fallback::set_quick(on);
+            }
+            UiAction::StayLinked { on } => if let Some(p) = pine_hal::host::installed() {
+                if let Err(e) = p.call("link.stay", json!({ "on": on })) { self.toast = Some(e) }
+            },
             UiAction::PhoneAi { op } => if let Some(p) = pine_hal::host::installed() {
                 // Removing the phone's AI lets go of its pinned hash too, so a fresh download starts clean.
-                if op == "remove" {
-                    let path = p.call("ai.local", json!({ "op": "status" })).ok().and_then(|s| s["path"].as_str().map(String::from));
+                if op == "remove" || op == "remove_mini" {
+                    let key = if op == "remove" { "path" } else { "mini_path" };
+                    let path = p.call("ai.local", json!({ "op": "status" })).ok().and_then(|s| s[key].as_str().map(String::from));
                     if let (Some(h), Some(path)) = (pine_receipts::weights::global(), path) { let _ = h.forget(std::path::Path::new(&path)); }
                 }
                 if let Err(e) = p.call("ai.local", json!({ "op": op })) { self.toast = Some(e) }
@@ -2597,7 +2674,7 @@ impl MobileShell {
         if settings {
             // The shared shell has no Joy settings; add ours at the top of the page.
             const BODY: &str = "<div class=\"p-page-body\">";
-            if let Some(i) = html.find(BODY) { html.insert_str(i + BODY.len(), &(self.joy_panel() + &activity_panel(rt) + &receipts_panel(rt) + &memory_panel(rt) + &routines_panel(rt) + &hands_panel(rt) + &phone_ai_panel() + &phone_settings_panel() + &self.notif_panel())) }
+            if let Some(i) = html.find(BODY) { html.insert_str(i + BODY.len(), &(autopilot_panel(rt) + &self.joy_panel() + &activity_panel(rt) + &receipts_panel(rt) + &memory_panel(rt) + &routines_panel(rt) + &hands_panel(rt) + &thinks_panel() + &link_panel() + &phone_ai_panel() + &phone_settings_panel() + &about_panel() + &self.notif_panel())) }
         }
         html
     }
@@ -2789,6 +2866,86 @@ fn routines_panel(rt: &Runtime) -> String {
     h
 }
 
+/// What autopilot did, newest first.
+fn autopilot_events(v: &Value, max: usize) -> String {
+    let mut h = String::new();
+    for e in v["events"].as_array().into_iter().flatten().take(max) {
+        let s = |k: &str| e[k].as_str().unwrap_or("");
+        let icon = match s("kind") { "call" => "📞", "email" => "✉️", _ => "💬" };
+        let line = match s("did") {
+            "replied" => format!("Joy wrote: {}", short(s("reply"), 220)),
+            "working" => "Joy is answering…".into(),
+            "rang" => format!("It rang: {}", s("why")),
+            _ if !s("reply").is_empty() => format!("Joy wrote: {} Left for you: {}", short(s("reply"), 220), s("why")),
+            _ => format!("Left for you: {}", s("why")),
+        };
+        let said = if s("said").is_empty() { String::new() } else { format!("<br><small>\u{201c}{}\u{201d}</small>", esc(&short(s("said"), 120))) };
+        h.push_str(&format!("<div class=\"pm-place\"><span>{icon} <b>{}</b>{said}<br><small>{}</small></span></div>", esc(s("who")), esc(&line)));
+    }
+    h
+}
+
+/// Autopilot on the rundown: a bright card with "Turn off" while it's on; one quiet line while it's off.
+fn autopilot_card(v: &Value) -> String {
+    if v["works_here"] != true { return String::new() }
+    if v["on"] != true {
+        return format!("<div class=\"pm-tcard p-glass pm-pilot\"><small>Autopilot</small><span>Busy or driving? Joy can answer your calls, texts and email for you.</span><div class=\"pm-tacts\">{}</div></div>",
+            send_btn("Set up and turn on", json!({ "type": "open", "app": "settings" }), None, false));
+    }
+    let until = v["until_text"].as_str().filter(|u| !u.is_empty()).map(|u| format!(" until {}", u.trim_start_matches("at "))).unwrap_or_default();
+    let blind = if v["access"] != true && (v["texts"] == true || v["email"] == true) { "<p class=\"pm-note\">Joy can't see new texts and email right now, so she can't answer them. Turn phone notifications for Joy off and on again.</p><div class=\"pm-btns\"><button class=\"pm-notif-btn primary\">Open notification access</button></div>" } else { "" };
+    let stranger = v["who"] == "contacts" && v["events"].as_array().into_iter().flatten().any(|e| e["did"] == "held" && e["kind"] == "text" && e["why"].as_str().is_some_and(|w| w.contains("contacts")));
+    let everyone = if stranger { send_btn("Answer people I don't know too", json!({ "type": "autopilot_set", "who": "everyone" }), None, false) } else { String::new() };
+    format!("<div class=\"pm-tcard p-glass pm-pilot on\"><small>Autopilot is on{}</small><span>{}</span>{blind}{}<div class=\"pm-tacts\">{everyone}{}</div></div>",
+        esc(&until), esc(v["report"].as_str().unwrap_or("")), autopilot_events(v, 4), send_btn("Turn off", json!({ "type": "autopilot_off" }), None, true))
+}
+
+/// "Autopilot" at the top of Settings (Android): the switch, who and what Joy answers, and what she did.
+fn autopilot_panel(rt: &Runtime) -> String {
+    let v = ok(rt.call("autopilot", "status", json!({}))).unwrap_or(Value::Null);
+    if v["works_here"] != true { return String::new() }
+    let on = v["on"] == true;
+    let mut h = String::from("<h4>Autopilot</h4><div class=\"pm-form p-glass pm-autopilot\">");
+    if on {
+        let until = v["until_text"].as_str().filter(|u| !u.is_empty()).map(|u| format!("until {}", u.trim_start_matches("at "))).unwrap_or_else(|| "until you turn it off".into());
+        h.push_str(&format!("<b>On, {}</b><p class=\"pm-hint\">{}</p><div class=\"pm-btns\">{}</div>", esc(&until), esc(v["report"].as_str().unwrap_or("")),
+            send_btn("Turn off", json!({ "type": "autopilot_off" }), None, true)));
+    } else {
+        h.push_str("<b>Off</b><p class=\"pm-hint\">When you turn it on, Joy talks with people for you and says she's your AI assistant. She never agrees to plans, talks money or shares anything about you; those wait for you. \
+            Callers go to voicemail and get a text from Joy. Anyone who calls twice in 5 minutes rings through.</p>");
+    }
+    if v["access"] != true && (v["texts"] == true || v["email"] == true) {
+        h.push_str("<p class=\"pm-note\">Joy can't see new texts and email yet. Turn on phone notifications for her. If they're already on, turn them off and on again.</p><div class=\"pm-btns\"><button class=\"pm-notif-btn primary\">Turn on notifications</button></div>");
+    }
+    h.push_str(&format!("<label>Your name, as people know you<input class=\"pm-dtext\" id=\"pm-ap-name\" maxlength=\"40\" autocomplete=\"off\" value=\"{}\"></label>\
+        <label>Why you can't answer (people see this)<input class=\"pm-dtext\" id=\"pm-ap-note\" maxlength=\"120\" autocomplete=\"off\" placeholder=\"Driving, back around 5\" value=\"{}\"></label>",
+        esc(v["name"].as_str().unwrap_or("")), esc(v["note"].as_str().unwrap_or(""))));
+    // Each button carries what's typed above, so nothing typed is lost.
+    let btn = |label: &str, action: Value, primary: bool| format!("<button class=\"pm-send{}\" data-send=\"{}\" data-fields=\"name:pm-ap-name,note:pm-ap-note\">{}</button>", if primary { " primary" } else { "" }, esc(&action.to_string()), esc(label));
+    let set = |k: &str, val: Value| { let mut a = json!({ "type": "autopilot_set" }); a[k] = val; a };
+    let who = v["who"].as_str().unwrap_or("contacts");
+    h.push_str("<p class=\"pm-hint\">Who Joy answers by herself</p><div class=\"pm-btns pm-apset\">");
+    for (id, label) in [("contacts", "My contacts"), ("everyone", "Everyone"), ("ask", "No one, I approve each")] {
+        h.push_str(&btn(&format!("{}{label}", if who == id { "✓ " } else { "" }), set("who", json!(id)), who == id));
+    }
+    h.push_str("</div><p class=\"pm-hint\">What Joy answers</p><div class=\"pm-btns pm-apset\">");
+    for (id, label) in [("calls", "Calls"), ("texts", "Texts"), ("email", "Email")] {
+        let yes = v[id] == true;
+        h.push_str(&btn(&format!("{}{label}", if yes { "✓ " } else { "" }), set(id, json!(!yes)), yes));
+    }
+    h.push_str("</div>");
+    if on { h.push_str(&format!("<div class=\"pm-btns\">{}</div>", btn("Save name and note", json!({ "type": "autopilot_set" }), false))) }
+    else {
+        h.push_str("<p class=\"pm-hint\">Turn on for</p><div class=\"pm-btns pm-start\">");
+        for (label, until) in [("1 hour", "1 hour"), ("4 hours", "4 hours"), ("Until I turn it off", "")] { h.push_str(&btn(label, json!({ "type": "autopilot_on", "until": until }), true)) }
+        h.push_str("</div>");
+    }
+    let events = autopilot_events(&v, 12);
+    if !events.is_empty() { h.push_str(&format!("<b>{}</b>{events}", if on { "So far" } else { "Last time" })) }
+    h.push_str("</div>");
+    h
+}
+
 /// "Joy in other apps" in Settings (Android): the apps Joy may read and tap in for the owner,
 /// and the phone's switch (Settings > Accessibility) that lets her.
 fn hands_panel(rt: &Runtime) -> String {
@@ -2811,6 +2968,56 @@ fn hands_panel(rt: &Runtime) -> String {
     }
     h.push_str("</div>");
     h
+}
+
+fn quick_off_flag() -> std::path::PathBuf { pine_core::runtime_dir().join("joy-quick-off") }
+
+/// Quick jobs on the phone are on unless the owner turned them off. Called once at start.
+pub fn load_quick() { pine_agent::fallback::set_quick(!quick_off_flag().exists()) }
+
+/// "Where Joy thinks" in Settings: what is answered on the phone and what goes to the PC or cloud.
+fn thinks_panel() -> String {
+    let on = pine_agent::fallback::quick();
+    let btn = format!("<button data-send=\"{}\">{}</button>", esc(&json!({ "type": "quick_phone", "on": !on }).to_string()),
+        if on { "Send everything to JoyCreate" } else { "Do quick things on the phone" });
+    let text = if on {
+        "Quick things (a timer, an alarm, the weather, the battery, a sum, \"remember that…\") are done right on this phone: instant, and nothing leaves it. \
+         Everything else goes to JoyCreate on your PC, then your cloud. If neither answers, the phone's own AI does."
+    } else {
+        "Everything goes to JoyCreate on your PC, then your cloud. The phone only answers by itself when neither can be reached."
+    };
+    format!("<div class=\"pm-form p-glass pm-thinks\"><b>Where Joy thinks</b><p class=\"pm-hint\">{}</p><div class=\"pm-btns\">{btn}</div></div>", esc(text))
+}
+
+/// "Stay linked" in Settings (Android): whether the phone keeps talking to the PC when Joy
+/// isn't on screen. Without it the PC shows the phone as offline soon after the owner leaves Joy.
+fn link_panel() -> String {
+    let Some(host) = pine_hal::host::installed().filter(|p| p.name() == "android") else { return String::new() };
+    let Ok(st) = host.call("link.status", Value::Null) else { return String::new() };
+    let (text, buttons) = link_part(&st);
+    let btns: String = buttons.iter().map(|(label, send)| format!("<button data-send=\"{}\">{}</button>", esc(&send.to_string()), esc(label))).collect();
+    format!("<div class=\"pm-form p-glass pm-link\"><b>Stay linked</b><p class=\"pm-hint\">{}</p><div class=\"pm-btns\">{btns}</div></div>", esc(&text))
+}
+
+/// The words and buttons of "Stay linked" for what the phone reports.
+fn link_part(st: &Value) -> (String, Vec<(&'static str, Value)>) {
+    if st["on"] != true {
+        return ("Off. Joy talks to your PC only while it's on screen, so your PC shows this phone as offline soon after you leave Joy or lock the phone. \
+                 Turn this on to keep them linked. It uses some battery, and a small \"Joy is linked\" notice stays in your notifications.".into(),
+            vec![("Stay linked to my PC", json!({ "type": "stay_linked", "on": true }))]);
+    }
+    let mut text = String::from(if st["running"] == true {
+        "On. Joy stays linked to your PC with the screen off or another app in front."
+    } else {
+        "On, but the phone stopped it. Leave Settings and come back, and it starts again."
+    });
+    let mut buttons = Vec::new();
+    if st["unrestricted"] != true {
+        text.push_str(" The phone can still cut it off when it has been lying still for a while. To stop that, open Joy's battery setting and choose Unrestricted.");
+        buttons.push(("Joy's battery setting", json!({ "type": "phone_settings", "page": "joy" })));
+    }
+    buttons.push(("Stop staying linked", json!({ "type": "stay_linked", "on": false })));
+    (text, buttons)
 }
 
 /// "Phone's own AI" in PineOS Settings (Android): a small language model kept on the phone, so
@@ -2836,7 +3043,37 @@ fn phone_ai_panel() -> String {
             (t, btn("get", "Download on Wi-Fi", "primary") + &btn("get_cell", "Download now, cell data OK", ""))
         }
     };
-    format!("<div class=\"pm-form p-glass pm-phoneai\"><b>Phone's own AI</b><p class=\"pm-hint\">{}</p><div class=\"pm-btns\">{btns}</div></div>", esc(&text))
+    let (mini_text, mini_btns) = mini_part(&st, &btn);
+    let mini = if mini_text.is_empty() { String::new() } else {
+        format!("<p class=\"pm-hint pm-mini\">{}</p><div class=\"pm-btns\">{mini_btns}</div>", esc(&mini_text))
+    };
+    format!("<div class=\"pm-form p-glass pm-phoneai\"><b>Phone's own AI</b><p class=\"pm-hint\">{}</p><div class=\"pm-btns\">{btns}</div>{mini}</div>", esc(&text))
+}
+
+/// The tuned model's lines in "Phone's own AI": a second small file, taught Joy's quick jobs, so
+/// the phone understands them in the owner's own words (crates/pine-agent/src/mini.rs). Nothing
+/// is shown while no tuned file is out (`mini_state` "off").
+fn mini_part(st: &Value, btn: &dyn Fn(&str, &str, &str) -> String) -> (String, String) {
+    let mb = st["mini_mb"].as_u64().unwrap_or(550);
+    match st["mini_state"].as_str().unwrap_or("off") {
+        "ready" => {
+            let checked = pine_receipts::weights::global().zip(st["mini_path"].as_str()).map(|(h, p)| {
+                let p = std::path::Path::new(p);
+                if h.refused(p) { " Its file was changed since it was checked, so Joy won't use it. Remove it and download it again.".to_string() }
+                else { h.entry(p).map(|e| format!(" Checked: fingerprint {}….", &e.sha256[..12])).unwrap_or_default() }
+            }).unwrap_or_default();
+            (format!("Quick jobs in your own words: on. A second small AI, taught Joy's timers, alarms, sums and weather, picks the job on this phone.{checked}"),
+             btn("remove_mini", &format!("Remove ({mb} MB)"), ""))
+        }
+        "downloading" => (format!("Downloading the quick-jobs AI… {}%.", st["mini_percent"].as_u64().unwrap_or(0)), btn("stop", "Stop", "")),
+        state @ ("none" | "failed") => {
+            let mut t = format!("Quick jobs in your own words: off. Download a second small AI ({mb} MB), taught Joy's timers, alarms, sums and weather, \
+                                 so the phone understands them however you say them, even with no signal.");
+            if state == "failed" { t = format!("{} {t}", st["mini_error"].as_str().unwrap_or("The last download didn't finish.")) }
+            (t, btn("get_mini", "Download on Wi-Fi", "primary") + &btn("get_mini_cell", "Download now, cell data OK", ""))
+        }
+        _ => (String::new(), String::new()),
+    }
 }
 
 /// One sentence on how the phone's AI file was checked (pine_receipts::weights), like
@@ -2878,6 +3115,45 @@ fn phone_settings_panel() -> String {
     h.push_str(&btn("all", "⚙️ All phone settings", ""));
     h.push_str("</div></div>");
     h
+}
+
+/// Where testers' reports go: the address on the Joy Phone support page
+/// (joymarketplace.io/joy-phone/support.html).
+const FEEDBACK_TO: &str = "troston@joymarketplace.io";
+
+/// "About and feedback" in Settings (Android): which build this is, so a tester can say, and
+/// "Report a problem", which opens the phone's email with the build details filled in.
+/// iPhone testers use TestFlight's own feedback (shake the phone).
+fn about_panel() -> String {
+    let Some(host) = pine_hal::host::installed().filter(|p| p.name() == "android") else { return String::new() };
+    let Ok(info) = host.call("app.info", Value::Null) else { return String::new() };
+    let btn = format!("<button class=\"primary\" data-send=\"{}\">✉️ Report a problem</button>", esc(&json!({ "type": "feedback" }).to_string()));
+    format!("<div class=\"pm-form p-glass pm-about\"><b>About and feedback</b><p class=\"pm-hint\">{}</p><div class=\"pm-btns\">{btn}</div></div>",
+        esc(&format!("{}. Something broke or felt wrong? Tell us: what you did, what happened, and a screenshot if you can.", version_line(&info))))
+}
+
+/// "Joy phone 0.5.0-beta (build 42) · Android 12 · Samsung SM-A215U".
+fn version_line(info: &Value) -> String {
+    let s = |k: &str| info[k].as_str().unwrap_or("").trim().to_string();
+    let mut v = format!("Joy phone {}", if s("version").is_empty() { "beta".into() } else { s("version") });
+    if let Some(b) = info["build"].as_u64().filter(|b| *b > 0) { v.push_str(&format!(" (build {b})")) }
+    if !s("os").is_empty() { v.push_str(&format!(" · {}", s("os"))) }
+    if !s("device").is_empty() { v.push_str(&format!(" · {}", s("device"))) }
+    v
+}
+
+/// The email a tester starts from: the build details (no chats, files or contacts), and the
+/// three things that make a report useful.
+fn feedback_mail(info: &Value, mode: &str) -> (String, String) {
+    let joy = match mode {
+        "" => "unknown",
+        m if m.starts_with("local:credit") => "PC out of credit",
+        m if m.starts_with("local") => "offline (PC not reached)",
+        _ => "connected to JoyCreate",
+    };
+    let subject = format!("Joy phone beta: problem ({})", version_line(info).trim_start_matches("Joy phone "));
+    let body = format!("What I did:\n\n\nWhat happened:\n\n\nWhat I expected:\n\n\n(Attach a screenshot if you can.)\n\n---\n{}\nJoy: {joy}\n", version_line(info));
+    (subject, body)
 }
 
 /// "Open the time zone settings", "change my brightness": the phone screen for it.
@@ -3007,6 +3283,24 @@ pub fn page(screen: &str) -> String {
 }
 
 #[cfg(test)]
+mod feedback_tests {
+    use super::*;
+
+    #[test]
+    fn the_report_names_the_build_and_nothing_personal() {
+        let info = json!({ "version": "0.5.0-beta", "build": 42, "os": "Android 12", "device": "Samsung SM-A215U" });
+        assert_eq!(version_line(&info), "Joy phone 0.5.0-beta (build 42) · Android 12 · Samsung SM-A215U");
+        let (subject, body) = feedback_mail(&info, "local");
+        assert_eq!(subject, "Joy phone beta: problem (0.5.0-beta (build 42) · Android 12 · Samsung SM-A215U)");
+        assert!(body.starts_with("What I did:") && body.contains("Joy: offline (PC not reached)"), "{body}");
+        assert!(feedback_mail(&info, "joy-ai").1.contains("connected to JoyCreate"));
+        assert!(feedback_mail(&info, "local:credit").1.contains("out of credit"));
+        // A debug build has no run number.
+        assert_eq!(version_line(&json!({ "version": "0.5.0-beta", "build": 0 })), "Joy phone 0.5.0-beta");
+    }
+}
+
+#[cfg(test)]
 mod settings_tests {
     use super::settings_ask;
     #[test]
@@ -3091,6 +3385,40 @@ mod email_tests {
 #[cfg(test)]
 mod share_link_tests {
     use super::share_link;
+    #[test]
+    fn the_tuned_ai_is_offered_only_when_one_is_out() {
+        let btn = |op: &str, label: &str, _: &str| format!("[{op}:{label}]");
+        use serde_json::json;
+        let part = |v: serde_json::Value| super::mini_part(&v, &btn);
+        assert_eq!(part(json!({ "mini_state": "off" })), (String::new(), String::new()));
+        assert_eq!(part(json!({})).0, "", "an older app build says nothing about it");
+        let (t, b) = part(json!({ "mini_state": "none", "mini_mb": 522 }));
+        assert!(t.contains("522 MB") && b.contains("[get_mini:") && b.contains("[get_mini_cell:"));
+        let (t, _) = part(json!({ "mini_state": "failed", "mini_error": "The download stopped (x)." }));
+        assert!(t.starts_with("The download stopped (x)."));
+        assert!(part(json!({ "mini_state": "downloading", "mini_percent": 40 })).0.contains("40%"));
+        let (t, b) = part(json!({ "mini_state": "ready" }));
+        assert!(t.contains("on.") && b.contains("[remove_mini:"));
+    }
+
+    #[test]
+    fn stay_linked_says_what_the_phone_reports() {
+        use serde_json::json;
+        let (t, b) = super::link_part(&json!({ "on": false }));
+        assert!(t.starts_with("Off.") && b.len() == 1 && b[0].1["on"] == true);
+        let (t, b) = super::link_part(&json!({ "on": true, "running": true, "unrestricted": false }));
+        assert!(t.starts_with("On.") && t.contains("Unrestricted"));
+        assert_eq!(b[0].1, json!({ "type": "phone_settings", "page": "joy" }));
+        assert_eq!(b[1].1, json!({ "type": "stay_linked", "on": false }));
+        let (t, b) = super::link_part(&json!({ "on": true, "running": true, "unrestricted": true }));
+        assert!(!t.contains("Unrestricted") && b.len() == 1);
+        assert!(super::link_part(&json!({ "on": true, "running": false, "unrestricted": true })).0.contains("stopped it"));
+        // The buttons are messages the screen can send.
+        for (_, send) in super::link_part(&json!({ "on": true })).1 {
+            assert!(serde_json::from_value::<super::UiAction>(send).is_ok());
+        }
+    }
+
     #[test]
     fn welcome_says_how_to_connect() {
         let a = super::welcome(false);

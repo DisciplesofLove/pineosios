@@ -27,6 +27,12 @@ pub fn save<T: Serialize>(dir: &Path, name: &str, v: &T) -> Result<(), String> {
         .map_err(|e| format!("Couldn't save {name}: {e}"))
 }
 
+/// A moment (ms since 1970) in words, by the phone's clock: "Thursday, December 24 at 3:10 PM".
+pub fn in_words(ms: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_millis_opt(ms).single().map(|t| t.format("%A, %B %-d at %-I:%M %p").to_string()).unwrap_or_else(|| "earlier".into())
+}
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }

@@ -26,6 +26,10 @@
   try { tiltOn = localStorage.getItem('pm-tilt') !== '0'; } catch (_) {}
   // Where each tile was drawn, so after a tidy (or a move) the apps glide to their new places.
   const prevPos = new Map();
+  // How far each thing is moved from where the camera puts it, so nothing covers anything (tidyUp).
+  // Kept across redraws. `dropped` is the app put down last: it keeps its place, others make room.
+  const nudge = new Map();
+  let dropped = null;
   let glideUntil = 0, lastSaved = {}, tapT = 0;
   // Build 3: news per app (counts), held while focusing; the morning show; ATOM's jobs on the PC.
   let seenNews = null, heldNews = new Set(), lastGlance = {}, atomBusy = 0;
@@ -213,6 +217,89 @@
       return { x: xr * c + zr * s, z: -xr * s + zr * c };
     };
     return fn;
+  }
+
+  // Keep things from covering each other on the screen. Each item is a box around the point (x, y)
+  // the camera gives it: l/t/r/b reach out from that point. Items with m = 0 never move; the
+  // rest give way by their weight m (heavier moves less), and stay inside `area`.
+  // Sets each item's dx, dy. Returns false when they can't all fit. `rows`: pack them in rows if need be.
+  function tidyUp(items, area, rows) {
+    const free = items.filter(i => i.m > 0), GAP = 3;
+    items.forEach(i => { i.dx = 0; i.dy = 0; });
+    // Everything stays in the open part, until the owner zooms in: then things may be off the screen.
+    const out = Math.max(0, Math.min(1, (cam.zoom - 1.25) / 0.3));
+    const keepIn = i => {
+      const lx = area.l + i.l, rx = area.r - i.r, ty = area.t + i.t, by = area.b - i.b;
+      const x0 = lx - out * Math.max(0, lx - i.x), x1 = rx + out * Math.max(0, i.x - rx), y0 = ty - out * Math.max(0, ty - i.y), y1 = by + out * Math.max(0, i.y - by);
+      i.dx = Math.max(x0, Math.min(x1, i.x + i.dx)) - i.x;
+      i.dy = Math.max(y0, Math.min(y1, i.y + i.dy)) - i.y;
+    };
+    let clear = false;
+    for (let round = 0; round < 90 && !clear; round++) {
+      clear = true;
+      for (let a = 0; a < items.length; a++) for (let b = a + 1; b < items.length; b++) {
+        const p = items[a], q = items[b];
+        if (!p.m && !q.m) continue;
+        const px = p.x + p.dx, qx = q.x + q.dx, ox = Math.min(px + p.r - qx + q.l, qx + q.r - px + p.l) + GAP;
+        if (ox <= 0.5) continue;
+        const py = p.y + p.dy, qy = q.y + q.dy, oy = Math.min(py + p.b - qy + q.t, qy + q.b - py + p.t) + GAP;
+        if (oy <= 0.5) continue;
+        clear = false;
+        // The shorter way out, shared by weight.
+        const k = !p.m ? 0 : !q.m ? 1 : q.m / (p.m + q.m);
+        if (ox < oy) {
+          const mid = (p.x + p.dx + (p.r - p.l) / 2) - (q.x + q.dx + (q.r - q.l) / 2), dir = mid < 0 || (mid === 0 && a < b) ? -1 : 1;
+          p.dx += dir * ox * k; q.dx -= dir * ox * (1 - k);
+        } else {
+          const mid = (p.y + p.dy + (p.b - p.t) / 2) - (q.y + q.dy + (q.b - q.t) / 2), dir = mid < 0 || (mid === 0 && a < b) ? -1 : 1;
+          p.dy += dir * oy * k; q.dy -= dir * oy * (1 - k);
+        }
+      }
+      free.forEach(keepIn);
+    }
+    if (clear) return true;
+    // Boxed in: anything still covered goes to the nearest open place.
+    const open = (i, among, packed) => {
+      let best = null, bd = Infinity;
+      const w = i.l + i.r, h = i.t + i.b;
+      const boxes = among.filter(o => o !== i).map(o => [o.x + o.dx - o.l, o.x + o.dx + o.r, o.y + o.dy - o.t, o.y + o.dy + o.b]);
+      // The nearest open place is in line with its own place, or right against something.
+      const xs = [i.x, area.l + i.l, area.r - i.r], ys = [i.y, area.t + i.t, area.b - i.b];
+      for (const q of boxes) { xs.push(q[0] - i.r - 1, q[1] + i.l + 1); ys.push(q[2] - i.b - 1, q[3] + i.t + 1); }
+      const inX = xs.filter(x => x >= area.l + i.l && x <= area.r - i.r), inY = ys.filter(y => y >= area.t + i.t && y <= area.b - i.b);
+      for (const y of inY) for (const x of inX) {
+        const d = packed ? (y - i.t) * 1000 + x - i.l : (x - i.x) * (x - i.x) + (y - i.y) * (y - i.y);
+        if (d >= bd) continue;
+        const l = x - i.l + 0.5, t = y - i.t + 0.5;
+        let hit = false;
+        for (const q of boxes) if (l < q[1] && l + w - 1 > q[0] && t < q[3] && t + h - 1 > q[2]) { hit = true; break; }
+        if (hit) continue;
+        bd = d; best = [x - i.x, y - i.y];
+      }
+      return best;
+    };
+    const covered = i => items.some(o => o !== i && i.x + i.dx + i.r - 0.5 > o.x + o.dx - o.l && o.x + o.dx + o.r - 0.5 > i.x + i.dx - i.l && i.y + i.dy + i.b - 0.5 > o.y + o.dy - o.t && o.y + o.dy + o.b - 0.5 > i.y + i.dy - i.t);
+    let all = true;
+    free.slice().sort((p, q) => p.m - q.m).forEach(i => {
+      if (!covered(i)) return;
+      const at = open(i, items);
+      if (at) [i.dx, i.dy] = at; else all = false;
+    });
+    if (all) return true;
+    // Still no room: lay everything out again, the biggest first, each as near its own place as it can be.
+    const was = free.map(i => [i.dx, i.dy]);
+    const order = [i => (i.l + i.r) * (i.t + i.b), i => i.t + i.b];
+    for (const packed of rows ? [false, true] : [false]) {
+      const down = items.filter(i => !i.m), size = order[+packed];
+      const fits = free.slice().sort((p, q) => size(q) - size(p)).every(i => {
+        const at = open(i, down, packed);
+        if (at) { [i.dx, i.dy] = at; down.push(i); }
+        return !!at;
+      });
+      if (fits) return true;
+    }
+    free.forEach((f, n) => { [f.dx, f.dy] = was[n]; });
+    return false;
   }
 
   // Stars stay put; the floor's rings and spokes turn with the camera.
@@ -932,15 +1019,18 @@
       d.setAttribute('aria-label', 'Go to ' + screenName(n));
       const frame = document.createElement('span'); frame.className = 'pm-door-frame'; frame.appendChild(document.createElement('i'));
       const b = document.createElement('b'); b.textContent = screenName(n);
-      const sm = document.createElement('small'); sm.textContent = (list.length === 1 ? '1 app' : list.length + ' apps') + ' · Step through ›';
+      const sm = document.createElement('small'); sm.textContent = (list.length === 1 ? '1 app' : list.length + ' apps') + ' ›';
       d.appendChild(frame); d.appendChild(b); d.appendChild(sm);
       page.appendChild(d);
       return d;
     });
     let reach = 2, doorAt = [];
     function layout() {
-      const mine = where.filter(p => p.screen === cur);
-      reach = Math.max(2.2, ...mine.map(p => Math.hypot(p.x, p.z)));
+      // The camera fits the rings this many apps fill, not the farthest app: an app put far out is
+      // kept on the screen by tidyUp, and dropping one there doesn't shrink everything.
+      const mine = where.filter(p => p.screen === cur).length;
+      let room = 0; const R = RINGS.find(q => (room += q.n) >= mine) || RINGS[RINGS.length - 1];
+      reach = R.r;
       const others = doors.map((_, n) => n).filter(n => n !== cur);
       doorAt = [];
       others.forEach((n, k) => {
@@ -953,6 +1043,40 @@
       document.querySelectorAll('.pm-stab[data-tab=space]').forEach(t => { t.textContent = screenName(cur); });
     }
     layout();
+
+    // The open part of the page: under the top bar (and its cards, when there's room), over the ask bar.
+    let area = null, areaAt = 0;
+    function openArea(w, h) {
+      if (area && area.w === w && area.h === h && performance.now() - areaAt < 500) return area;
+      areaAt = performance.now();
+      const scr = page.closest('.p-screen'), top = page.getBoundingClientRect().top;
+      const rect = sel => { const e = scr && scr.querySelector(':scope > ' + sel); const q = e && e.getBoundingClientRect(); return q && q.height ? q : null; };
+      const head = rect('.pm-shead'), ask = rect('.p-ask-row');
+      let t = head ? head.bottom - top + 4 : 128;
+      const b = (ask ? ask.top - top : h - 170) - 8 - (hint.hidden ? 0 : hint.offsetHeight + 6);
+      for (const sel of ['.p-notes', '.pm-morenotes']) { const q = rect(sel); if (q && b - (q.bottom - top) > 330) t = Math.max(t, q.bottom - top + 6); }
+      if (vis) { const ban = page.querySelector('.pm-visitbar'); if (ban) t = Math.max(t, ban.offsetTop + ban.offsetHeight + 6); }
+      area = { l: 5, r: w - 5, t, b, w, h };
+      return area;
+    }
+    // The size of each name, measured (phones with large text have larger names); again when the font arrives.
+    let sizes = new Map();
+    const sizeOf = e => {
+      if (!e) return { w: 0, h: 0 };
+      let q = sizes.get(e);
+      if (!q) { q = { w: e.offsetWidth, h: e.offsetHeight }; if (q.w) sizes.set(e, q); }
+      return q;
+    };
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { sizes = new Map(); if (page.isConnected) later(); });
+    // A name keeps its size however far away its app is: undo the scale, and move what is under it to fit.
+    const steady = (el, s, name) => {
+      const k = 1 / s, v = k.toFixed(3);
+      if (el._ls !== v) { el._ls = v; el.style.setProperty('--ls', v); el.style.setProperty('--ld', (sizeOf(name).h * (k - 1)).toFixed(1) + 'px'); }
+    };
+    // How much smaller the icons are when a screen is full (0: full size; 5: in rows). It only goes up, so
+    // turning the space doesn't make them grow and shrink; zooming or another screen starts over.
+    let tight = 0, tightFor = '';
+    let easing = 0, easedAt = 0;
 
     function place() {
       const w = page.clientWidth, h = page.clientHeight;
@@ -969,9 +1093,23 @@
       const hr = hourNow(), ph = phase(hr);
       if (page.dataset.sky !== ph) page.dataset.sky = ph;
       floor(cv, P, W, hr);
+      const A = openArea(w, h), items = [];
       const a = P({ x: botAt.x, y: 0.05, z: botAt.z });
-      const bs = Math.max(0.5, Math.min(1.8, a.s * 1.05 * Math.sqrt(cam.zoom)));
+      const botSize = q => Math.max(0.72, Math.min(1.8, q.s * 1.05 * Math.sqrt(cam.zoom)));
+      const bs = botSize(a), blabel = bot.querySelector('.pm-ftime') || bot.querySelector('.pm-blabel');
       bot.style.transform = `translate3d(${a.x}px,${a.y}px,0) translate(-50%,-90%) scale(${bs})`;
+      steady(bot, bs, blabel);
+      // The character's room: its body, the words under it, and a line of speech over its head.
+      // While it walks, its room in the middle is kept for when it comes back.
+      const roomFor = (el, spot, label) => {
+        const q = P(spot), k = botSize(q), H = el.offsetHeight, lb = sizeOf(label);
+        const foot = q.y + H * 0.1, top = foot - H * k, under = foot - lb.h * k;
+        const box = (hw, t, b) => items.push({ m: 0, x: q.x, y: q.y, l: hw, r: hw, t: q.y - t, b: b - q.y });
+        box(42 * k, top, under); box(lb.w / 2, under - 2, under + lb.h); box(82, top - 24, top + 6);
+      };
+      if (host) roomFor(host, { x: 0, y: 0.05, z: 0 }, host.querySelector('.pm-blabel'));
+      roomFor(bot, vis ? { x: 1.45, y: 0.05, z: 0.55 } : { x: 0, y: 0.05, z: 0 }, blabel);
+      if (pc) items.push({ m: 0, x: w - 12, y: 138, l: pc.offsetWidth, r: 12, t: 0, b: pc.offsetHeight });
       if (page.classList.contains('pm-focus')) { page.style.setProperty('--bx', a.x.toFixed(0) + 'px'); page.style.setProperty('--by', (a.y - 50 * bs).toFixed(0) + 'px'); }
       bot.style.zIndex = walking ? Math.round(1000 - a.depth * 100) + 1 : 1500;
       if (pc && pcLine) {
@@ -981,39 +1119,82 @@
         pcLine.querySelectorAll('path').forEach(p => p.setAttribute('d', d));
       }
       if (host) {
-        const q = P({ x: 0, y: 0.05, z: 0 }), hs = Math.max(0.5, Math.min(1.8, q.s * 1.05 * Math.sqrt(cam.zoom)));
+        const q = P({ x: 0, y: 0.05, z: 0 }), hs = botSize(q);
         host.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-90%) scale(${hs})`;
+        steady(host, hs, host.querySelector('.pm-blabel'));
         host.style.zIndex = Math.round(1000 - q.depth * 100) + 2;
       }
-      if (cur === 0) photos.forEach(p => {
-        const r = Math.max(1.6, reach * 0.62), q = P({ x: Math.sin(p.a) * r, y: p.y, z: Math.cos(p.a) * r });
-        if (q.depth < 0.8) { p.el.style.visibility = 'hidden'; return; }
-        p.el.style.visibility = '';
-        const sc = Math.max(0.35, Math.min(1.3, q.s * Math.sqrt(cam.zoom)));
-        p.el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${sc})`;
-        p.el.style.zIndex = Math.round(1000 - q.depth * 100) - 1;
-      });
+      // Where the camera puts the doors and apps, and the room each takes with its name.
+      const shown = [];
+      const tFor = cur + ':' + Math.round(cam.zoom * 4) + ':' + tiles.length + ':' + w + 'x' + h;
+      if (tightFor !== tFor) { tightFor = tFor; tight = 0; }
       doors.forEach((d, n) => {
         if (n === cur || !doorAt[n]) return;
         const q = P(doorAt[n]);
         if (q.depth < 0.8) { d.style.visibility = 'hidden'; return; }
         d.style.visibility = '';
-        const s = Math.max(0.4, Math.min(1.5, q.s * Math.sqrt(cam.zoom)));
-        d.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-88%) scale(${s})`;
-        d.style.zIndex = Math.round(1000 - q.depth * 100);
+        shown.push({ el: d, door: true, key: 'door:' + n, q, m: 3, x: q.x, y: q.y });
       });
       tiles.forEach((b, n) => {
         if (where[n].screen !== cur || (lift && lift.n === n)) return;
         const q = P(where[n]);
         if (q.depth < 0.8) { b.style.visibility = 'hidden'; return; }
         b.style.visibility = '';
-        const s = Math.max(0.4, Math.min(1.6, q.s * Math.sqrt(cam.zoom)));
-        b.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${s})`;
-        if (b.dataset.key) prevPos.set(b.dataset.key, b.style.transform);
-        b.style.zIndex = Math.round(1000 - q.depth * 100);
-        b.classList.toggle('pm-far', s < 0.8);   // far away: just the name, so it doesn't crowd
-        b.style.opacity = Math.max(0.55, Math.min(1, 1.9 * q.s - 0.75)).toFixed(2);
+        // Apps the owner placed give way less than the ones the space placed.
+        shown.push({ el: b, key: b.dataset.key || 'tile:' + n, q, m: b.dataset.key && b.dataset.key === dropped ? 60 : saved[b.dataset.key] ? 3 : 1, x: q.x, y: q.y });
       });
+      const measure = i => {
+        const near = i.q.s * Math.sqrt(cam.zoom), small = [1, 1, 0.9, 0.82, 0.75, 0.9][tight];
+        if (i.door) {
+          i.s = Math.max(0.6, Math.min(1.5, near)) * small;
+          const nm = sizeOf(i.el.querySelector('b')), sm = sizeOf(i.el.querySelector('small')), H = 66 + 2 + nm.h + 2 + sm.h;
+          i.l = i.r = Math.max(26 * i.s, nm.w / 2, sm.w / 2);
+          i.t = 0.88 * H * i.s; i.b = 68 * i.s + nm.h + 2 * i.s + sm.h - i.t;
+          return;
+        }
+        i.s = Math.max(0.72, Math.min(1.6, near)) * small;
+        i.far = near < 0.8 || tight > 0;   // far away, or a full screen: just the name, so it doesn't crowd
+        const sub = i.el.querySelector('.pm-sub');
+        if (i.el.classList.contains('pm-far') !== i.far) { i.el.classList.toggle('pm-far', i.far); if (sub) sizes.delete(sub); }
+        const nm = sizeOf(i.el.querySelector('span')), sm = i.far ? { w: 0, h: 0 } : sizeOf(sub), H = i.el.offsetHeight;
+        const ic = i.el.querySelector('i'), ih = ic ? ic.offsetHeight : 56;
+        i.l = i.r = Math.max(30 * i.s, nm.w / 2, sm.w / 2);
+        i.t = (H / 2 + 6) * i.s; i.b = (ih + 3) * i.s + nm.h + sm.h - H / 2 * i.s;
+      };
+      shown.forEach(measure);
+      while (!tidyUp(items.concat(shown), A, tight === 5) && tight < 5) { tight++; shown.forEach(measure); }
+      // Things ease over to where there's room; the first time, and in a tidy, they are just there.
+      const gliding = page.classList.contains('pm-glide');
+      let settling = false;
+      // By the clock, not by the frame, so a slow phone settles as fast as a quick one.
+      const t1 = performance.now(), part = 1 - Math.exp(-Math.max(8, Math.min(200, t1 - easedAt)) / 40); easedAt = t1;
+      shown.forEach(i => {
+        const was = nudge.get(i.key), at = { x: i.dx, y: i.dy };
+        if (was && was.screen === cur && !gliding) {
+          at.x = was.x + (i.dx - was.x) * part; at.y = was.y + (i.dy - was.y) * part;
+          if (Math.hypot(i.dx - at.x, i.dy - at.y) < 0.5) { at.x = i.dx; at.y = i.dy; } else settling = true;
+        }
+        at.screen = cur; nudge.set(i.key, at);
+        const x = i.x + at.x, y = i.y + at.y, el = i.el;
+        i.el._at = { x, y };
+        steady(el, i.s, el.querySelector(i.door ? 'b' : 'span'));
+        el.style.transform = `translate3d(${x}px,${y}px,0) translate(-50%,${i.door ? -88 : -50}%) scale(${i.s})`;
+        el.style.zIndex = Math.round(1000 - i.q.depth * 100);
+        if (i.door) return;
+        if (el.dataset.key) prevPos.set(el.dataset.key, el.style.transform);
+        el.style.opacity = Math.max(0.88, Math.min(1, 1.9 * i.q.s - 0.4)).toFixed(2);
+      });
+      // Garden photos fill in behind: apps and their names stay on top.
+      if (cur === 0) photos.forEach(p => {
+        const r = Math.max(1.6, reach * 0.62), q = P({ x: Math.sin(p.a) * r, y: p.y, z: Math.cos(p.a) * r });
+        if (q.depth < 0.8) { p.el.style.visibility = 'hidden'; return; }
+        p.el.style.visibility = '';
+        const sc = Math.max(0.35, Math.min(1.3, q.s * Math.sqrt(cam.zoom)));
+        p.el.style.transform = `translate3d(${q.x}px,${q.y}px,0) translate(-50%,-50%) scale(${sc})`;
+        p.el.style.zIndex = Math.max(1, Math.round(300 - q.depth * 20));
+      });
+      cancelAnimationFrame(easing);
+      if (settling) easing = requestAnimationFrame(() => { if (page.isConnected) place(); });
     }
     let frame = 0, lastP = null, lift = null;
     const later = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
@@ -1122,19 +1303,11 @@
       }
       const g = lastP && lastP.back(L.x - L.ox, L.y - L.oy, 0.4);
       if (g) {
-        let r = Math.hypot(g.x, g.z), a = Math.atan2(g.x, g.z);
-        r = Math.max(1.15, Math.min(6.2, r));
-        let x = Math.sin(a) * r, z = Math.cos(a) * r;
-        // Not right on top of another app: nudge it out of the way.
-        for (let t = 0; t < 3; t++) tiles.forEach((o, m) => {
-          if (m === L.n || where[m].screen !== cur) return;
-          const dx = x - where[m].x, dz = z - where[m].z, d = Math.hypot(dx, dz);
-          if (d >= 0.85) return;
-          const ux = d > 0.01 ? dx / d : Math.sin(a + 1.6), uz = d > 0.01 ? dz / d : Math.cos(a + 1.6);
-          x = where[m].x + ux * 0.85; z = where[m].z + uz * 0.85;
-        });
+        // It stays there; apps it lands on make room (tidyUp).
+        const r = Math.max(1.15, Math.min(6.2, Math.hypot(g.x, g.z))), a = Math.atan2(g.x, g.z);
+        const x = Math.sin(a) * r, z = Math.cos(a) * r;
         where[L.n] = Object.assign({}, where[L.n], { x, z, a: Math.atan2(x, z) });
-        reach = Math.max(2.2, ...where.filter(p => p.screen === cur).map(p => Math.hypot(p.x, p.z)));
+        dropped = key; nudge.delete(key);
         layout();
       }
       place();
@@ -1278,7 +1451,13 @@
       return true;
     };
     // The character comes alive: says things, walks to apps, waves, looks at your finger, dozes at night.
-    page._spot = key => { const n = tiles.findIndex(b => b.dataset.key === key); return n < 0 ? null : where[n]; };
+    // Where an app is on the floor, as it is drawn (it may have moved over to make room).
+    page._spot = key => {
+      const n = tiles.findIndex(b => b.dataset.key === key);
+      if (n < 0) return null;
+      const at = where[n].screen === cur && tiles[n]._at, g = at && lastP && lastP.back(at.x, at.y, where[n].y);
+      return g || where[n];
+    };
     page._lens = () => lastP;
     page._hello = text => {
       greeted = true;
@@ -1356,11 +1535,13 @@
       if (cue.weather) { sky.force = cue.weather; sky.forceUntil = Date.now() + 90000; }
       const toast = document.querySelector('.p-toast'), said = toast ? toast.textContent.trim() : '';
       if (said && !cue.hello && !cue.walk && !cue.dance && !cue.morning && !cue.visit && cue.focus === undefined) setTimeout(() => { if (!walking && !(botEl.classList.contains('pm-saying') && botEl.classList.contains('pm-long'))) say(said, 2600); }, 700);
+      // The app can redraw before these run, so they go to whichever space is showing by then.
+      const now = () => live() || page;
       requestAnimationFrame(() => {
-        if (typeof cue.go === 'number' && cue.go !== cur && cue.go < doors.length) page._go(cue.go);
-        if (cue.near) setTimeout(() => page._near(cue.near[0], cue.near[1]), 600);
-        if (cue.face) setTimeout(() => page._face(cue.face), cue.go !== undefined ? 650 : 0);
-        if (cue.hello) setTimeout(() => page._hello(said), 300);
+        if (typeof cue.go === 'number' && cue.go !== cur && cue.go < doors.length) now()._go(cue.go);
+        if (cue.near) setTimeout(() => now()._near(cue.near[0], cue.near[1]), 600);
+        if (cue.face) setTimeout(() => now()._face(cue.face), cue.go !== undefined ? 650 : 0);
+        if (cue.hello) setTimeout(() => now()._hello(said), 300);
       });
       if (cue.walk) pendingWalk = cue.walk;
     }

@@ -125,6 +125,10 @@ fn joy_remembers_plans_uses_other_apps_and_acts_on_her_own() {
     act(json!({ "type": "open", "app": "settings" }));
     let html = act(json!({ "type": "joy_connect", "url": addr, "key": "jc_test", "model": "joy-ai" }));
     assert!(html.contains("Connected"), "{}", tail(&html));
+    // Settings > Where Joy thinks: this test follows what JoyCreate answers, so
+    // quick jobs on the phone are switched off (and the switch itself is checked).
+    let html = act(json!({ "type": "quick_phone", "on": false }));
+    assert!(html.contains("Where Joy thinks") && html.contains("Do quick things on the phone"), "{}", tail(&html));
     act(json!({ "type": "back" }));
     act(json!({ "type": "open_joy" }));
 

@@ -57,6 +57,25 @@ fn routine(t: &str, lower: &str) -> Option<Step> {
     Some(call("routines.add", json!({ "when": when, "do": what })))
 }
 
+/// "Put my phone on autopilot for 2 hours, I'm driving", "autopilot off", "what did autopilot do?".
+fn autopilot(t: &str, lower: &str) -> Option<Step> {
+    let at = ["autopilot", "auto pilot", "auto-pilot"].iter().find_map(|w| lower.find(w).map(|i| (i, i + w.len())))?;
+    let has = |w: &str| lower.split(|c: char| !c.is_alphanumeric()).any(|x| x == w);
+    if has("off") || has("stop") || has("end") || has("disable") { return Some(call("autopilot.off", json!({}))) }
+    let asks = lower.ends_with('?') || ["is ", "what", "who", "did ", "how"].iter().any(|p| lower.starts_with(p));
+    if asks || !(has("on") || has("start") || has("put") || has("go") || has("enable") || at.0 == 0) { return Some(call("autopilot.status", json!({}))) }
+    // After the word: "on for 2 hours, I'm driving".
+    let rest = t.get(at.1..).unwrap_or("").trim().trim_end_matches(['.', '!']);
+    let rest = rest.strip_prefix("on ").or_else(|| rest.strip_prefix("mode ")).unwrap_or(rest);
+    let (when, note) = rest.split_once(',').unwrap_or((rest, ""));
+    let wl = when.trim().to_lowercase();
+    let until = ["for ", "until ", "till "].iter().find_map(|p| wl.strip_prefix(p)).unwrap_or(if ["tonight", "tomorrow"].iter().any(|w| wl.starts_with(w)) { &wl } else { "" });
+    let note = note.trim();
+    let nl = note.to_lowercase();
+    let note = ["i'm ", "i’m ", "im ", "i am "].iter().find(|p| nl.starts_with(**p)).and_then(|p| note.get(p.len()..)).unwrap_or(note);
+    Some(call("autopilot.on", json!({ "until": until.trim(), "note": note })))
+}
+
 fn remember(t: &str, lower: &str) -> Option<Step> {
     for p in ["remember this place as ", "remember this spot as ", "save this place as ", "this place is ", "remember here as "] {
         if let Some(name) = lower.strip_prefix(p) {
@@ -84,6 +103,7 @@ fn parse(text: &str) -> Step {
 
     // Routines and skills offline: "every weekday at 7am, what's my day", "when I say heading home, ...".
     if let Some(step) = routine(t, &lower) { return step }
+    if let Some(step) = autopilot(t, &lower) { return step }
     // What Joy remembers (offline too): "remember this place as home", "remember that Mom's birthday is May 3".
     if let Some(step) = remember(t, &lower) { return step }
     // "call Mom on WhatsApp" is for the app, not the phone line.
@@ -94,6 +114,10 @@ fn parse(text: &str) -> Step {
     }
     if (first == "call" || first == "dial") && words.len() >= 2 {
         return call("phone.dial", json!({ "number": words[1..].join(" ") }));
+    }
+    if ["what's saved for", "whats saved for", "saved jobs", "saved requests", "what did you save"].iter().any(|w| lower.contains(w)) {
+        let drop = ["cancel", "clear", "delete", "remove", "forget"].contains(&first);
+        return if drop { call("later.drop", json!({ "all": true })) } else { call("later.list", json!({})) };
     }
     if lower.contains("hang up") { return call("phone.hangup", json!({})) }
     if let Some(step) = crate::apps::parse(t, &lower) { return step }
@@ -111,6 +135,14 @@ fn parse(text: &str) -> Step {
     }
     if let Some(step) = carrier(&lower) { return step }
     if lower.contains("notification") { return call("notify.list", json!({})) }
+    // "open TikTok", "launch Candy Crush": any app the phone has, or its page in the app store.
+    if let Some(app) = ["open ", "launch "].iter().find(|p| lower.starts_with(*p)).and_then(|p| t.get(p.len()..)) {
+        let app = app.trim_end_matches(['?', '.', '!']).trim();
+        let low = app.to_lowercase();
+        let low = low.strip_prefix("the ").unwrap_or(&low);
+        let thing = ["my ", "a ", "an ", "it", "this", "that", "door", "garage", "settings"].iter().any(|w| low == w.trim() || low.starts_with(w) && w.ends_with(' '));
+        if !thing && !app.is_empty() && app.split_whitespace().count() <= 4 { return call("store.launch", json!({ "app": app })) }
+    }
     Step::Reply(HELP.into())
 }
 
@@ -258,6 +290,7 @@ fn summarize(call: &ToolCall, r: &Value) -> String {
             format!("You have {n} message(s).{latest}")
         }
         "notify.list" => format!("You have {} notification(s).", r.as_array().map_or(0, |a| a.len())),
+        "later.list" | "later.drop" => r["text"].as_str().unwrap_or("Done.").to_string(),
         "memory.remember" => "Got it, I'll remember that.".into(),
         "memory.here" => format!("Saved where you are as {}.", r["place"].as_str().unwrap_or("that place")),
         "memory.forget" => "Forgotten.".into(),
@@ -266,6 +299,9 @@ fn summarize(call: &ToolCall, r: &Value) -> String {
             if let Some(n) = r["note"].as_str() { s.push(' '); s.push_str(n) }
             s
         }
+        "autopilot.on" => format!("Autopilot is on{}. I'll answer for you and keep a list. Say \"autopilot off\" any time.", r["until_text"].as_str().filter(|u| !u.is_empty()).map(|u| format!(" until {}", u.trim_start_matches("at "))).unwrap_or_default()),
+        "autopilot.off" => if r["was_on"] == true { format!("Autopilot is off. {}", r["report"].as_str().unwrap_or("")) } else { "Autopilot is already off.".into() },
+        "autopilot.status" => if r["on"] == true { format!("Autopilot is on. {}", r["report"].as_str().unwrap_or("")) } else { "Autopilot is off. Say \"turn on autopilot\" and I'll answer your calls, texts and email.".into() },
         "routines.remove" => format!("Removed {}.", r["removed"].as_str().unwrap_or("it")),
         _ => format!("Done: {}.", crate::tools::describe(call)),
     }
@@ -316,6 +352,19 @@ mod tests {
             Step::Call(c) => { assert_eq!(c.name, "carrier.change"); assert_eq!(c.args["plan"], "joy") }
             s => panic!("{s:?}"),
         }
+    }
+
+    #[test]
+    fn opens_any_app_by_name() {
+        for (say, app) in [("open TikTok", "TikTok"), ("Open Instagram.", "Instagram"), ("launch candy crush", "candy crush"), ("open gmail", "gmail"), ("open google maps", "Google Maps"), ("open google drive", "google drive")] {
+            match parse(say) { Step::Call(c) => { assert_eq!(c.name, "store.launch", "{say}"); assert_eq!(c.args["app"], app) } s => panic!("{say}: {s:?}") }
+        }
+        for (say, app, q) in [("search tiktok for easy dinners", "tiktok", "easy dinners"), ("find garden groups on Facebook", "facebook", "garden groups"), ("search google maps for tacos", "google-maps", "tacos")] {
+            match parse(say) { Step::Call(c) => { assert_eq!(c.name, "store.run", "{say}"); assert_eq!((c.args["app"].as_str(), c.args["q"].as_str()), (Some(app), Some(q))) } s => panic!("{say}: {s:?}") }
+        }
+        assert_eq!(name("open the door"), "reply");
+        assert_eq!(name("open my heart"), "reply");
+        assert_eq!(name("open maps"), "store.launch");
     }
 
     #[test]
